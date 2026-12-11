@@ -20,7 +20,7 @@ Paths in M0 and M1 are the old Jarvis paths (`showcase/tauri/...`); M2 moves the
     - Run `git config core.hooksPath .githooks`.
   - Done when: `git commit --allow-empty -m "Bad subject"` is rejected and `git commit --allow-empty -m "chore: hook check"` passes. Then drop that empty commit with `git reset --soft HEAD~1`; it has not been pushed.
 
-- [ ] **T0.3 Toolchain**
+- [x] **T0.3 Toolchain**
   - Do: `cd showcase/tauri/sidecar && npm ci`.
   - Then install and record the versions of each:
 
