@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const TMP = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-brain-test-')));
 const HOME = path.join(TMP, 'home');
 fs.mkdirSync(HOME);
-process.env.HOME = HOME; process.env.USERPROFILE = HOME; delete process.env.JARVIS_DATA_DIR;
+process.env.HOME = HOME; process.env.USERPROFILE = HOME; delete process.env.TANDEM_DATA_DIR;
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 const B = await import('../secondbrain.mjs');
 const K = await import('../skills.mjs');

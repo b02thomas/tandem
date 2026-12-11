@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-livememory-'));
 process.env.HOME = process.env.USERPROFILE = TMP;
-process.env.JARVIS_DATA_DIR = path.join(TMP, 'data');
+process.env.TANDEM_DATA_DIR = path.join(TMP, 'data');
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 
 const { z } = await import('zod');

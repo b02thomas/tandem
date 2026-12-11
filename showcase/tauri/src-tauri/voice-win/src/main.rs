@@ -8,14 +8,14 @@
 // what was said, as on macOS (Windows only). On Wayland no app can watch the keyboard, so there {"cmd":"toggle"}
 // (sent for `jarvis --talk`, which people bind to a key) starts a take, and sends it when it comes again or on a
 // pause. With the wake word on, the mic stays open between takes and each thing said is read once, on this PC, for
-// "Hey Jarvis" (wake.rs); hearing it starts a hands-free take. Exits when stdin closes.
+// "Hey Tandem" (wake.rs); hearing it starts a hands-free take. Exits when stdin closes.
 //
-// jarvis-voice --model <dir> [--chord control,option]   normal use (Jarvis starts it)
-// jarvis-voice --perms                                   prints {"type":"perms","mic":…}
-// jarvis-voice --devices                                 prints {"type":"devices",…}: every mic, the default, formats
-// jarvis-voice --model <dir> --transcribe <wav>          dev: transcribe a file and exit
-// jarvis-voice --model <dir> --test-audio <wav>          dev: a file stands in for the mic ({"cmd":"listen"} starts)
-// jarvis-voice --model <dir> --test-audio <wav> --wake   dev: the same with the wake word on, so "Hey Jarvis" starts
+// tandem-voice --model <dir> [--chord control,option]   normal use (Jarvis starts it)
+// tandem-voice --perms                                   prints {"type":"perms","mic":…}
+// tandem-voice --devices                                 prints {"type":"devices",…}: every mic, the default, formats
+// tandem-voice --model <dir> --transcribe <wav>          dev: transcribe a file and exit
+// tandem-voice --model <dir> --test-audio <wav>          dev: a file stands in for the mic ({"cmd":"listen"} starts)
+// tandem-voice --model <dir> --test-audio <wav> --wake   dev: the same with the wake word on, so "Hey Tandem" starts
 //                                                         a take (tests/wake_e2e.rs runs it on a spoken recording)
 
 mod audio;
@@ -77,7 +77,7 @@ fn load_model(dir: &Path) -> Result<ParakeetTDT, String> {
     // Half the cores: quick enough to read a minute of speech in a second or two, without starving the PC.
     let threads = thread::available_parallelism().map(|n| n.get() / 2).unwrap_or(2).clamp(1, 8);
     let t0 = Instant::now();
-    let env = parakeet_rs::ort::init().with_name("jarvis-voice").build().map_err(|e| e.to_string())?;
+    let env = parakeet_rs::ort::init().with_name("tandem-voice").build().map_err(|e| e.to_string())?;
     let config = ExecutionConfig::new().with_environment(env).with_intra_threads(threads);
     let mut asr = ParakeetTDT::from_pretrained(dir, Some(config)).map_err(|e| e.to_string())?;
     // One short warm-up run, so the first real request doesn't pay for ONNX Runtime's setup.
@@ -688,7 +688,7 @@ impl Voice {
 
     fn set_wake_hold(&mut self, on: bool) {
         if self.wake_on && on != self.wake_hold {
-            log(if on { "wake: paused while Jarvis answers" } else { "wake: resumed" });
+            log(if on { "wake: paused while Tandem answers" } else { "wake: resumed" });
         }
         self.wake_hold = on;
         if on {
@@ -836,7 +836,7 @@ impl Voice {
                 Some("wake") => self.set_wake(msg.get("on").and_then(Value::as_bool) == Some(true)),
                 Some("wake_name") => {
                     let ok = self.wake.set_name(msg.get("word").and_then(Value::as_str));
-                    log(if !ok { "wake name refused" } else if self.wake.custom().is_some() { "wake name: custom" } else { "wake name: Jarvis" });
+                    log(if !ok { "wake name refused" } else if self.wake.custom().is_some() { "wake name: custom" } else { "wake name: Tandem" });
                 }
                 // Jarvis is answering or speaking: don't listen for the phrase (it mustn't wake itself).
                 Some("wake_hold") => self.set_wake_hold(msg.get("on").and_then(Value::as_bool) == Some(true)),
@@ -968,7 +968,7 @@ mod tests {
     // A Voice with a stand-in engine (the test reads its jobs) and a short WAV in place of the microphone.
     fn voice() -> (Voice, Receiver<Job>, PathBuf) {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let wav = std::env::temp_dir().join(format!("jarvis-voice-test-{}-{}.wav", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let wav = std::env::temp_dir().join(format!("tandem-voice-test-{}-{}.wav", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let spec = hound::WavSpec { channels: 1, sample_rate: RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
         let mut w = hound::WavWriter::create(&wav, spec).expect("test wav");
         for i in 0..RATE / 2 {
@@ -1123,13 +1123,13 @@ mod tests {
         assert_eq!(v.phase, Phase::Wake);
         assert!(v.source.is_some(), "the mic is open for the phrase");
         let job = heard_something(&mut v, &jobs);
-        v.handle(Ev::Text { take: job.take, text: "Hey Jarvis, what time".into(), last: false, wake: true });
+        v.handle(Ev::Text { take: job.take, text: "Hey Tandem, what time".into(), last: false, wake: true });
         assert_eq!(v.phase, Phase::HandsFree);
         assert!(v.woke);
         assert_eq!(v.best, "what time");
         assert!(v.source.is_some(), "the same mic carries on into the take");
         // Live reads cover the phrase too; it comes off, also when a later reading of it no longer matches.
-        v.on_text(v.take, "Hey Jarvis, what time is it".into(), false);
+        v.on_text(v.take, "Hey Tandem, what time is it".into(), false);
         assert_eq!(v.best, "what time is it");
         v.toggle();
         v.tail_until = Some(0.0);
@@ -1154,7 +1154,7 @@ mod tests {
         wake_cmd(&mut v, "wake", true);
         v.tick();
         let job = heard_something(&mut v, &jobs);
-        v.handle(Ev::Text { take: job.take, text: "so I told him hey Jarvis".into(), last: false, wake: true });
+        v.handle(Ev::Text { take: job.take, text: "so I told him hey Tandem".into(), last: false, wake: true });
         assert_eq!(v.phase, Phase::Wake, "not at the start: no take");
         assert!(!v.wake_reading);
         // Once it's quiet, the next thing said gets its own read; meanwhile only the last moment of sound is kept.
@@ -1175,8 +1175,8 @@ mod tests {
         let job = heard_something(&mut v, &jobs);
         wake_cmd(&mut v, "wake_hold", true);
         assert_eq!(v.phase, Phase::Idle);
-        assert!(v.source.is_none(), "the mic is off while Jarvis answers");
-        v.handle(Ev::Text { take: job.take, text: "Hey Jarvis".into(), last: false, wake: true });
+        assert!(v.source.is_none(), "the mic is off while Tandem answers");
+        v.handle(Ev::Text { take: job.take, text: "Hey Tandem".into(), last: false, wake: true });
         v.tick();
         assert_eq!(v.phase, Phase::Idle, "the read that was under way doesn't wake it");
         wake_cmd(&mut v, "wake_hold", false);

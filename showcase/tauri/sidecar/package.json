@@ -1,6 +1,6 @@
 {
   "name": "jarvis-sidekick",
-  "description": "The Jarvis agent: a Node sidecar for the Jarvis desktop app (based on Roamies)",
+  "description": "The Tandem agent: a Node sidecar for the Tandem desktop app (built from Jarvis, based on Roamies)",
   "private": true,
   "license": "AGPL-3.0-only",
   "repository": {

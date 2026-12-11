@@ -510,8 +510,8 @@
   // Jarvis.ptr(x, y) each frame with the real cursor and makes the window click-through unless it returns true.
   R.bootDesktop = (canvas) => {
     const qs = new URLSearchParams(location.search);
-    const only = window.JARVIS_ONLY || qs.get('only')?.split(',');
-    const unit = +(window.JARVIS_UNIT || qs.get('unit') || 340);
+    const only = window.TANDEM_ONLY || qs.get('only')?.split(',');
+    const unit = +(window.TANDEM_UNIT || qs.get('unit') || 340);
     const ctx = canvas.getContext('2d');
     let W = innerWidth, H = innerHeight, dpr = 1, down = null;
     const defs = R.types.filter((d) => !only || only.includes(d.id));

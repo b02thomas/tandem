@@ -2,6 +2,7 @@
 // so the app ships them and never makes them at run time. 24 kHz from Fish itself (about half the size of 44.1, still
 // full speech bandwidth); the overlay plays each chunk at its own rate. Needs the Fish Audio key in the Keychain (from the app).
 //   node beats/make.mjs [--only <voiceId>]          re-run after changing BEATS or a look's voice
+import { appEnv } from '../env.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,13 +11,13 @@ import { BEATS } from '../speaker.mjs';
 import { createSecrets } from '../secrets.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const HANDS = process.env.JARVIS_HANDS || '/Applications/Jarvis.app/Contents/MacOS/jarvis-hands';
+const HANDS = appEnv('HANDS') || '/Applications/Tandem.app/Contents/MacOS/tandem-hands';
 const MODELS = ['drama-3', 's2.1-pro'], RATE = 24000;
 // Every look's voice, from the LOOKS table in sidekick.mjs (the default one is DEFAULT_VOICE).
 const LOOK_VOICES = [DEFAULT_VOICE, ...new Set([...fs.readFileSync(path.join(HERE, '..', 'sidekick.mjs'), 'utf8').matchAll(/\['\w+', '[^']+', '([0-9a-f]{32})'\]/g)].map((m) => m[1]))];
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : null;
 const key = await createSecrets({ hands: HANDS }).get('fish-audio');
-if (!key) { console.error('No Fish Audio key in the Keychain: add one in Jarvis first.'); process.exit(1); }
+if (!key) { console.error('No Fish Audio key in the Keychain: add one in Tandem first.'); process.exit(1); }
 
 // Trim silence at both ends (keeping a little), so a beat starts the moment it plays.
 function trim(pcm) {

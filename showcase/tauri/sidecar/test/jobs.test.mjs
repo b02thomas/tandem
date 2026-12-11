@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-jobs-test-'));
-process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.JARVIS_DATA_DIR;
+process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.TANDEM_DATA_DIR;
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 const J = await import('../jobs.mjs');
 const { DIR, flushWrites } = await import('../store.mjs');

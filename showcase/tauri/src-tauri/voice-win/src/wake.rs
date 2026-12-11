@@ -1,14 +1,14 @@
-// The wake phrase, "Hey Jarvis": a port of WakeWord in voice/main.swift (keep the two in step). A greeting, then the
+// The wake phrase, "Hey Tandem": a port of WakeWord in voice/main.swift (keep the two in step). A greeting, then the
 // name, at the start of something said (the text's start or after a sentence end). Near-misses the recogniser writes
-// count too ("Jervis", "Jarvis's", "Jar vis"). The name can be the user's own ("Hey Friday"); the greeting stays, so
+// count too ("Tandum", "Tandem's", "Tan dem"). The name can be the user's own ("Hey Friday"); the greeting stays, so
 // the name alone in a sentence never wakes it.
 
 const GREETINGS: [&str; 5] = ["hey", "hi", "hay", "heya", "hiya"];
-const DEFAULT_NAMES: [&str; 1] = ["jarvis"];
+const DEFAULT_NAMES: [&str; 1] = ["tandem"];
 
 pub struct WakeWord {
     names: Vec<String>,
-    /// The chosen name ("Friday"); None for the default, Jarvis.
+    /// The chosen name ("Friday"); None for the default, Tandem.
     custom: Option<String>,
 }
 
@@ -18,7 +18,7 @@ impl Default for WakeWord {
     }
 }
 
-/// A word of the text, lowercased without apostrophes ("Jarvis's" -> "jarviss"), and where it sits (byte offsets).
+/// A word of the text, lowercased without apostrophes ("Tandem's" -> "tandems"), and where it sits (byte offsets).
 pub struct Token {
     pub word: String,
     pub start: usize,
@@ -89,7 +89,7 @@ impl WakeWord {
             let before = &text[if i == 0 { 0 } else { words[i - 1].end }..w.start];
             // Up to two stray words may come first ("um", "okay", a cough heard as "the"); live text rarely has a full stop.
             let at_start = i <= 2 || before.contains(['.', '?', '!']);
-            // Only spaces or a comma between greeting and name ("Hey, Jarvis").
+            // Only spaces or a comma between greeting and name ("Hey, Tandem").
             if !text[w.end..words[i + 1].start].chars().all(|c| c == ' ' || c == ',') {
                 continue;
             }
@@ -182,32 +182,33 @@ mod tests {
     fn the_phrase_and_its_near_misses() {
         let w = WakeWord::default();
         for (text, want) in [
-            ("Hey Jarvis", Some("")),
-            ("Hey Jarvis, open Safari.", Some("open Safari.")),
-            ("hey jarvis open safari", Some("open safari")),
-            ("Hey, Jarvis.", Some("")),
-            ("Hi Jarvis what time is it?", Some("what time is it?")),
-            ("Hey Jervis, open Notes", Some("open Notes")),
-            ("Hey Jarvis's, open Notes", Some("open Notes")),
-            ("Hey Jarvi", Some("")),
-            ("Hey Jar vis, hello", Some("hello")),
-            ("Hey Jars", None),
-            ("That's it. Hey Jarvis, open Mail", Some("open Mail")),
-            ("HEY JARVIS! What's on today?", Some("What's on today?")),
-            ("Hey Jarvis\u{2019} open notes", Some("open notes")),
-            ("Hey Travis", None),
-            ("Hey Service", None),
-            ("Hey Harvey", None),
-            ("Hey jars is ready", None),
-            ("Jarvis is great", None),
-            ("I told him hey Jarvis", None),
-            ("Um hey Jarvis, open Mail", Some("open Mail")),
-            ("Okay, hi Jarvis", Some("")),
-            ("The hey Jervis what time is it", Some("what time is it")),
-            ("So I said hey Jarvis", None),
+            ("Hey Tandem", Some("")),
+            ("Hey Tandem, open Safari.", Some("open Safari.")),
+            ("hey tandem open safari", Some("open safari")),
+            ("Hey, Tandem.", Some("")),
+            ("Hi Tandem what time is it?", Some("what time is it?")),
+            ("Hey Tandum, open Notes", Some("open Notes")),
+            ("Hey Tandem's, open Notes", Some("open Notes")),
+            ("Hey Tande", Some("")),
+            ("Hey Tan dem, hello", Some("hello")),
+            ("Hey Tans", None),
+            ("That's it. Hey Tandem, open Mail", Some("open Mail")),
+            ("HEY TANDEM! What's on today?", Some("What's on today?")),
+            ("Hey Tandem\u{2019} open notes", Some("open notes")),
+            ("Hey Random", None),
+            ("Hey Tantrum", None),
+            ("Hey Tandoor", None),
+            ("Hey tans is ready", None),
+            ("Tandem is great", None),
+            ("I told him hey Tandem", None),
+            ("Um hey Tandem, open Mail", Some("open Mail")),
+            ("Okay, hi Tandem", Some("")),
+            ("The hey Tandum what time is it", Some("what time is it")),
+            ("So I said hey Tandem", None),
+            ("Hey Jarvis", None),
             ("Hey there", None),
             ("Hey", None),
-            ("Hey. Jarvis", None),
+            ("Hey. Tandem", None),
             ("", None),
         ] {
             check(&w, text, want);
@@ -216,9 +217,9 @@ mod tests {
 
     #[test]
     fn dropping_takes_the_first_words_off() {
-        assert_eq!(dropping(2, "Hey Jervis, what time is it?"), "what time is it?");
-        assert_eq!(dropping(2, "Hey Jervis"), "");
-        assert_eq!(dropping(3, "Um hey Jervis open Mail"), "open Mail");
+        assert_eq!(dropping(2, "Hey Tandum, what time is it?"), "what time is it?");
+        assert_eq!(dropping(2, "Hey Tandum"), "");
+        assert_eq!(dropping(3, "Um hey Tandum open Mail"), "open Mail");
         assert_eq!(dropping(0, "open Mail"), "open Mail");
     }
 
@@ -236,7 +237,7 @@ mod tests {
             ("Hey Fryday, open Notes", Some("open Notes")),
             ("Hey Fri day, hello", Some("hello")),
             ("Hey Monday", None),
-            ("Hey Jarvis", None),
+            ("Hey Tandem", None),
             ("Friday is great", None),
             ("I told him hey Friday", None),
         ] {
@@ -245,11 +246,17 @@ mod tests {
         assert!(w.set_name(Some("Nova")));
         check(&w, "Hey Nova, play music", Some("play music"));
         check(&w, "Hey Nora", None);
-        assert!(w.set_name(Some("Jarvis")), "the default's own name");
+        assert!(w.set_name(Some("Tandem")), "the default's own name");
         assert_eq!(w.custom(), None);
+        check(&w, "Hey Tandem, open Mail", Some("open Mail"));
+        assert!(w.set_name(Some("Jarvis")), "the name from before the rename is now a name like any other");
+        assert_eq!(w.custom(), Some("Jarvis"));
+        check(&w, "Hey Jarvis, open Mail", Some("open Mail"));
+        check(&w, "Hey Tandem", None);
         assert!(w.set_name(Some("")));
         assert_eq!(w.custom(), None);
-        check(&w, "Hey Jarvis, open Mail", Some("open Mail"));
+        check(&w, "Hey Tandem, open Mail", Some("open Mail"));
+        check(&w, "Hey Jarvis", None);
         check(&w, "Hey Friday", None);
         assert!(w.set_name(None));
     }

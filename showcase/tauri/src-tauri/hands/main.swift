@@ -2,16 +2,16 @@
 // press keys or click into it. One command per run; prints one JSON object. Runs as a child of Jarvis,
 // so macOS attributes Screen Recording and Accessibility to Jarvis.
 //
-//   jarvis-hands windows                      visible windows, front to back
-//   jarvis-hands capture <out.jpg> front|app:<name>|window:<id>|screen
-//   jarvis-hands locate front|app:<name>|window:<id>   which window that is, without capturing (for the animation)
-//   jarvis-hands select <out.png>             drag to choose an area (built-in macOS selection UI)
-//   jarvis-hands ui front|app:<name>          the window's buttons, fields, etc. with ids
-//   jarvis-hands act <json>                   {"app":"Brave","steps":[{"do":"focus","id":3},{"do":"type","text":"hi"}]}
-//   jarvis-hands trusted [--prompt]           Accessibility permission status
-//   jarvis-hands locate-control <target> <id>  where one control (from `ui`) is on screen, for pointing
-//   jarvis-hands screencheck                  takes (and deletes) one test screenshot: {"seen": true|false}
-//   jarvis-hands guide accessibility|screen [<Jarvis.app>] [--preview]  drag-me-in panel under System Settings (until stdin closes)
+//   tandem-hands windows                      visible windows, front to back
+//   tandem-hands capture <out.jpg> front|app:<name>|window:<id>|screen
+//   tandem-hands locate front|app:<name>|window:<id>   which window that is, without capturing (for the animation)
+//   tandem-hands select <out.png>             drag to choose an area (built-in macOS selection UI)
+//   tandem-hands ui front|app:<name>          the window's buttons, fields, etc. with ids
+//   tandem-hands act <json>                   {"app":"Brave","steps":[{"do":"focus","id":3},{"do":"type","text":"hi"}]}
+//   tandem-hands trusted [--prompt]           Accessibility permission status
+//   tandem-hands locate-control <target> <id>  where one control (from `ui`) is on screen, for pointing
+//   tandem-hands screencheck                  takes (and deletes) one test screenshot: {"seen": true|false}
+//   tandem-hands guide accessibility|screen [<Jarvis.app>] [--preview]  drag-me-in panel under System Settings (until stdin closes)
 import AppKit
 import ApplicationServices
 import CoreGraphics
@@ -32,9 +32,9 @@ func fail(_ msg: String) -> Never { out(["ok": false, "error": msg]) }
 
 let me = ProcessInfo.processInfo.processIdentifier
 let myParent = getppid()
-// Never point at Jarvis itself (its overlay windows cover every screen).
-func isJarvis(_ pid: pid_t) -> Bool {
-    pid == me || pid == myParent || NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.erictech.jarvis"
+// Never point at Tandem itself (its overlay windows cover every screen).
+func isTandem(_ pid: pid_t) -> Bool {
+    pid == me || pid == myParent || NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "app.tandem.desktop"
 }
 
 // ---------- windows ----------
@@ -46,7 +46,7 @@ func windows() -> [Win] {
     return list.compactMap { w in
         guard (w[kCGWindowLayer as String] as? Int) == 0,
               let id = w[kCGWindowNumber as String] as? Int,
-              let pid = w[kCGWindowOwnerPID as String] as? Int32, !isJarvis(pid),
+              let pid = w[kCGWindowOwnerPID as String] as? Int32, !isTandem(pid),
               let b = w[kCGWindowBounds as String] as? [String: Double],
               (b["Width"] ?? 0) > 80, (b["Height"] ?? 0) > 60 else { return nil }
         return Win(id: id, pid: pid, app: (w[kCGWindowOwnerName as String] as? String) ?? "?",
@@ -104,7 +104,7 @@ func shotArea(_ w: Win, _ all: [Win], _ px: [Int]) -> CGRect? {
 func resolveWin(_ target: String) -> Win? {
     let all = windows()
     if target == "front" {
-        if let f = NSWorkspace.shared.frontmostApplication, !isJarvis(f.processIdentifier), let w = mainWindow(all.filter { $0.pid == f.processIdentifier }) { return w }
+        if let f = NSWorkspace.shared.frontmostApplication, !isTandem(f.processIdentifier), let w = mainWindow(all.filter { $0.pid == f.processIdentifier }) { return w }
         return all.first
     }
     if target.hasPrefix("window:"), let id = Int(target.dropFirst(7)) { return all.first { $0.id == id } }
@@ -997,13 +997,13 @@ func axApp(_ w: Win) -> AXUIElement {
 // which turned typed digits into Cmd+1… and switched browser tabs.
 let src = CGEventSource(stateID: .privateState)
 
-// Background mode (the default; JARVIS_BG=0 turns it off). Jarvis acts in an app without the user's cursor or
+// Background mode (the default; TANDEM_BG=0 turns it off). Jarvis acts in an app without the user's cursor or
 // keyboard focus, so they can keep working: keys and typing go straight to that app, shortcuts like Cmd+S press the
 // app's own menu item, clicks are accessibility presses on what's at the spot, scrolls are sent to the app.
 // A step that only works with the real cursor (date pickers, a field that didn't take the typing, a spot with nothing
 // pressable) borrows it: the app comes forward, the step runs, then the cursor goes back where it was and the user's
 // app comes back to the front.
-let BG = ProcessInfo.processInfo.environment["JARVIS_BG"] != "0"
+let BG = appEnv("BG") != "0"
 var bgPid: pid_t? = nil
 var bgPoint = CGPoint.zero
 var fgActive = false
@@ -1071,7 +1071,7 @@ var userBusy = false
 /// Gives the cursor and the front app back.
 func borrowEnd(_ saved: (CGPoint?, NSRunningApplication?), _ w: Win) {
     if let c = saved.0 { CGWarpMouseCursorPosition(c); CGAssociateMouseAndMouseCursorPosition(1) }
-    if let prev = saved.1, prev.processIdentifier != w.pid, !isJarvis(prev.processIdentifier) { prev.activate(options: []) }
+    if let prev = saved.1, prev.processIdentifier != w.pid, !isTandem(prev.processIdentifier) { prev.activate(options: []) }
     progress(["ev": "return"])
 }
 /// Set when a borrowed step's app didn't come forward, so nothing was pressed: why, for that step's error.
@@ -1336,7 +1336,7 @@ final class DragPill: NSView, NSDraggingSource {
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("Jarvis app. Drag into the list above.")
+        setAccessibilityLabel("Tandem app. Drag into the list above.")
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
     required init?(coder: NSCoder) { nil }
@@ -1349,7 +1349,7 @@ final class DragPill: NSView, NSDraggingSource {
         drawFrame(bounds, frame: hot || dragging ? Pal.accent : Pal.lineHot, fill: Pal.bg)
         let side = bounds.height - 16
         icon.draw(in: NSRect(x: 10, y: 8, width: side, height: side), from: .zero, operation: .sourceOver, fraction: dragging ? 0.35 : 1, respectFlipped: true, hints: nil)
-        let label = NSAttributedString(string: "Jarvis", attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold), .foregroundColor: Pal.ink])
+        let label = NSAttributedString(string: "Tandem", attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold), .foregroundColor: Pal.ink])
         let sz = label.size()
         label.draw(at: NSPoint(x: 10 + side + 8, y: (bounds.height - sz.height) / 2))
     }
@@ -1421,8 +1421,8 @@ final class Guide: NSObject {
         title.stringValue = hasPill ? "Drag me into the list above." : "Add me to the list above."
         body.stringValue = kind == "screen"
             ? "Use Screen & System Audio Recording, not the audio-only list."
-            : hasPill ? "Already there? Just switch me on." : "Press + under the list and pick Jarvis."
-        panel.setAccessibilityLabel("Jarvis permission guide")
+            : hasPill ? "Already there? Just switch me on." : "Press + under the list and pick Tandem."
+        panel.setAccessibilityLabel("Tandem permission guide")
     }
 
     /// The biggest System Settings window, in AppKit coordinates (origin bottom-left of the main screen).
@@ -1511,13 +1511,21 @@ func runGuide(_ rest: [String]) -> Never {
 // The user's own API keys (Fish Audio) live in their login keychain: encrypted at rest, locked with their Mac
 // login, and readable without a prompt only by this signed helper. A secret comes in on stdin and goes out on
 // stdout, never in arguments (other processes can read those).
-let secretService = "com.erictech.jarvis"
+// Items are kept under secretService. `--service <name>` picks another one, and only the one from before the rename
+// is allowed (so the app can copy its keys over once and delete the old items), never another app's.
+let secretService = "app.tandem.desktop"
+let oldSecretService = "com.erictech.jarvis"
 func secretName(_ i: Int) -> String {
     guard args.count > i, args[i].range(of: "^[a-z0-9-]{1,40}$", options: .regularExpression) != nil else { fail("bad secret name") }
     return args[i]
 }
-func secretQuery(_ name: String) -> [String: Any] {
-    [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: secretService, kSecAttrAccount as String: name]
+func secretServiceArg() -> String {
+    guard let i = args.firstIndex(of: "--service") else { return secretService }
+    guard args.count > i + 1, [secretService, oldSecretService].contains(args[i + 1]) else { fail("bad secret service") }
+    return args[i + 1]
+}
+func secretQuery(_ name: String, _ service: String) -> [String: Any] {
+    [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: name]
 }
 
 // ---------- commands ----------
@@ -1655,7 +1663,7 @@ case "windows":
 case "front":
     var o: [String: Any] = ["ok": true]
     let wins = windows()
-    let frontPid = NSWorkspace.shared.frontmostApplication.flatMap { isJarvis($0.processIdentifier) ? nil : $0.processIdentifier }
+    let frontPid = NSWorkspace.shared.frontmostApplication.flatMap { isTandem($0.processIdentifier) ? nil : $0.processIdentifier }
     guard let pid = frontPid ?? wins.first?.pid, let app = NSRunningApplication(processIdentifier: pid) else { out(o) }
     o["app"] = app.localizedName ?? "?"
     if let b = app.bundleIdentifier { o["bundle"] = b }
@@ -1717,7 +1725,7 @@ case "capture":
     if target == "screen" {
         // The main display without Jarvis on it (shared/shot.swift); older macOS: screencapture, Jarvis and all.
         let px = Shot.capture(nil, to: file, png: false, maxPx: maxPx)
-        if px == nil { guard run("/usr/sbin/screencapture", ["-x", "-t", "jpg", file]) == 0 else { fail("Screen capture failed. Jarvis may need Screen Recording permission.") } }
+        if px == nil { guard run("/usr/sbin/screencapture", ["-x", "-t", "jpg", file]) == 0 else { fail("Screen capture failed. Tandem may need Screen Recording permission.") } }
         // Its bounds (points) let the caller map pixels back.
         let d = CGDisplayBounds(CGMainDisplayID())
         var o: [String: Any] = ["ok": true, "file": file, "what": "screen", "bounds": [Int(d.minX), Int(d.minY), Int(d.width), Int(d.height)]]
@@ -1726,7 +1734,7 @@ case "capture":
         out(o)
     }
     guard let w = resolve(target) else { fail("No matching window is open\(target.hasPrefix("app:") ? " for \(target.dropFirst(4))" : "").") }
-    guard run("/usr/sbin/screencapture", ["-x", "-o", "-t", "jpg", "-l", String(w.id), file]) == 0 else { fail("Window capture failed. Jarvis may need Screen Recording permission.") }
+    guard run("/usr/sbin/screencapture", ["-x", "-o", "-t", "jpg", "-l", String(w.id), file]) == 0 else { fail("Window capture failed. Tandem may need Screen Recording permission.") }
     var o: [String: Any] = ["ok": true, "file": file, "window": winInfo(w)]
     if let px = shrink() {
         o["pixels"] = px
@@ -1743,7 +1751,7 @@ case "select":
     out(ok ? ["ok": true, "file": args[1]] : ["ok": false, "cancelled": true])
 
 case "ui":
-    guard AXIsProcessTrusted() else { fail("Jarvis needs Accessibility permission to read other apps.") }
+    guard AXIsProcessTrusted() else { fail("Tandem needs Accessibility permission to read other apps.") }
     guard args.count >= 2, let w = resolve(args[1]) else { fail("No matching window is open.") }
     let uiApp = axApp(w)
     let items = walk(uiApp, w).map { $0.1 }
@@ -1753,7 +1761,7 @@ case "ui":
     out(["ok": true, "window": winInfo(w), "controls": items, "texts": pageText(uiApp, w, cap: 5000, scan: scan), "elsewhere": offscreenText(uiApp, w, cap: 4000, scan: scan), "note": items.isEmpty ? "This app shares no controls. Use a screenshot plus click at coordinates instead." : ""])
 
 case "locate-control":
-    guard AXIsProcessTrusted() else { fail("Jarvis needs Accessibility permission to read other apps.") }
+    guard AXIsProcessTrusted() else { fail("Tandem needs Accessibility permission to read other apps.") }
     guard args.count >= 3, let w = resolve(args[1]), let id = Int(args[2]) else { fail("usage: locate-control <target> <id>") }
     let items = walk(axApp(w), w)
     guard id >= 1, id <= items.count else { fail("No control \(id) in \(w.app). Read the window again.") }
@@ -1785,11 +1793,11 @@ case "ocr-find":
 case "find-text":
     // Looks through every window of the app ("app:X"), or every window on screen ("screen"), front to back,
     // because the text is often in a window that isn't the frontmost one.
-    guard AXIsProcessTrusted() else { fail("Jarvis needs Accessibility permission to read other apps.") }
+    guard AXIsProcessTrusted() else { fail("Tandem needs Accessibility permission to read other apps.") }
     guard args.count >= 3 else { fail("usage: find-text <target> <text>") }
     let t = args[1]
     var wins: [Win]
-    if t == "screen" { wins = windows().filter { !isJarvis($0.pid) } }
+    if t == "screen" { wins = windows().filter { !isTandem($0.pid) } }
     else if t == "front", let f = resolve("front") { wins = windows().filter { $0.pid == f.pid } }
     else if t.hasPrefix("app:") { let name = String(t.dropFirst(4)); wins = windows().filter { appMatches($0.app, name) } }
     else if let w = resolve(t) { wins = [w] } else { wins = [] }
@@ -1813,7 +1821,7 @@ case "find-text":
     out(["ok": true, "matches": Array(ordered)])
 
 case "act":
-    guard AXIsProcessTrusted() else { fail("Jarvis needs Accessibility permission to control other apps.") }
+    guard AXIsProcessTrusted() else { fail("Tandem needs Accessibility permission to control other apps.") }
     guard args.count >= 2, let data = args[1].data(using: .utf8),
           let plan = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
           let steps = plan["steps"] as? [[String: Any]] else { fail("bad plan") }
@@ -2231,7 +2239,7 @@ case "guide":
     runGuide(Array(args.dropFirst()))
 
 case "secret-get":
-    var q = secretQuery(secretName(1))
+    var q = secretQuery(secretName(1), secretServiceArg())
     q[kSecReturnData as String] = true
     q[kSecMatchLimit as String] = kSecMatchLimitOne
     var item: CFTypeRef?
@@ -2241,22 +2249,22 @@ case "secret-get":
     out(["ok": true, "found": true, "value": value])
 
 case "secret-set":
-    let name = secretName(1)
+    let name = secretName(1), service = secretServiceArg()
     let raw = FileHandle.standardInput.readDataToEndOfFile()
     guard let text = String(data: raw, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.utf8.count <= 4096 else { fail("no secret on stdin") }
     let data = Data(text.utf8)
-    var st = SecItemUpdate(secretQuery(name) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+    var st = SecItemUpdate(secretQuery(name, service) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
     if st == errSecItemNotFound {
-        var add = secretQuery(name)
+        var add = secretQuery(name, service)
         add[kSecValueData as String] = data
-        add[kSecAttrLabel as String] = "Jarvis (\(name))"
+        add[kSecAttrLabel as String] = "Tandem (\(name))"
         st = SecItemAdd(add as CFDictionary, nil)
     }
     guard st == errSecSuccess else { fail("keychain save failed (\(st))") }
     out(["ok": true])
 
 case "secret-delete":
-    let st = SecItemDelete(secretQuery(secretName(1)) as CFDictionary)
+    let st = SecItemDelete(secretQuery(secretName(1), secretServiceArg()) as CFDictionary)
     guard st == errSecSuccess || st == errSecItemNotFound else { fail("keychain delete failed (\(st))") }
     out(["ok": true])
 

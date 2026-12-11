@@ -1,9 +1,9 @@
 [package]
-name = "jarvis"
+name = "tandem"
 version = "0.2.12"
 edition = "2021"
 license = "AGPL-3.0-only"
-description = "Jarvis: an AI desktop companion (based on Roamies)"
+description = "Tandem: a personal agent workspace (based on Jarvis and Roamies)"
 repository = "https://github.com/EricTechPro/jarvis"
 homepage = "https://github.com/EricTechPro/jarvis"
 

@@ -1,5 +1,5 @@
 // MCP connections: other apps and services Jarvis can use through their MCP servers (a remote address, or a
-// program on this computer). The list is ~/Jarvis/Data/mcp.json in the Claude-compatible { mcpServers } shape; keys
+// program on this computer). The list is ~/Tandem/Data/mcp.json in the Claude-compatible { mcpServers } shape; keys
 // and tokens in env or headers live in the secret store (secrets.mjs), never in the file. The client is gg's
 // (@kenkaiiii/ggcoder/mcp), which also screens tool descriptions (McpToolGuard) and handles OAuth sign-in.
 // Every call still goes through safety.mjs (checkMcpServer to add, checkMcpCall to use) in tools.mjs.
@@ -180,7 +180,13 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     return out;
   }
 
-  return { ready, probe, add, remove, setEnabled, login, status, liveText, tools, tool, importable, has: (name) => !!read().mcpServers[name], dispose: async () => { await mgr?.dispose?.().catch(() => {}); } };
+  // The secret store's names of every kept env or header value, for moving them all at once (secrets.migrateSecrets).
+  const secretNames = () => Object.entries(read().mcpServers).flatMap(([name, entry]) => {
+    const cfg = toConfig(name, entry);
+    return ['env', 'headers'].flatMap((field) => Object.entries(cfg[field] ?? {}).filter(([, v]) => isSecretMark(v)).map(([k]) => secretName(name, `${field}:${k}`)));
+  });
+
+  return { ready, probe, add, remove, setEnabled, login, status, liveText, tools, tool, importable, secretNames, has: (name) => !!read().mcpServers[name], dispose: async () => { await mgr?.dispose?.().catch(() => {}); } };
 }
 
 // gg's client, loaded only when a connection is first needed.

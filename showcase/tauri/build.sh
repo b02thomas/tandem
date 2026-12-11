@@ -1,6 +1,6 @@
 #!/bin/bash
 # Syncs the shared web files into dist/, then bundles with the Tauri CLI.
-# ./build.sh        release bundle (Jarvis.app on macOS, the installer on Windows, .AppImage/.deb/.rpm on Linux)
+# ./build.sh        release bundle (Tandem.app on macOS, the installer on Windows, .AppImage/.deb/.rpm on Linux)
 # ./build.sh dev    debug binary only, faster
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -25,22 +25,25 @@ case "$TRIPLE" in
     for dll in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do cp "$sys32/$dll" src-tauri/vcruntime/; done
     for h in voice hands; do
       cargo build --release --locked --manifest-path "src-tauri/$h-win/Cargo.toml" --target "$TRIPLE"
-      cp "src-tauri/$h-win/target/$TRIPLE/release/jarvis-$h.exe" "src-tauri/binaries/jarvis-$h-$TRIPLE.exe"
+      cp "src-tauri/$h-win/target/$TRIPLE/release/tandem-$h.exe" "src-tauri/binaries/tandem-$h-$TRIPLE.exe"
     done ;;
   *-linux-*)
     mkdir -p src-tauri/binaries
     cargo build --release --locked --manifest-path src-tauri/voice-win/Cargo.toml --target "$TRIPLE"
-    cp "src-tauri/voice-win/target/$TRIPLE/release/jarvis-voice" "src-tauri/binaries/jarvis-voice-$TRIPLE" ;;
+    cp "src-tauri/voice-win/target/$TRIPLE/release/tandem-voice" "src-tauri/binaries/tandem-voice-$TRIPLE" ;;
 esac
 cd src-tauri
 # macOS signing: APPLE_SIGNING_IDENTITY if set, else the first Developer ID Application certificate in
-# the keychain, else the "Jarvis Self-Signed" certificate (by its SHA-1, so a duplicate import isn't ambiguous), else
+# the keychain, else the "Tandem Self-Signed" certificate (or the older "Jarvis Self-Signed" one; by its SHA-1, so a
+# duplicate import isn't ambiguous), else
 # ad-hoc. A stable identity keeps macOS permissions across rebuilds: the designated requirement names the certificate,
 # not the build's cdhash. The self-signed one isn't trusted, so `find-identity -v` hides it; it's looked up without -v.
-# Tauri signs the app and every externalBin helper with this identity, the hardened runtime and Jarvis.entitlements.
+# Tauri signs the app and every externalBin helper with this identity, the hardened runtime and Tandem.entitlements.
 if [ "$(uname)" = "Darwin" ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
   APPLE_SIGNING_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)"
-  [ -n "$APPLE_SIGNING_IDENTITY" ] || APPLE_SIGNING_IDENTITY="$(security find-identity -p codesigning 2>/dev/null | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Jarvis Self-Signed".*/\1/p' | head -1 || true)"
+  for cert in "Tandem Self-Signed" "Jarvis Self-Signed"; do
+    [ -n "$APPLE_SIGNING_IDENTITY" ] || APPLE_SIGNING_IDENTITY="$(security find-identity -p codesigning 2>/dev/null | sed -n "s/^ *[0-9]*) \([0-9A-F]\{40\}\) \"$cert\".*/\1/p" | head -1 || true)"
+  done
   export APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
 fi
 # ./build.sh release --target <triple> builds for one target (used by the release workflow).

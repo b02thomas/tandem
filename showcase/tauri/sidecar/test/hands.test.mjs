@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 if (!['darwin', 'win32'].includes(process.platform)) { console.log('hands tests: skipped (macOS and Windows only)'); process.exit(0); }
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-hands-test-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tandem-hands-test-'));
 // A .mjs helper runs on this Node (tools.mjs), so the same fake works on Windows.
 const log = path.join(dir, 'calls.jsonl'), fake = path.join(dir, 'hands.mjs');
 fs.writeFileSync(fake, `import fs from 'node:fs'; const a = process.argv.slice(2);
@@ -27,7 +27,7 @@ if (a[0] === 'front') { if (win.slowFront) { const t = Date.now(); while (Date.n
 if (a[0] === 'capture') { fs.writeFileSync(a[1], 'x'); o = { ok: true, file: a[1], window: win, pixels: [800, 600] }; }
 console.log(JSON.stringify(o));
 `);
-process.env.JARVIS_HANDS = fake;
+process.env.TANDEM_HANDS = fake;
 const { createTools } = await import('../tools.mjs');
 const noop = async () => {};
 const { tools } = createTools({ allowActions: () => true, ui: () => {}, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });

@@ -13,8 +13,8 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-highlight-'));
 const MAC = process.platform === 'darwin';
 
 function start() {
-  const env = { ...process.env, HOME: home, USERPROFILE: home, JARVIS_DATA_DIR: path.join(home, 'data') };
-  for (const k of Object.keys(env)) if (/_API_KEY$|^JARVIS_HANDS$|^JARVIS_AGENT$/.test(k)) delete env[k];
+  const env = { ...process.env, HOME: home, USERPROFILE: home, TANDEM_DATA_DIR: path.join(home, 'data') };
+  for (const k of Object.keys(env)) if (/_API_KEY$|^TANDEM_HANDS$|^TANDEM_AGENT$/.test(k)) delete env[k];
   const child = spawn(process.execPath, [SIDEKICK], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const out = [], waiters = [];
   let buf = '', err = '';

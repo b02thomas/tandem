@@ -2,19 +2,19 @@
 // controls and work them. Same commands, same JSON: one command per run, one JSON object on stdout, live progress as
 // "@"-prefixed JSON lines on stderr.
 //
-//   jarvis-hands windows                      visible windows, front to back
-//   jarvis-hands front                        the app, window title and (for a browser) address in front
-//   jarvis-hands capture <out.jpg> front|app:<name>|window:<id>|screen [max] [thumb thumbMax]
-//   jarvis-hands locate front|app:<name>|window:<id>|screen
-//   jarvis-hands select <out.png>             drag to choose an area (Esc cancels)
-//   jarvis-hands ui front|app:<name>|window:<id> [controls]
-//   jarvis-hands locate-control <target> <id>
-//   jarvis-hands find-text <target> <text> [scroll]
-//   jarvis-hands ocr-find <target> <text> [all]
-//   jarvis-hands refine '[[x,y,w,h],…]' [window:<id>]
-//   jarvis-hands act <json>                   {"app":"Notepad","steps":[{"do":"fill","field":"Text editor","text":"hi"}]}
-//   jarvis-hands --self-test                  the logic checks (no windows needed)
-//   jarvis-hands --smoke                      a real run against Notepad (CI)
+//   tandem-hands windows                      visible windows, front to back
+//   tandem-hands front                        the app, window title and (for a browser) address in front
+//   tandem-hands capture <out.jpg> front|app:<name>|window:<id>|screen [max] [thumb thumbMax]
+//   tandem-hands locate front|app:<name>|window:<id>|screen
+//   tandem-hands select <out.png>             drag to choose an area (Esc cancels)
+//   tandem-hands ui front|app:<name>|window:<id> [controls]
+//   tandem-hands locate-control <target> <id>
+//   tandem-hands find-text <target> <text> [scroll]
+//   tandem-hands ocr-find <target> <text> [all]
+//   tandem-hands refine '[[x,y,w,h],…]' [window:<id>]
+//   tandem-hands act <json>                   {"app":"Notepad","steps":[{"do":"fill","field":"Text editor","text":"hi"}]}
+//   tandem-hands --self-test                  the logic checks (no windows needed)
+//   tandem-hands --smoke                      a real run against Notepad (CI)
 //
 // Coordinates are screen points: physical pixels ÷ the scale of the monitor they're on, which is how the overlays
 // place things (each overlay's origin is its monitor's position ÷ its scale; see safe_js in src/main.rs). Window ids

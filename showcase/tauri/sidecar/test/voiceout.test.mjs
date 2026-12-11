@@ -19,7 +19,7 @@ function player(linux) {
     createBuffer(_c, n, rate) { return { duration: n / rate, getChannelData: () => new Float32Array(n) }; }
     createBufferSource() { return { connect: noop, stop: noop, start(at) { starts.push({ at, d: this.buffer.duration }); } }; }
   }
-  const window = { Jarvis: {}, ...(linux ? { JARVIS_LINUX: 'x11' } : {}) };
+  const window = { Jarvis: {}, ...(linux ? { TANDEM_LINUX: 'x11' } : {}) };
   vm.runInNewContext(src, { window, AudioContext, Float32Array, Math, Set, atob: (s) => Buffer.from(s, 'base64').toString('latin1') });
   const out = window.Jarvis.voiceOut;
   const at = (t, id) => { clock.t = t; out.handle({ id, rate: 44100, pcm: chunk }); return starts.at(-1).at - t; };

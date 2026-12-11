@@ -28,7 +28,7 @@
   // handsBusy: Jarvis is acting in another app (it may take the real cursor), so clicks always go through.
   let hot = null, cursor = null, handsBusy = false;
   // Linux ("x11" or "wayland", set by the shell): clicks are let through by region instead (below).
-  const LINUX = !!window.JARVIS_LINUX;
+  const LINUX = !!window.TANDEM_LINUX;
   const setHot = (h) => { if (!LINUX && h !== hot) { hot = h; invoke('set_hot', { hot: h }).catch(() => { hot = null; }); } };
   window.__jarvisPtr = (x, y, t) => {
     if (!window.Jarvis?.ptr) return;
@@ -84,7 +84,7 @@
   Object.assign(field.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' });
   // Its name is its look's (the sidecar's LOOKS).
   const NAMES = { jarvis: 'JARVIS', glayos: 'GlayOS', ultren: 'Ultren', sarah: 'Sarah', adrian: 'Adrian', rita: 'Rita X' };
-  field.setAttribute('aria-label', 'Message for Jarvis');
+  field.setAttribute('aria-label', 'Message for Tandem');
   field.autocomplete = 'off'; field.spellcheck = false;
   document.addEventListener('DOMContentLoaded', () => document.body.appendChild(field));
   if (document.body) document.body.appendChild(field);
@@ -216,7 +216,7 @@
     autoListen = me;
   }
 
-  // Wake word: once a reply has been typed out and said, the sidecar may listen for "Hey Jarvis" again.
+  // Wake word: once a reply has been typed out and said, the sidecar may listen for "Hey Tandem" again.
   let saidWatch = null;
   function reportSaid(rid) {
     clearInterval(saidWatch);

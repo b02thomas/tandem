@@ -1,6 +1,6 @@
 # Security policy
 
-Jarvis reads your AI provider API keys and OAuth tokens from your machine (`~/.gg/auth.json`) and runs a
+Tandem reads your AI provider API keys and OAuth tokens from your machine (`~/.gg/auth.json`) and runs a
 local agent that can take screenshots, read windows and read files, and, if you turn
 them on, click and type in other apps, write files and run commands. Security reports are taken seriously.
 
@@ -26,7 +26,7 @@ You'll get an acknowledgement within 7 days. Once a fix ships, the advisory will
 - the safety switches for writing files and running commands
 - the Tauri shell and its commands
 - the macOS helpers (voice and hands)
-- memory, settings and session files in `~/Jarvis/Data/`
+- memory, settings and session files in `~/Tandem/Data/`
 
 ## Out of scope
 

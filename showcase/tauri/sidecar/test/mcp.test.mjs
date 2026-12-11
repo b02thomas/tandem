@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-mcp-test-'));
-process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.JARVIS_DATA_DIR;
+process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.TANDEM_DATA_DIR;
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 const { SECRET_MARK, isSecretMark, createMcp, importPaths, toConfig, whereOf } = await import('../mcp.mjs');
 // A key saved before the rename is marked '@roamies-secret': still a kept secret.
@@ -44,6 +44,7 @@ await flushWrites();
 const saved = JSON.parse(fs.readFileSync(path.join(DIR, 'mcp.json'), 'utf8'));
 assert.deepEqual(saved.mcpServers.notes, { command: 'npx', args: ['-y', '@acme/notes-mcp'], enabled: true, env: { NOTES_TOKEN: SECRET_MARK } });
 assert.ok(!fs.readFileSync(path.join(DIR, 'mcp.json'), 'utf8').includes('tok-123456'), 'no secret in the file');
+assert.deepEqual(mcp.secretNames(), [...kept.keys()], 'secretNames lists exactly the kept values (for moving them after the rename)');
 assert.deepEqual(calls.find((c) => c[0] === 'connect' && c[1] === 'notes')[2], { NOTES_TOKEN: 'tok-123456' }, 'the client gets the real key');
 assert.deepEqual(mcp.status()[0], { name: 'notes', remote: false, where: 'npx -y @acme/notes-mcp', enabled: true, state: 'connected', toolCount: 2, error: null });
 assert.equal(mcp.liveText(), '- notes: connected, 2 tools');

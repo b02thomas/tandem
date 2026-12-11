@@ -23,7 +23,7 @@ if (a[0] === 'front') o = { ok: true, app: win.app, title: win.title };
 if (a[0] === 'capture') { fs.writeFileSync(a[1], 'x'); o = { ok: true, file: a[1], window: win, pixels: [800, 600] }; }
 console.log(JSON.stringify(o));
 `);
-process.env.JARVIS_HANDS = fake;
+process.env.TANDEM_HANDS = fake;
 const { createTools, guardFetch, sideSearchFor } = await import('../tools.mjs');
 const { guardTools, LOOP_MESSAGE } = await import('../loopguard.mjs');
 const { checkFetch, checkRead, checkWrite, checkOpen, checkLink, inReadOnly, READ_ONLY_REASON, BLOCK } = await import('../safety.mjs');
@@ -191,7 +191,7 @@ else {
   };
   const openRule = (p, h, o) => checkOpen(String(p).replace(home, '/Users/ken'), '/Users/ken', o);
   const events = [];
-  const mgr = createAgents({ fork, ui: (m) => events.push(m), config, root: path.join(home, 'Jarvis'), userName: 'Ken', runner: '/x/agentrun.mjs', safety: { checkRead, checkWrite, checkOpen: openRule, checkLink }, home, now: () => 1 });
+  const mgr = createAgents({ fork, ui: (m) => events.push(m), config, root: path.join(home, 'Tandem'), userName: 'Ken', runner: '/x/agentrun.mjs', safety: { checkRead, checkWrite, checkOpen: openRule, checkLink }, home, now: () => 1 });
   const send = mgr.tools.find((t) => t.name === 'send_agent');
   assert.ok(send, 'CP-8 send_agent is a chat tool');
 

@@ -98,7 +98,7 @@ pub fn wheel(x: f64, y: f64, dy: i32, dx: i32) {
 // ---------- borrowing the real cursor ----------
 
 struct Borrow {
-    /// Background mode (the default; JARVIS_BG=0 turns it off): the target app stays behind until a step needs the
+    /// Background mode (the default; TANDEM_BG=0 turns it off): the target app stays behind until a step needs the
     /// real cursor or keyboard.
     bg: bool,
     win: Option<Win>,
@@ -931,9 +931,10 @@ pub fn act(arg: &str) -> ! {
         crate::fail(&format!("Blocked for safety: I can point at things in {name}, but I never type or click in it. Show the user where to click instead."));
     }
     if elevated_above_me(w.pid) {
-        crate::fail(&format!("{} is running as administrator, so Windows doesn't let Jarvis type or click in it. Show the user where to click instead.", w.app));
+        crate::fail(&format!("{} is running as administrator, so Windows doesn't let Tandem type or click in it. Show the user where to click instead.", w.app));
     }
-    let bg = std::env::var("JARVIS_BG").as_deref() != Ok("0");
+    // TANDEM_BG, or JARVIS_BG from before the rename.
+    let bg = std::env::var("TANDEM_BG").or_else(|_| std::env::var("JARVIS_BG")).as_deref() != Ok("0");
     {
         let mut b = B.lock().unwrap();
         b.bg = bg;

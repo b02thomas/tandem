@@ -418,7 +418,7 @@ fn diagnostics(app: &AppHandle) -> Value {
         "panel": panel,
         "windows": app.webview_windows().keys().cloned().collect::<Vec<_>>(),
         "voice_helper": voice_binary().map(|p| p.exists()),
-        "hands_helper": helper_binary("jarvis-hands").map(|p| p.exists()),
+        "hands_helper": helper_binary("tandem-hands").map(|p| p.exists()),
         "voice_running": app.state::<Voice>().0.lock().map(|v| v.is_some()).unwrap_or(false),
         "permissions": perms,
         "microphones": mics,
@@ -427,7 +427,7 @@ fn diagnostics(app: &AppHandle) -> Value {
 
 /// Accessibility (reading and controlling other apps) is checked by the hands helper.
 fn accessibility(prompt: bool) -> &'static str {
-    let Some(bin) = helper_binary("jarvis-hands") else { return "unknown" };
+    let Some(bin) = helper_binary("tandem-hands") else { return "unknown" };
     let mut cmd = Command::new(bin);
     cmd.arg("trusted");
     if prompt {
@@ -501,7 +501,7 @@ async fn screen_check() -> Value {
         return json!({ "unsupported": true });
     }
     tauri::async_runtime::spawn_blocking(|| {
-        let Some(bin) = helper_binary("jarvis-hands") else { return json!({ "unsupported": true }) };
+        let Some(bin) = helper_binary("tandem-hands") else { return json!({ "unsupported": true }) };
         Command::new(bin)
             .arg("screencheck")
             .stdin(Stdio::null())
@@ -524,7 +524,7 @@ fn perm_guide(app: AppHandle, kind: Option<String>) {
     #[cfg(target_os = "macos")]
     {
         let Some(kind) = kind.filter(|k| k == "accessibility" || k == "screen") else { return };
-        let Some(bin) = helper_binary("jarvis-hands") else { return };
+        let Some(bin) = helper_binary("tandem-hands") else { return };
         // The Jarvis.app around this binary; a dev build has none, so the panel shows text only.
         let bundle = std::env::current_exe()
             .ok()
@@ -755,7 +755,7 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
         Some(w) => w,
         None => {
             let b = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("panel/index.html".into()))
-                .title("Jarvis")
+                .title("Tandem")
                 .inner_size(PANEL_W, PANEL_H)
                 .resizable(false)
                 .maximizable(false)
@@ -913,7 +913,7 @@ fn open_onboarding(app: &AppHandle, mode: Option<&str>) {
     }
     let url = if chat { "onboarding/index.html?mode=chat" } else { "onboarding/index.html" };
     let mut b = WebviewWindowBuilder::new(app, ONBOARDING_LABEL, WebviewUrl::App(url.into()))
-        .title(if chat { "Get to know you" } else { "Welcome to Jarvis" })
+        .title(if chat { "Get to know you" } else { "Welcome to Tandem" })
         .inner_size(780.0, 540.0)
         .resizable(false)
         .maximizable(false)
@@ -1087,12 +1087,12 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
         let scale = mon.scale_factor();
         let pos = mon.position().to_logical::<f64>(scale);
         let size = mon.size().to_logical::<f64>(scale);
-        let init = format!("window.JARVIS_ONLY=[{}];window.JARVIS_AUTOSOUND=true;window.JARVIS_UNIT=400;", mine.join(","));
+        let init = format!("window.TANDEM_ONLY=[{}];window.TANDEM_AUTOSOUND=true;window.TANDEM_UNIT=400;", mine.join(","));
         // Linux: the page reports its click areas (host.js). Linux and Windows: the window stops a pixel short of the
         // screen, as one of exactly its size is taken for a fullscreen app (GNOME then hides its top bar; Windows
         // draws a strip by an auto-hidden taskbar, #58).
         #[cfg(target_os = "linux")]
-        let init = format!("{init}window.JARVIS_LINUX={:?};", linux::session().name());
+        let init = format!("{init}window.TANDEM_LINUX={:?};", linux::session().name());
         #[cfg(not(target_os = "macos"))]
         let size = tauri::LogicalSize::new(size.width, size.height - 1.0);
         let label = format!("overlay-{gen}-{i}");
@@ -1105,7 +1105,7 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
         #[cfg(not(target_os = "linux"))]
         let unmanaged = false;
         let w = WebviewWindowBuilder::new(app, label, WebviewUrl::App("desktop.html".into()))
-            .title("Jarvis")
+            .title("Tandem")
             .visible(!unmanaged)
             .transparent(true)
             .decorations(false)
@@ -1562,8 +1562,8 @@ fn fallback_menu(app: &AppHandle, status: &str) {
     set_menu(app, &[
         json!({ "id": "status", "label": status, "enabled": false }),
         json!({ "sep": true }),
-        json!({ "id": "restart", "label": "Restart Jarvis" }),
-        json!({ "id": "quit", "label": "Quit Jarvis" }),
+        json!({ "id": "restart", "label": "Restart Tandem" }),
+        json!({ "id": "quit", "label": "Quit Tandem" }),
     ]);
 }
 
@@ -1576,10 +1576,33 @@ fn helper_binary(name: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// The folder that holds the app's folder: the home folder, or TANDEM_DATA_DIR (tests and benchmarks), as datadir.mjs.
+/// The home folder is looked up as Node's os.homedir() does: USERPROFILE first on Windows, HOME elsewhere.
+pub(crate) fn data_base() -> Option<PathBuf> {
+    let (first, second) = if cfg!(windows) { ("USERPROFILE", "HOME") } else { ("HOME", "USERPROFILE") };
+    test_data_dir()
+        .or_else(|| std::env::var_os(first))
+        .or_else(|| std::env::var_os(second))
+        .map(PathBuf::from)
+}
+
+fn test_data_dir() -> Option<std::ffi::OsString> {
+    crate::sidecar::app_env("DATA_DIR").filter(|v| !v.is_empty())
+}
+
+/// Where the old layout (sidekick/ and sidekick.json) is: ~/.gg, or the TANDEM_DATA_DIR folder itself (datadir.mjs
+/// oldBase), given the base data_base() returned.
+fn old_layout(base: &std::path::Path, test_dir: bool) -> PathBuf {
+    if test_dir {
+        base.to_path_buf()
+    } else {
+        base.join(".gg")
+    }
+}
+
 fn log_stdio(name: &str) -> Stdio {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .and_then(|h| log_path(std::path::Path::new(&h), name))
+    data_base()
+        .and_then(|h| log_path(&h, name))
         .and_then(|p| {
             rotate_log(&p);
             OpenOptions::new().create(true).append(true).open(p).ok()
@@ -1588,29 +1611,40 @@ fn log_stdio(name: &str) -> Stdio {
         .unwrap_or_else(Stdio::null)
 }
 
-/// The app's folder: ~/Jarvis. Before the rename it was ~/Roamies, which becomes ~/Jarvis the first time it's
-/// needed when there's no ~/Jarvis yet (datadir.mjs does the same, whichever runs first). If that rename fails, the
-/// old folder is used this run and the next one tries again.
-fn data_root(home: &std::path::Path) -> PathBuf {
-    let root = home.join("Jarvis");
-    let old = home.join("Roamies");
-    if root.exists() || !old.is_dir() {
+/// The app's folder's name, and its names before the renames, newest first. Same list as datadir.mjs.
+const ROOT_NAME: &str = "Tandem";
+const OLD_ROOT_NAMES: [&str; 2] = ["Jarvis", "Roamies"];
+
+/// The app's folder: ~/Tandem. Before the renames it was ~/Jarvis, and before that ~/Roamies: the newest one that
+/// exists becomes ~/Tandem the first time it's needed when there's no ~/Tandem yet; an older one is left alone. If
+/// the rename fails, the old folder is used this run and the next one tries again. The sidecar gets the result as
+/// TANDEM_HOME (datadir.mjs applies the same rule when run on its own).
+pub(crate) fn data_root(home: &std::path::Path) -> PathBuf {
+    let root = home.join(ROOT_NAME);
+    if root.exists() {
         return root;
     }
-    match std::fs::rename(&old, &root) {
+    let mut old = OLD_ROOT_NAMES.iter().map(|n| home.join(n)).filter(|p| p.is_dir());
+    let Some(newest) = old.next() else {
+        return root;
+    };
+    for o in old {
+        eprintln!("left {} as it is: {} is the newer copy", o.display(), newest.display());
+    }
+    match std::fs::rename(&newest, &root) {
         Ok(()) => root,
         Err(e) => {
-            eprintln!("couldn't rename {} to {}: {e}", old.display(), root.display());
-            old
+            eprintln!("couldn't rename {} to {}: {e}", newest.display(), root.display());
+            newest
         }
     }
 }
 
-/// Where the app's own logs go: ~/Jarvis/Data/logs. Until the sidecar has moved old data out of ~/.gg (datadir.mjs),
+/// Where the app's own logs go: ~/Tandem/Data/logs. Until the sidecar has moved old data out of ~/.gg (datadir.mjs),
 /// they stay in ~/.gg, so creating the new folder here never makes that move think it's already done.
 fn log_path(home: &std::path::Path, name: &str) -> Option<PathBuf> {
     let data = data_root(home).join("Data");
-    let old = home.join(".gg");
+    let old = old_layout(home, test_data_dir().is_some());
     if !data.exists() && (old.join("sidekick").exists() || old.join("sidekick.json").exists()) {
         return Some(old.join(name));
     }
@@ -1641,7 +1675,7 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
     #[cfg(target_os = "macos")]
     let (supported, on, approval) = {
         use objc2_service_management::{SMAppService, SMAppServiceStatus};
-        let in_apps = exe_s.starts_with("/Applications/") || exe_s.contains("/Applications/Jarvis.app/");
+        let in_apps = exe_s.starts_with("/Applications/") || exe_s.contains("/Applications/Tandem.app/");
         if !objc2::available!(macos = 13.0) || !installed || !in_apps {
             (false, false, false)
         } else {
@@ -1667,19 +1701,21 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
         if !installed {
             (false, false, false)
         } else {
-            let add = || { let v = format!("\"{}\"", exe.display()); reg(&["add", KEY, "/v", "Jarvis", "/t", "REG_SZ", "/d", &v, "/f"]) };
-            // Before the rename the entry was "Roamies", pointing at roamies.exe: it's replaced by "Jarvis" (this exe),
-            // so login never starts the old file.
-            if reg(&["query", KEY, "/v", "Roamies"]) {
-                reg(&["delete", KEY, "/v", "Roamies", "/f"]);
-                if set != Some(false) { add(); }
+            let add = || { let v = format!("\"{}\"", exe.display()); reg(&["add", KEY, "/v", "Tandem", "/t", "REG_SZ", "/d", &v, "/f"]) };
+            // Before the renames the entry was "Roamies" (roamies.exe), then "Jarvis" (jarvis.exe): either is replaced by
+            // "Tandem" (this exe), so login never starts the old file.
+            for old in ["Roamies", "Jarvis"] {
+                if reg(&["query", KEY, "/v", old]) {
+                    reg(&["delete", KEY, "/v", old, "/f"]);
+                    if set != Some(false) { add(); }
+                }
             }
             match set {
                 Some(true) => { add(); }
-                Some(false) => { reg(&["delete", KEY, "/v", "Jarvis", "/f"]); }
+                Some(false) => { reg(&["delete", KEY, "/v", "Tandem", "/f"]); }
                 None => {}
             }
-            (true, reg(&["query", KEY, "/v", "Jarvis"]), false)
+            (true, reg(&["query", KEY, "/v", "Tandem"]), false)
         }
     };
     #[cfg(target_os = "linux")]
@@ -1946,12 +1982,12 @@ fn main() {
                 app.set_menu(Menu::default(app.handle())?)?;
             }
 
-            let starting = MenuItem::with_id(app, "status", "Starting Jarvis…", false, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit Jarvis", true, None::<&str>)?;
+            let starting = MenuItem::with_id(app, "status", "Starting Tandem…", false, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit Tandem", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&starting, &quit])?;
             // Left click opens the panel; right click shows the short menu.
             let mut tray = TrayIconBuilder::with_id("jarvis")
-                .tooltip("Jarvis")
+                .tooltip("Tandem")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, e| {
@@ -1989,7 +2025,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("failed to run Jarvis")
+        .expect("failed to run Tandem")
         .run(|_, e| {
             if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
                 sidecar::QUITTING.store(true, Ordering::SeqCst);
@@ -2058,36 +2094,58 @@ mod tests {
     }
 
     #[test]
-    fn app_logs_go_in_the_jarvis_data_folder_once_old_data_has_moved() {
-        let home = std::env::temp_dir().join(format!("jarvis-logpath-{}", std::process::id()));
+    fn app_logs_go_in_the_tandem_data_folder_once_old_data_has_moved() {
+        let home = std::env::temp_dir().join(format!("tandem-logpath-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join(".gg").join("sidekick")).unwrap();
         assert_eq!(log_path(&home, "sidekick.log"), Some(home.join(".gg").join("sidekick.log")), "old data not moved yet");
-        assert!(!home.join("Jarvis").exists(), "and Data/ isn't created early");
-        std::fs::create_dir_all(home.join("Jarvis").join("Data")).unwrap();
-        let logs = home.join("Jarvis").join("Data").join("logs");
+        assert!(!home.join("Tandem").exists(), "and Data/ isn't created early");
+        std::fs::create_dir_all(home.join("Tandem").join("Data")).unwrap();
+        let logs = home.join("Tandem").join("Data").join("logs");
         assert_eq!(log_path(&home, "sidekick.log"), Some(logs.join("sidekick.log")), "after the move");
         assert!(logs.is_dir(), "the logs folder is made");
         let fresh = home.join("fresh");
         std::fs::create_dir_all(&fresh).unwrap();
-        assert_eq!(log_path(&fresh, "sidekick-voice.log"), Some(fresh.join("Jarvis").join("Data").join("logs").join("sidekick-voice.log")), "a fresh install");
+        assert_eq!(log_path(&fresh, "sidekick-voice.log"), Some(fresh.join("Tandem").join("Data").join("logs").join("sidekick-voice.log")), "a fresh install");
         let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
-    fn the_old_roamies_folder_becomes_jarvis() {
-        let home = std::env::temp_dir().join(format!("jarvis-rename-{}", std::process::id()));
+    fn an_old_folder_becomes_tandem() {
+        for old in OLD_ROOT_NAMES {
+            let home = std::env::temp_dir().join(format!("tandem-rename-{old}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(home.join(old).join("Data").join("logs")).unwrap();
+            std::fs::write(home.join(old).join("Data").join("settings.json"), "{}").unwrap();
+            let logs = home.join("Tandem").join("Data").join("logs");
+            assert_eq!(log_path(&home, "sidekick.log"), Some(logs.join("sidekick.log")), "{old}");
+            assert!(home.join("Tandem").join("Data").join("settings.json").is_file(), "its data came along from {old}");
+            assert!(!home.join(old).exists(), "{old} renamed, not copied");
+            // Both there (say, an older copy ran again): ~/Tandem wins and the old one is left alone.
+            std::fs::create_dir_all(home.join(old)).unwrap();
+            assert_eq!(data_root(&home), home.join("Tandem"));
+            assert!(home.join(old).exists());
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
+    #[test]
+    fn the_old_layout_is_where_datadir_mjs_looks() {
+        let base = std::path::Path::new("/x/base");
+        assert_eq!(old_layout(base, false), base.join(".gg"), "a real home: ~/.gg");
+        assert_eq!(old_layout(base, true), base.to_path_buf(), "TANDEM_DATA_DIR: the folder itself, as oldBase()");
+    }
+
+    #[test]
+    fn with_jarvis_and_roamies_both_there_the_newer_jarvis_moves() {
+        let home = std::env::temp_dir().join(format!("tandem-rename-both-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(home.join("Roamies").join("Data").join("logs")).unwrap();
-        std::fs::write(home.join("Roamies").join("Data").join("settings.json"), "{}").unwrap();
-        let logs = home.join("Jarvis").join("Data").join("logs");
-        assert_eq!(log_path(&home, "sidekick.log"), Some(logs.join("sidekick.log")));
-        assert!(home.join("Jarvis").join("Data").join("settings.json").is_file(), "its data came along");
-        assert!(!home.join("Roamies").exists(), "renamed, not copied");
-        // Both there (say, an older copy ran again): ~/Jarvis wins and the old one is left alone.
-        std::fs::create_dir_all(home.join("Roamies")).unwrap();
-        assert_eq!(data_root(&home), home.join("Jarvis"));
-        assert!(home.join("Roamies").exists());
+        std::fs::create_dir_all(home.join("Jarvis").join("Data")).unwrap();
+        std::fs::write(home.join("Jarvis").join("Data").join("settings.json"), "{\"from\":\"jarvis\"}").unwrap();
+        std::fs::create_dir_all(home.join("Roamies").join("Data")).unwrap();
+        assert_eq!(data_root(&home), home.join("Tandem"));
+        assert_eq!(std::fs::read_to_string(home.join("Tandem").join("Data").join("settings.json")).unwrap(), "{\"from\":\"jarvis\"}");
+        assert!(home.join("Roamies").is_dir() && !home.join("Jarvis").exists(), "Roamies is left alone");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

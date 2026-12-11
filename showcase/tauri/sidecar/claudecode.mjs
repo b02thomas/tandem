@@ -352,7 +352,7 @@ function sdkOptions(o, resume, link) {
     strictMcpConfig: true,
     mcpServers: { [MCP_SERVER]: bridge.config },
     allowedTools: bridge.allowedTools(),
-    canUseTool: async (name, toolInput) => (name.startsWith(TOOL_PREFIX) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: `${name} is not available in Jarvis.` }),
+    canUseTool: async (name, toolInput) => (name.startsWith(TOOL_PREFIX) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: `${name} is not available in Tandem.` }),
     includePartialMessages: true,
     pathToClaudeCodeExecutable: o.executable,
     env: o.env,

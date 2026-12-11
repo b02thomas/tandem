@@ -2,7 +2,7 @@
 
 Branch `chore/m1-rename`. Behaviour stays the same; only names and locations change. The facts below were measured on 11 Dec 2026. Re-check each one with `git grep` before you edit.
 
-- [ ] **T1.1 Product and bundle id**
+- [x] **T1.1 Product and bundle id**
   - Do:
     - Set `productName` to `Tandem` and `identifier` to `app.tandem.desktop` in `src-tauri/tauri.conf.json` (`:3`, `:5`) and in the platform confs.
     - Rename `Jarvis.entitlements` → `Tandem.entitlements` and update its references.
@@ -12,7 +12,7 @@ Branch `chore/m1-rename`. Behaviour stays the same; only names and locations cha
   - Keep: credits naming Jarvis, Roamies and GG Coder (About page, `THIRD_PARTY_NOTICES.md`), and the `LICENSE` file.
   - Done when: the bundled debug app's menu bar, About window and Dock show "Tandem"; `git grep -n "com.erictech.jarvis"` lists only the two Keychain constants (until T1.4) and `test/secrets.test.mjs`.
 
-- [ ] **T1.2 Environment variables in every language**
+- [x] **T1.2 Environment variables in every language**
   - Fact: `JARVIS_*` variables are read in Node, in Swift (`hands/main.swift:1006`, `voice/main.swift:71,984`), in Rust (`hands-win/src/act.rs:936`), in the installers (`get.sh`, `get.ps1`: `JARVIS_VERSION/REPO/URL/APP_DIR/NO_OPEN`) and in CI.
   - Do:
     - Add one small helper per language that reads `TANDEM_X` first, then `JARVIS_X`.
@@ -20,7 +20,7 @@ Branch `chore/m1-rename`. Behaviour stays the same; only names and locations cha
     - The installers accept the old names as a fallback.
   - Done when: `git grep -n JARVIS_` hits only the helpers' fallback lines, the installers' fallback lines and tests that check the fallback.
 
-- [ ] **T1.3 Data folder `~/Jarvis` → `~/Tandem`**
+- [x] **T1.3 Data folder `~/Jarvis` → `~/Tandem`**
   - Facts: `datadir.mjs:23` has one old name (`OLD_ROOT_NAME = 'Roamies'`); `:31` and `layout()` at `:46` hardcode `'Jarvis'`. The Rust shell renames the folder **too**: `data_root()` in `main.rs` (~1594) moves `~/Roamies` to `~/Jarvis`, and `log_path()` writes the shell's logs to `~/Jarvis/Data/logs`.
   - Do:
     - Turn this into an ordered list of old roots, `['Jarvis', 'Roamies']`, with target `'Tandem'`. Cases:
@@ -33,7 +33,7 @@ Branch `chore/m1-rename`. Behaviour stays the same; only names and locations cha
     - Update `test/datadir.test.mjs` (around `:159-166`) and add the cases above.
   - Done when: the datadir tests are green; a manual run on a copy of `~/Jarvis` (`TANDEM_DATA_DIR=<tmp>`) produces `<tmp>/Tandem` with the same files (`diff -r`); after starting the app, `~/Jarvis` is not recreated and the shell logs are in `~/Tandem/Data/logs`.
 
-- [ ] **T1.4 Keychain and own-window checks**
+- [x] **T1.4 Keychain and own-window checks**
   - Facts:
     - The macOS Keychain service `com.erictech.jarvis` is a constant in `hands/main.swift:1514`, and the helper has only `secret-get/-set/-delete`, no list (`:2233-2258`).
     - On Linux the `secret-tool` service is set in `secrets.mjs:102`.
@@ -50,16 +50,16 @@ Branch `chore/m1-rename`. Behaviour stays the same; only names and locations cha
     - Manual check on this Mac: after the first start, the saved keys work and Keychain Access shows them under `app.tandem.desktop`.
     - Pointing at or screenshotting our own overlay still treats it as ours.
 
-- [ ] **T1.5 Default wake word in all three places**
+- [x] **T1.5 Default wake word in all three places**
   - Fact: the default lives in `wakename.mjs:4`, `voice/main.swift:482` (`defaultNames = ["jarvis"]`) and `voice-win/src/wake.rs:7`. `cleanWakeName` stores the default as `''` (`wakename.mjs:13`).
   - Do: change all three to `tandem`. A stored custom name is kept. A stored `''` now means Tandem, which is intended.
   - Done when: the wakename tests are green; manual check: say "Tandem" in Classic mode and the app wakes.
 
-- [ ] **T1.6 Release names**
+- [x] **T1.6 Release names**
   - Do: rename the asset names in `get.sh`, `get.ps1` and `release.yml` together (AGENTS.md: keep them in step), plus the `latest.json` and update-feed names.
   - Done when: `git grep -n "Jarvis-macos\|Jarvis-windows\|Jarvis-linux"` returns nothing.
 
-- [ ] **T1.7 Permissions note**
+- [x] **T1.7 Permissions note**
   - Do: a new bundle id means macOS asks again for microphone, accessibility and screen recording, because those permissions are tied to the bundle id. Add this to `docs/phase-1/LOG.md` for M7. Onboarding step "Permissions" handles it.
   - Done when: LOG.md has the note.
 

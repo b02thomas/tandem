@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 process.env.TZ = 'America/New_York';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-snooze-test-'));
-process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.JARVIS_DATA_DIR;
+process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.TANDEM_DATA_DIR;
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 const { snoozeUntil, snoozeTarget, SNOOZE_WINDOW_MS } = await import('../snooze.mjs');
 const S = await import('../store.mjs');

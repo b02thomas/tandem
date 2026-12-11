@@ -23,8 +23,8 @@ if (process.platform !== 'darwin' || spawnSync('swiftc', ['--version']).status !
 } else {
   const shared = fs.readdirSync(path.join(root, 'shared')).filter((f) => f.endsWith('.swift')).sort().map((f) => path.join(root, 'shared', f));
   const extra = fs.readdirSync(path.join(root, 'hands')).filter((f) => f.endsWith('.swift') && f !== 'main.swift').sort().map((f) => path.join(root, 'hands', f));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-hands-'));
-  const bin = path.join(dir, 'jarvis-hands');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tandem-hands-'));
+  const bin = path.join(dir, 'tandem-hands');
   const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
   try {
     const c = spawnSync('swiftc', ['-swift-version', '5', '-target', `${arch}-apple-macos11.0`, '-Xlinker', '-weak_framework', '-Xlinker', 'ScreenCaptureKit', '-o', bin, main, ...extra, ...shared], { encoding: 'utf8' });

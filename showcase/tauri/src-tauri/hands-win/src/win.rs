@@ -215,7 +215,7 @@ pub fn is_jarvis(pid: u32, exe: &str) -> bool {
         let me = std::process::id();
         (me, parent_pid(me))
     });
-    pid == me || Some(pid) == parent || ["jarvis", "jarvis-voice", "jarvis-hands"].contains(&exe.to_lowercase().as_str())
+    pid == me || Some(pid) == parent || ["tandem", "tandem-voice", "tandem-hands"].contains(&exe.to_lowercase().as_str())
 }
 
 // ---------- windows ----------

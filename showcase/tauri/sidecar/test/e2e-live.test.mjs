@@ -15,8 +15,8 @@ import { fileURLToPath } from 'node:url';
 
 const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-e2e-live-')));
 process.env.HOME = process.env.USERPROFILE = tmp;
-process.env.JARVIS_DATA_DIR = path.join(tmp, 'data');
-process.env.JARVIS_FAKE_AGENT = fileURLToPath(new URL('./fakeagent.mjs', import.meta.url));
+process.env.TANDEM_DATA_DIR = path.join(tmp, 'data');
+process.env.TANDEM_FAKE_AGENT = fileURLToPath(new URL('./fakeagent.mjs', import.meta.url));
 process.env.FAKE_LOG = path.join(tmp, 'fake.log');
 const HANDS = ['darwin', 'win32'].includes(process.platform);
 
@@ -45,7 +45,7 @@ if (a[0] === 'capture') { fs.writeFileSync(a[1], 'x'); o = { ok: true, file: a[1
 console.log(JSON.stringify(o));
 `);
 fs.writeFileSync(callLog, '');
-process.env.JARVIS_HANDS = handsFake;
+process.env.TANDEM_HANDS = handsFake;
 
 // No real network: every fetch is recorded and answered with an empty page.
 const fetched = [];

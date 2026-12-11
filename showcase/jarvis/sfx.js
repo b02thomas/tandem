@@ -133,7 +133,7 @@
   };
 
   const start = () => { if (!live) { const ac = new AudioContext(); live = rig(ac, ac.destination); } live.ac.resume(); unlocked = true; };
-  if (window.JARVIS_AUTOSOUND) start();
+  if (window.TANDEM_AUTOSOUND) start();
   addEventListener('pointerdown', start, { capture: true });
   addEventListener('keydown', start, { capture: true });
 

@@ -1,10 +1,11 @@
 // The user's own API keys (Fish Audio), kept the safest way each system offers:
-// - macOS: the login keychain, through the signed jarvis-hands helper (secret-get/-set/-delete). Encrypted,
+// - macOS: the login keychain, through the signed tandem-hands helper (secret-get/-set/-delete). Encrypted,
 //   locked with their Mac login, readable without a prompt only by that helper.
-// - Windows: DPAPI (encrypted for this Windows user only), stored in ~/Jarvis/Data/secrets.json.
+// - Windows: DPAPI (encrypted for this Windows user only), stored in ~/Tandem/Data/secrets.json.
 // - Linux: the desktop's keyring (GNOME Keyring, KWallet or KeePassXC, through the Secret Service), with secret-tool.
 // The secret travels on stdin/stdout, never in a command line. There's no plain-text fallback: if the safe
-// store fails, the key isn't saved. JARVIS_DATA_DIR test runs without the helper use a file in that folder.
+// store fails, the key isn't saved. TANDEM_DATA_DIR test runs without the helper use a file in that folder.
+import { appEnv } from './env.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -38,30 +39,37 @@ export function retryLoad(load, { delays = [30_000, 60_000, 120_000, 300_000, 60
 
 const lastJson = (s) => { try { return JSON.parse(String(s).trim().split('\n').pop() || '{}'); } catch { return {}; } };
 
-/** A secret store for this machine. `exec` is runInput (tests swap it). */
+// The keychain/keyring service the keys are kept under, and the one from before the rename (copied over once by
+// migrateSecrets).
+export const SERVICE = 'app.tandem.desktop';
+export const OLD_SERVICE = 'com.erictech.jarvis';
+
+/** A secret store for this machine. `exec` is runInput (tests swap it). On macOS and Linux it also has `legacy`:
+ *  get and delete for the keys still kept under OLD_SERVICE. */
 export function createSecrets({ platform = process.platform, hands = '', dataDir = '', exec = runInput } = {}) {
   const check = (name) => { if (!NAME.test(name)) throw new Error('bad secret name'); };
 
   if (platform === 'darwin' && hands) {
-    return {
-      kind: 'keychain',
+    const store = (service) => ({
       async get(name) {
         check(name);
-        const r = lastJson((await exec(hands, ['secret-get', name])).stdout);
+        const r = lastJson((await exec(hands, ['secret-get', name, '--service', service])).stdout);
         if (!r.ok) throw new Error(r.error || 'keychain unavailable');
         return r.found ? r.value : null;
       },
       async set(name, value) {
         check(name);
-        const r = lastJson((await exec(hands, ['secret-set', name], value)).stdout);
+        const r = lastJson((await exec(hands, ['secret-set', name, '--service', service], value)).stdout);
         if (!r.ok) throw new Error(r.error || 'keychain unavailable');
       },
       async delete(name) {
         check(name);
-        const r = lastJson((await exec(hands, ['secret-delete', name])).stdout);
+        const r = lastJson((await exec(hands, ['secret-delete', name, '--service', service])).stdout);
         if (!r.ok) throw new Error(r.error || 'keychain unavailable');
       },
-    };
+    });
+    const old = store(OLD_SERVICE);
+    return { kind: 'keychain', ...store(SERVICE), legacy: { get: old.get, delete: old.delete } };
   }
 
   // Encrypted blobs (Windows) or, in test runs only, plain values: one JSON file, owner-only.
@@ -99,36 +107,86 @@ export function createSecrets({ platform = process.platform, hands = '', dataDir
   }
 
   if (platform === 'linux') {
-    const attrs = (name) => ['service', 'com.erictech.jarvis', 'account', name];
+    const attrs = (name, service = SERVICE) => ['service', service, 'account', name];
     // secret-tool missing, or no keyring answering on the session bus: say which, so it can be fixed.
     const problem = (r) => {
       if (r.code === -1 && /ENOENT/.test(r.stderr)) return 'secret-tool isn\'t installed (it comes in libsecret-tools on Debian and Ubuntu, libsecret on Fedora and Arch)';
       const why = String(r.stderr || '').trim().split('\n').pop().slice(0, 160);
       return `the keyring didn't answer${why ? ` (${why})` : ''}; a keyring app such as GNOME Keyring or KWallet needs to be running`;
     };
+    const get = async (name, service) => {
+      check(name);
+      const r = await exec('secret-tool', ['lookup', ...attrs(name, service)]);
+      if (r.code === 0) return r.stdout || null;
+      // Not found: exit 1 with nothing said. Anything said is a keyring that couldn't be reached.
+      if (r.code === 1 && !String(r.stderr).trim()) return null;
+      throw new Error(problem(r));
+    };
+    const del = async (name, service) => {
+      check(name);
+      const r = await exec('secret-tool', ['clear', ...attrs(name, service)]);
+      if (r.code !== 0 && String(r.stderr).trim()) throw new Error(problem(r));
+    };
     return {
       kind: 'keyring',
-      async get(name) {
-        check(name);
-        const r = await exec('secret-tool', ['lookup', ...attrs(name)]);
-        if (r.code === 0) return r.stdout || null;
-        // Not found: exit 1 with nothing said. Anything said is a keyring that couldn't be reached.
-        if (r.code === 1 && !String(r.stderr).trim()) return null;
-        throw new Error(problem(r));
-      },
+      get: (name) => get(name),
       async set(name, value) {
         check(name);
-        const r = await exec('secret-tool', ['store', '--label', `Jarvis: ${name}`, ...attrs(name)], value);
+        const r = await exec('secret-tool', ['store', '--label', `Tandem: ${name}`, ...attrs(name)], value);
         if (r.code !== 0) throw new Error(problem(r));
       },
-      async delete(name) {
-        check(name);
-        const r = await exec('secret-tool', ['clear', ...attrs(name)]);
-        if (r.code !== 0 && String(r.stderr).trim()) throw new Error(problem(r));
-      },
+      delete: (name) => del(name),
+      legacy: { get: (name) => get(name, OLD_SERVICE), delete: (name) => del(name, OLD_SERVICE) },
     };
   }
 
-  if (process.env.JARVIS_DATA_DIR) return fileStore(path.join(dataDir, 'test-secrets.json'), (v) => v, (v) => v, 'test-file');
+  if (appEnv('DATA_DIR')) return fileStore(path.join(dataDir, 'test-secrets.json'), (v) => v, (v) => v, 'test-file');
   return { kind: 'none', get: async () => null, set: async () => { throw new Error('no safe place to keep keys on this system'); }, delete: async () => {} };
+}
+
+/**
+ * Moves each named key from the old service to the new one: copy, read back, and only then remove the old item. A
+ * key already saved under the new service wins; the old item is removed only when it holds the same value. A key that
+ * can't be copied (the user denied the keychain prompt, the keyring is locked, the read-back differs) keeps the old
+ * item, leaves nothing under the new service, and is listed in `failed`, so the caller can try again or ask for it. A
+ * copy that works but whose old item can't be removed counts as moved (the key works); the old item is only logged.
+ * A store without `legacy` has nothing to move (Windows keeps its sealed file in Data/, which moved with the folder).
+ */
+/** What to do after a migrateSecrets run that was the `tries`-th attempt: `done` stops further runs; `ask` is set when
+ *  keys are given up on (after `max` attempts, so a keychain that was only locked or a prompt that went unanswered at
+ *  login gets another chance on the next start) and the user should enter them again. */
+export function moveOutcome(result, tries, max = 3) {
+  if (!result.failed.length) return { done: true, tries, ask: [] };
+  return tries >= max ? { done: true, tries, ask: result.failed } : { done: false, tries, ask: [] };
+}
+
+export async function migrateSecrets(store, names, { log = () => {} } = {}) {
+  const out = { moved: [], failed: [], absent: [], kept: [] };
+  if (!store?.legacy) return out;
+  for (const name of new Set(names)) {
+    try {
+      const old = await store.legacy.get(name);
+      if (old == null) { out.absent.push(name); continue; }
+      const current = await store.get(name);
+      if (current != null && current !== old) {
+        log(`kept the old ${name}: a different one is already saved under ${SERVICE}`);
+        out.kept.push(name);
+        continue;
+      }
+      if (current == null) {
+        await store.set(name, old);
+        if ((await store.get(name)) !== old) {
+          await store.delete(name).catch(() => {});
+          throw new Error('the copy did not read back');
+        }
+      }
+    } catch (e) {
+      log(`couldn't move ${name} to ${SERVICE}, the old one stays: ${e.message}`);
+      out.failed.push(name);
+      continue;
+    }
+    out.moved.push(name);
+    await store.legacy.delete(name).catch((e) => log(`moved ${name}, but its old item under ${OLD_SERVICE} stays: ${e.message}`));
+  }
+  return out;
 }

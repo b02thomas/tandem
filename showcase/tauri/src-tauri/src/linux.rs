@@ -49,14 +49,14 @@ pub(crate) fn init() {
         if env("DISPLAY").is_some_and(|d| !d.is_empty()) {
             std::env::set_var("GDK_BACKEND", "x11");
         } else {
-            eprintln!("Jarvis needs XWayland on a Wayland session (no DISPLAY is set): windows can't be placed or kept on top without it");
+            eprintln!("Tandem needs XWayland on a Wayland session (no DISPLAY is set): windows can't be placed or kept on top without it");
         }
     }
 }
 
 fn trace() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("JARVIS_TRACE").is_some())
+    *ON.get_or_init(|| crate::sidecar::app_env("TRACE").is_some())
 }
 
 // ---------- click-through by region ----------
@@ -79,7 +79,7 @@ pub(crate) fn set_hit_rects(window: &tauri::WebviewWindow, flat: &[f64]) {
     use gtk::cairo::{RectangleInt, Region};
     use gtk::prelude::WidgetExt;
     let rects = hit_rects(flat);
-    // JARVIS_TRACE=1: the shape goes to stderr, for checking click-through from outside (and for bug reports).
+    // TANDEM_TRACE=1: the shape goes to stderr, for checking click-through from outside (and for bug reports).
     if trace() {
         eprintln!("hit rects: {rects:?}");
     }
@@ -102,7 +102,7 @@ pub(crate) fn set_hit_rects(window: &tauri::WebviewWindow, flat: &[f64]) {
 
 /// COSMIC files every X11 window it manages with the apps: it ignores "keep above" (_NET_WM_STATE_ABOVE), so app
 /// windows cover the overlay, and it rounds and tints it like an app. It draws override-redirect windows (ones no
-/// window manager manages, like menus) above every app window, untouched. JARVIS_UNMANAGED=1 or 0 forces it.
+/// window manager manages, like menus) above every app window, untouched. TANDEM_UNMANAGED=1 or 0 forces it.
 fn unmanaged_for(desktop: Option<&str>, force: Option<&str>) -> bool {
     match force {
         Some("1") => true,
@@ -115,7 +115,7 @@ pub(crate) fn unmanaged_overlay() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let env = |k: &str| std::env::var(k).ok();
-        unmanaged_for(env("XDG_CURRENT_DESKTOP").as_deref(), env("JARVIS_UNMANAGED").as_deref())
+        unmanaged_for(env("XDG_CURRENT_DESKTOP").as_deref(), crate::sidecar::app_env("UNMANAGED").and_then(|v| v.into_string().ok()).as_deref())
     })
 }
 
@@ -517,10 +517,10 @@ fn exec_quoted(path: &str) -> Option<String> {
     Some(out)
 }
 
-/// The XDG autostart entry that starts Jarvis when the user logs in.
+/// The XDG autostart entry that starts Tandem when the user logs in.
 fn autostart_entry(program: &str) -> Option<String> {
     let exec = exec_quoted(program)?;
-    Some(format!("[Desktop Entry]\nType=Application\nName=Jarvis\nComment=AI desktop companion\nExec={exec}\nIcon=jarvis\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"))
+    Some(format!("[Desktop Entry]\nType=Application\nName=Tandem\nComment=Personal agent workspace\nExec={exec}\nIcon=tandem\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"))
 }
 
 /// Whether an autostart entry is switched on: desktops' own "startup apps" settings switch one off by adding
@@ -535,17 +535,23 @@ fn autostart_dir() -> Option<PathBuf> {
 }
 
 fn autostart_file() -> Option<PathBuf> {
-    Some(autostart_dir()?.join("jarvis.desktop"))
+    Some(autostart_dir()?.join("tandem.desktop"))
 }
 
-/// Before the rename the entry was roamies.desktop, starting the old roamies binary: it's replaced by jarvis.desktop
-/// (switched on only if the old one was, and only when there's no new one yet) and removed, so login never starts the
-/// old file. Returns whether the new entry should be written.
+/// Entries from before the renames, newest first: roamies.desktop, then jarvis.desktop, each starting its old binary.
+const OLD_AUTOSTART: [&str; 2] = ["jarvis.desktop", "roamies.desktop"];
+
+/// An old entry is replaced by tandem.desktop (switched on only if an old one was, and only when there's no new one
+/// yet) and removed, so login never starts the old file. Returns whether the new entry should be written.
 fn replace_old_autostart(dir: &std::path::Path) -> bool {
-    let old = dir.join("roamies.desktop");
-    let Ok(entry) = std::fs::read_to_string(&old) else { return false };
-    let _ = std::fs::remove_file(&old);
-    autostart_on(&entry) && !dir.join("jarvis.desktop").exists()
+    let mut on = false;
+    for name in OLD_AUTOSTART {
+        let old = dir.join(name);
+        let Ok(entry) = std::fs::read_to_string(&old) else { continue };
+        let _ = std::fs::remove_file(&old);
+        on |= autostart_on(&entry);
+    }
+    on && !dir.join("tandem.desktop").exists()
 }
 
 /// Open at Login: an entry in ~/.config/autostart, which GNOME, KDE and the other XDG desktops all run. It starts
@@ -578,11 +584,11 @@ pub(crate) fn login_item(set: Option<bool>, installed: bool) -> (bool, bool) {
     (true, std::fs::read_to_string(&file).is_ok_and(|e| autostart_on(&e)))
 }
 
-/// The program as a shell word, for commands people bind to keys (`<this> --talk`): plain `jarvis` when that's
+/// The program as a shell word, for commands people bind to keys (`<this> --talk`): plain `tandem` when that's
 /// what the package installed on PATH, else the AppImage or binary's full path, single-quoted if it needs it.
 fn launch_word(program: &str) -> String {
-    if program == "/usr/bin/jarvis" || program == "/usr/local/bin/jarvis" {
-        return "jarvis".into();
+    if program == "/usr/bin/tandem" || program == "/usr/local/bin/tandem" {
+        return "tandem".into();
     }
     if program.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c)) {
         return program.into();
@@ -591,7 +597,7 @@ fn launch_word(program: &str) -> String {
 }
 
 pub(crate) fn launch_command() -> String {
-    let program = appimage().or_else(|| std::env::current_exe().ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "jarvis".into());
+    let program = appimage().or_else(|| std::env::current_exe().ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "tandem".into());
     launch_word(&program)
 }
 
@@ -618,9 +624,13 @@ mod tests {
         assert!(!replace_old_autostart(&dir), "switched off stays off");
         assert!(!dir.join("roamies.desktop").exists());
         std::fs::write(dir.join("roamies.desktop"), "[Desktop Entry]\nExec=roamies\n").unwrap();
-        std::fs::write(dir.join("jarvis.desktop"), "[Desktop Entry]\nExec=jarvis\nHidden=true\n").unwrap();
+        std::fs::write(dir.join("tandem.desktop"), "[Desktop Entry]\nExec=tandem\nHidden=true\n").unwrap();
         assert!(!replace_old_autostart(&dir), "an existing new entry is kept as it is");
         assert!(!dir.join("roamies.desktop").exists());
+        std::fs::remove_file(dir.join("tandem.desktop")).unwrap();
+        std::fs::write(dir.join("jarvis.desktop"), "[Desktop Entry]\nExec=jarvis\n").unwrap();
+        assert!(replace_old_autostart(&dir), "the Jarvis-era entry that was on: write the new one");
+        assert!(!dir.join("jarvis.desktop").exists(), "and the Jarvis-era one is gone");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -654,7 +664,7 @@ mod tests {
     #[test]
     fn the_autostart_entry_quotes_the_program() {
         let e = autostart_entry("/home/kai/Apps/Jarvis 0.1.33.AppImage").expect("an entry");
-        assert!(e.starts_with("[Desktop Entry]\nType=Application\nName=Jarvis\n"));
+        assert!(e.starts_with("[Desktop Entry]\nType=Application\nName=Tandem\n"));
         assert!(e.contains("\nExec=\"/home/kai/Apps/Jarvis 0.1.33.AppImage\"\n"), "{e}");
         assert_eq!(exec_quoted("/usr/bin/jarvis").as_deref(), Some("\"/usr/bin/jarvis\""));
         // Characters a shell or the desktop would act on stay literal.
@@ -666,7 +676,7 @@ mod tests {
 
     #[test]
     fn the_command_to_bind_names_this_copy() {
-        assert_eq!(launch_word("/usr/bin/jarvis"), "jarvis", "the package's own command");
+        assert_eq!(launch_word("/usr/bin/tandem"), "tandem", "the package's own command");
         assert_eq!(launch_word("/home/kai/Apps/Jarvis_0.1.33_amd64.AppImage"), "/home/kai/Apps/Jarvis_0.1.33_amd64.AppImage");
         assert_eq!(launch_word("/home/kai/My Apps/Jarvis.AppImage"), "'/home/kai/My Apps/Jarvis.AppImage'");
         assert_eq!(launch_word("/home/kai/it's/Jarvis"), "'/home/kai/it'\\''s/Jarvis'");

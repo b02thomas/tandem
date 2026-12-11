@@ -1,5 +1,6 @@
 // What the model is told about the computer it's on, and which of the hands helper's features this one has.
 // Pure, so the wording for each system is tested without running on it (test/platform.test.mjs).
+import { appEnv } from './env.mjs';
 
 /** The prompt's platform line. "darwin" alone left the model using PC habits on a Mac (Cmd+End, cat -A), and the
  *  same goes the other way on Windows (Cmd, ls, grep). */
@@ -21,9 +22,9 @@ export function platformLine(platform, { macVersion = '', arch = '', release = '
   return `Platform: ${platform}.`;
 }
 
-/** Linux: "x11" or "wayland". The app says which (JARVIS_SESSION); run without it, the same signs the app reads. */
+/** Linux: "x11" or "wayland". The app says which (TANDEM_SESSION); run without it, the same signs the app reads. */
 export function linuxSession(env = process.env) {
-  if (env.JARVIS_SESSION === 'x11' || env.JARVIS_SESSION === 'wayland') return env.JARVIS_SESSION;
+  if (appEnv('SESSION', env) === 'x11' || appEnv('SESSION', env) === 'wayland') return appEnv('SESSION', env);
   return String(env.XDG_SESSION_TYPE ?? '').toLowerCase() === 'wayland' || env.WAYLAND_DISPLAY ? 'wayland' : 'x11';
 }
 
@@ -82,11 +83,11 @@ export const hasVoice = (platform) => platform === 'darwin' || platform === 'win
 /** The speech model has to be downloaded first (Parakeet): Windows and Linux. */
 export const needsVoiceModel = (platform) => platform === 'win32' || platform === 'linux';
 
-/** The wake word ("Hey Jarvis"): Apple's speech on macOS, the Parakeet helper on Windows and Linux. */
+/** The wake word ("Hey Tandem"): Apple's speech on macOS, the Parakeet helper on Windows and Linux. */
 export const hasWakeWord = (platform) => platform === 'darwin' || needsVoiceModel(platform);
 
 /** Whether the hands helper's tools are on: always on macOS (they explain what's missing), elsewhere when the
- *  helper is there (Jarvis sets JARVIS_HANDS to it). */
+ *  helper is there (Jarvis sets TANDEM_HANDS to it). */
 export const hasHands = (platform, hands) => platform === 'darwin' || !!hands;
 
 /** Ask About an Area (the snap shortcut and menu item): the helper's area selection, on macOS and Windows.

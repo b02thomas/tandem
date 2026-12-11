@@ -21,8 +21,13 @@ export const MODEL = {
 export const totalBytes = (model = MODEL) => model.files.reduce((n, f) => n + f.size, 0);
 export const sizeLabel = (model = MODEL) => `${Math.round(totalBytes(model) / 1e6)} MB`;
 
+// Windows keeps the speech model in %LOCALAPPDATA%\\Tandem; a copy from before the rename (…\\Jarvis) is used where it is,
+// so it isn't downloaded again.
 export function modelDir(model = MODEL) {
-  const root = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Jarvis') : dataPaths().dir;
+  const local = process.env.LOCALAPPDATA;
+  const old = local && path.join(local, 'Jarvis', 'models', model.id);
+  if (old && existsSync(old) && !existsSync(path.join(local, 'Tandem', 'models', model.id))) return old;
+  const root = local ? path.join(local, 'Tandem') : dataPaths().dir;
   return path.join(root, 'models', model.id);
 }
 
