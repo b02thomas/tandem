@@ -41,11 +41,11 @@ Paths in M0 and M1 are the old Jarvis paths (`showcase/tauri/...`); M2 moves the
   - Do: change the assertion to `/aborted|cancelled/i`, with a comment giving the reason above. Run the **full** suite with the Node version from T0.3. Fix any further red file only if the fix is in a test's expectation of a dependency; otherwise log it as `BLOCKED` and ask the owner.
   - Done when: `npm test` exits 0 on the bundled Node and LOG.md has the pass count (plus the system-Node result).
 
-- [ ] **T0.5 Build baseline**
+- [x] **T0.5 Build baseline**
   - Do: `cd showcase/tauri && ./build.sh dev`, then start the debug app once.
   - Done when: the build exits 0 and the app shows its menu-bar icon. Log the build time.
 
-- [ ] **T0.6 Size the rename**
+- [x] **T0.6 Size the rename**
   - Do: run these and log both numbers. M1's gate uses them.
     - `git grep -c -i jarvis -- . ':!design' ':!docs' | awk -F: '{s+=$2} END {print s}'`
     - `git grep -ohE 'JARVIS_[A-Z_]+' -- . ':!design' ':!docs' | sort -u | wc -l`
