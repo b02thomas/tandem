@@ -1,0 +1,863 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis Workspace — Visual Component & Architecture Walkthrough</title>
+<style>
+  @font-face { font-family: "Martian Mono"; src: url("./assets/fonts/martian-mono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+  @font-face { font-family: "Doto"; src: url("./assets/fonts/doto.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+  :root {
+    --bg: #0B0C0F;
+    --rail: #090A0D;
+    --side: #12141A;
+    --card: #171A21;
+    --hover: #1E222D;
+    --line: rgba(255,255,255,0.08);
+    --line-strong: rgba(255,255,255,0.15);
+    --text: #F3F4F6;
+    --sub: #9CA3AF;
+    --muted: #6B7280;
+    --amber: #F59E0B;
+    --amber-soft: rgba(245,158,11,0.12);
+    --amber-line: rgba(245,158,11,0.34);
+    --green: #10B981;
+    --green-soft: rgba(16,185,129,0.12);
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", sans-serif;
+    --mono: "Martian Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+  body { min-height: 100dvh; display: flex; background: var(--bg); }
+  .mono { font-family: var(--mono); }
+
+  /* Sticky Left Navigation Rail */
+  .toc {
+    width: 268px; flex-shrink: 0; position: sticky; top: 0; height: 100dvh;
+    background: var(--rail); border-right: 1px solid var(--line);
+    padding: 24px 16px; display: flex; flex-direction: column; overflow-y: auto;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 11px; padding: 6px 8px 18px;
+    border-bottom: 1px solid var(--line); margin-bottom: 16px;
+  }
+  .brand img {
+    width: 34px; height: 34px; border-radius: 50%; object-fit: cover;
+    border: 1px solid var(--amber-line); background: #000;
+  }
+  .toc-label {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.09em;
+    color: var(--muted); padding: 8px 10px 6px; text-transform: uppercase;
+  }
+  .toc-link {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px;
+    text-decoration: none; color: var(--sub); font-size: 12.5px; font-weight: 500;
+    border: 1px solid transparent; transition: all 0.2s cubic-bezier(0.16,1,0.3,1);
+    margin-bottom: 2px;
+  }
+  .toc-link:hover { background: var(--hover); color: var(--text); }
+  .toc-link.active { background: var(--amber-soft); color: #FCD34D; border-color: var(--amber-line); }
+  .toc-num { font-family: var(--mono); font-size: 10px; color: var(--muted); width: 20px; }
+  .toc-link.active .toc-num { color: var(--amber); }
+  .toc-foot {
+    margin-top: auto; padding-top: 16px; border-top: 1px solid var(--line);
+    font-size: 11px; color: var(--muted); line-height: 1.5;
+  }
+
+  /* Main Content Column */
+  .page { flex: 1; min-width: 0; padding: 44px 52px 96px; max-width: 1180px; }
+
+  /* Asymmetric Hero */
+  .hero {
+    display: grid; grid-template-columns: 1.45fr 0.85fr; gap: 28px;
+    padding-bottom: 40px; border-bottom: 1px solid var(--line); margin-bottom: 48px;
+    align-items: center;
+  }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono);
+    font-size: 11px; letter-spacing: 0.08em; color: #FCD34D;
+    background: var(--amber-soft); border: 1px solid var(--amber-line);
+    padding: 4px 10px; border-radius: 999px; margin-bottom: 16px;
+  }
+  .hero h1 { font-size: 34px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.12; }
+  .hero p { font-size: 15px; color: var(--sub); line-height: 1.65; margin-top: 14px; max-width: 62ch; }
+  .pillars {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 22px;
+  }
+  .pillar {
+    padding: 11px 13px; border-radius: 9px; background: var(--side); border: 1px solid var(--line);
+  }
+  .pillar strong { display: block; font-size: 12.5px; color: var(--text); margin-bottom: 3px; }
+  .pillar span { font-size: 11.5px; color: var(--muted); }
+  .hero-orb-card {
+    background: radial-gradient(circle at 50% 42%, rgba(245,158,11,0.14), transparent 58%), var(--side);
+    border: 1px solid var(--line-strong); border-radius: 16px; padding: 26px 24px;
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+  }
+  .hero-orb-card img {
+    width: 142px; height: 142px; border-radius: 50%; object-fit: cover;
+    border: 1px solid var(--amber-line); box-shadow: 0 0 42px rgba(245,158,11,0.22);
+  }
+  .hero-orb-card .cap { font-size: 12px; color: var(--sub); margin-top: 14px; line-height: 1.5; }
+
+  /* Component Sections */
+  .comp-sec { padding-bottom: 56px; margin-bottom: 56px; border-bottom: 1px solid var(--line); scroll-margin-top: 28px; }
+  .sec-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; margin-bottom: 18px; flex-wrap: wrap; }
+  .sec-idx { font-family: var(--mono); font-size: 11px; color: var(--amber); letter-spacing: 0.08em; }
+  .sec-head h2 { font-size: 24px; font-weight: 600; letter-spacing: -0.02em; margin-top: 4px; }
+  .sec-sub { font-size: 13.5px; color: var(--sub); margin-top: 6px; max-width: 70ch; line-height: 1.55; }
+  .files-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .file-chip {
+    font-family: var(--mono); font-size: 10.5px; color: var(--sub);
+    background: var(--side); border: 1px solid var(--line); padding: 4px 8px; border-radius: 6px;
+  }
+
+  /* Mockup Frame */
+  .shot-frame {
+    position: relative; border-radius: 14px; overflow: hidden;
+    border: 1px solid var(--line-strong); background: #07080A;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.55); cursor: zoom-in;
+    transition: transform 0.25s cubic-bezier(0.16,1,0.3,1), border-color 0.25s;
+  }
+  .shot-frame:hover { border-color: var(--amber-line); transform: translateY(-2px); }
+  .shot-frame img { display: block; width: 100%; height: auto; }
+  .zoom-hint {
+    position: absolute; right: 14px; bottom: 14px; font-family: var(--mono); font-size: 10.5px;
+    padding: 5px 10px; border-radius: 999px; background: rgba(11,12,15,0.88);
+    border: 1px solid var(--line-strong); color: var(--text); backdrop-filter: blur(8px);
+  }
+
+  /* 3-Column Spec Breakdown */
+  .spec-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 18px; }
+  .spec-box {
+    background: var(--side); border: 1px solid var(--line); border-radius: 11px; padding: 16px 18px;
+  }
+  .spec-box h3 {
+    font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; color: #FCD34D;
+    text-transform: uppercase; margin-bottom: 10px;
+  }
+  .spec-box ul { padding-left: 16px; font-size: 12.5px; color: #D1D5DB; line-height: 1.6; }
+  .spec-box li + li { margin-top: 5px; }
+  .spec-box code {
+    font-family: var(--mono); font-size: 11px; color: #FCD34D;
+    background: var(--card); padding: 1px 5px; border-radius: 4px;
+  }
+
+  /* Architecture & CarPlay Sections */
+  .arch-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 20px; }
+  .arch-card {
+    background: var(--side); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .arch-card.rec { border-color: var(--amber-line); background: linear-gradient(180deg, rgba(245,158,11,0.06), var(--side) 55%); }
+  .tag-rec {
+    align-self: flex-start; font-family: var(--mono); font-size: 10px; padding: 3px 8px;
+    border-radius: 999px; background: var(--amber-soft); border: 1px solid var(--amber-line); color: #FCD34D;
+  }
+  .tag-alt {
+    align-self: flex-start; font-family: var(--mono); font-size: 10px; padding: 3px 8px;
+    border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--sub);
+  }
+  .flow-box {
+    margin-top: 18px; padding: 18px 20px; border-radius: 12px;
+    background: var(--side); border: 1px solid var(--line-strong);
+  }
+  .flow-steps {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 12px;
+  }
+  .flow-step {
+    padding: 12px; border-radius: 9px; background: var(--card); border: 1px solid var(--line);
+  }
+  .flow-step .st-n { font-family: var(--mono); font-size: 10px; color: var(--amber); margin-bottom: 4px; }
+  .flow-step strong { display: block; font-size: 12.5px; margin-bottom: 4px; }
+  .flow-step p { font-size: 11.5px; color: var(--sub); line-height: 1.5; }
+
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
+  .bp-card {
+    background: var(--side); border: 1px solid var(--line); border-radius: 12px; padding: 20px;
+  }
+  .bp-card.highlight { border-color: rgba(16,185,129,0.34); }
+  .bp-card h3 { font-size: 15px; font-weight: 600; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  .bp-card p, .bp-card li { font-size: 12.5px; color: #D1D5DB; line-height: 1.6; }
+  .bp-card ul { padding-left: 16px; margin-top: 8px; }
+  .bp-card code { font-family: var(--mono); font-size: 11px; color: #FCD34D; background: var(--card); padding: 1px 5px; border-radius: 4px; }
+
+  /* Interactive Sign-off Checklist */
+  .signoff {
+    background: var(--side); border: 1px solid var(--line-strong); border-radius: 14px; padding: 24px;
+  }
+  .chk-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 16px; }
+  .chk-item {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 9px;
+    background: var(--card); border: 1px solid var(--line); cursor: pointer; font-size: 13px;
+  }
+  .chk-item input { accent-color: var(--amber); width: 15px; height: 15px; }
+  textarea.notes {
+    width: 100%; min-height: 86px; margin-top: 14px; padding: 12px 14px; border-radius: 9px;
+    background: var(--bg); border: 1px solid var(--line-strong); color: var(--text);
+    font-family: var(--sans); font-size: 13px; resize: vertical;
+  }
+  .btn-row { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+  .btn-copy {
+    padding: 8px 14px; border-radius: 8px; background: var(--amber); color: #111827;
+    border: none; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn-copy:active { transform: scale(0.98); }
+
+  /* Lightbox Modal */
+  .modal {
+    position: fixed; inset: 0; background: rgba(5,6,8,0.92); backdrop-filter: blur(8px);
+    display: none; align-items: center; justify-content: center; z-index: 100; padding: 28px;
+  }
+  .modal.open { display: flex; }
+  .modal-inner { position: relative; max-width: 1360px; width: 100%; display: flex; flex-direction: column; gap: 12px; }
+  .modal-inner img { width: 100%; max-height: 82dvh; object-fit: contain; border-radius: 12px; border: 1px solid var(--line-strong); }
+  .modal-bar { display: flex; justify-content: space-between; align-items: center; color: var(--sub); font-size: 13px; }
+  .m-btn {
+    padding: 6px 12px; border-radius: 7px; background: var(--card); border: 1px solid var(--line-strong);
+    color: var(--text); font-size: 12px; cursor: pointer;
+  }
+
+  @media (max-width: 1040px) {
+    .toc { display: none; }
+    .page { padding: 28px 20px 64px; }
+    .hero, .spec-grid, .arch-grid, .flow-steps, .two-col, .chk-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="toc" aria-label="Component Walkthrough">
+  <div class="brand">
+    <img src="./assets/jarvis-orb.gif" alt="Jarvis Orb">
+    <div>
+      <div style="font-size:13.5px;font-weight:600;color:var(--text);">Jarvis Workspace</div>
+      <div class="mono" style="font-size:10px;color:var(--amber);">DESIGN WALKTHROUGH</div>
+    </div>
+  </div>
+
+  <div class="toc-label">Components</div>
+  <a class="toc-link active" href="#sec-01"><span class="toc-num">01</span>Desktop Shell</a>
+  <a class="toc-link" href="#sec-02"><span class="toc-num">02</span>Unified Inbox</a>
+  <a class="toc-link" href="#sec-03"><span class="toc-num">03</span>Composio OAuth Hub</a>
+  <a class="toc-link" href="#sec-04"><span class="toc-num">04</span>Agent &amp; Orca Lanes</a>
+  <a class="toc-link" href="#sec-05"><span class="toc-num">05</span>Calendar Workspace</a>
+  <a class="toc-link" href="#sec-06"><span class="toc-num">06</span>Floating Orb &amp; Icons</a>
+  <a class="toc-link" href="#sec-07"><span class="toc-num">07</span>iPhone &amp; CarPlay</a>
+
+  <div class="toc-label" style="margin-top:12px;">Architecture</div>
+  <a class="toc-link" href="#sec-08"><span class="toc-num">08</span>Open-Source &amp; Composio</a>
+  <a class="toc-link" href="#sec-09"><span class="toc-num">09</span>iPhone &amp; CarPlay Spec</a>
+  <a class="toc-link" href="#sec-10"><span class="toc-num">10</span>Sign-Off Checklist</a>
+
+  <div class="toc-foot">
+    Based on Jarvis v0.2.12 (Tauri v2 + Node v24 sidecar + Swift macOS helpers). Click any mockup to inspect full-screen.
+  </div>
+</nav>
+
+<main class="page">
+  <header class="hero">
+    <div>
+      <div class="eyebrow"><span style="width:6px;height:6px;border-radius:50%;background:var(--amber);display:inline-block;"></span>VISUAL ARCHITECTURE SPEC · PRE-BUILD REVIEW</div>
+      <h1>Jarvis Workspace — Slack × Orca × Grok Mix</h1>
+      <p>
+        This walkthrough maps out every screen and system boundary before we touch production code: keeping Jarvis's signature floating orb overlay intact while adding a persistent, resizable macOS desktop workspace, Composio-powered multi-app inbox, integrated calendar, custom icon system, and a private iPhone + Apple CarPlay voice bridge.
+      </p>
+      <div class="pillars">
+        <div class="pillar"><strong>Persistent Desktop Window</strong><span>Resizable Tauri window + Dock icon alongside existing click-through orb</span></div>
+        <div class="pillar"><strong>Composio Unified Inbox</strong><span>1-click OAuth for Slack, Gmail, WhatsApp, GitHub, Linear &amp; Calendar</span></div>
+        <div class="pillar"><strong>Calendar &amp; Second Brain</strong><span>Week grid uniting Google/Apple Calendar with Jarvis commitments</span></div>
+        <div class="pillar"><strong>Private iPhone &amp; CarPlay</strong><span>Tailscale-secured Mac bridge + Dynamic Island + CallKit CarPlay</span></div>
+      </div>
+    </div>
+    <div class="hero-orb-card">
+      <img src="./assets/jarvis-orb.gif" alt="Animated Jarvis Orb">
+      <div class="cap">
+        <strong style="color:var(--text);display:block;margin-bottom:4px;">Dual-Surface Design</strong>
+        The animated LED orb stays floating over every space, while the new persistent Workspace window handles deep inbox, agent, and calendar work.
+      </div>
+    </div>
+  </header>
+
+  <!-- 01 -->
+  <section class="comp-sec" id="sec-01">
+    <div class="sec-head">
+      <div>
+        <div class="sec-idx">COMPONENT 01</div>
+        <h2>Persistent Desktop Workspace Shell (Slack × Orca × Grok)</h2>
+        <p class="sec-sub">A full, resizable macOS window with a Slack-style channel &amp; inbox sidebar, Grok-minimal central thread/chat stage, Orca-style active subagents list, and a right-hand Second Brain context drawer — while the floating orb remains active above the desktop.</p>
+      </div>
+      <div class="files-row">
+        <span class="file-chip">src-tauri/src/main.rs</span>
+        <span class="file-chip">showcase/desktop.html</span>
+        <span class="file-chip">sidecar/sidekick.mjs</span>
+      </div>
+    </div>
+    <div class="shot-frame" data-shot="0" data-title="01 · Persistent Desktop Workspace Shell">
+      <img src="./assets/01-desktop-shell.png" alt="Desktop Workspace Shell Mockup">
+      <span class="zoom-hint">Click to zoom</span>
+    </div>
+    <div class="spec-grid">
+      <div class="spec-box">
+        <h3>Key UI Elements</h3>
+        <ul>
+          <li><strong>Far-left Orca icon rail:</strong> instant switching across Inbox, Agent Command, Calendar, Composio Hub, and Second Brain.</li>
+          <li><strong>Slack-style channel tree:</strong> aggregates unread counts by source (Slack, Gmail, WhatsApp, GitHub) plus live background agents.</li>
+          <li><strong>Grok-clean center + Inspector:</strong> thread view paired with live Second Brain markdown citations and today's schedule.</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>Tauri &amp; Sidecar Wiring</h3>
+        <ul>
+          <li>Add a new persistent <code>workspace</code> window in <code>main.rs</code> (<code>resizable(true)</code>, <code>decorations(true)</code>, no blur auto-hide).</li>
+          <li>Toggle macOS Activation Policy dynamically between <code>Regular</code> (Dock icon shown when Workspace is open) and <code>Accessory</code>.</li>
+          <li><code>desktop.html</code> floating orb overlay stays untouched as its own transparent window layer.</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>Safety &amp; Controls</h3>
+        <ul>
+          <li>Inline Jarvis draft cards display the exact Second Brain source note used (<code>_context/q4-roadmap.md</code>).</li>
+          <li>Outbound sends stay locked behind an explicit <code>Approve &amp; Send</code> button unless <code>skipAllow</code> is enabled.</li>
+          <li>Global <code>⌘K</code> command palette searches messages, notes, calendar events, and tools locally.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section class="comp-sec" id="sec-02">
+    <div class="sec-head">
+      <div>
+        <div class="sec-idx">COMPONENT 02</div>
+        <h2>Composio Unified Messages Inbox</h2>
+        <p class="sec-sub">Brings Slack, Gmail, WhatsApp, GitHub, and Linear threads into a single triage view with priority tabs, Jarvis AI summaries grounded in your notes, and draft replies ready to send with one click.</p>
+      </div>
+      <div class="files-row">
+        <span class="file-chip">sidecar/composio.mjs</span>
+        <span class="file-chip">sidecar/safety.mjs</span>
+        <span class="file-chip">sidecar/secondbrain.mjs</span>
+      </div>
+    </div>
+    <div class="shot-frame" data-shot="1" data-title="02 · Composio Unified Messages Inbox">
+      <img src="./assets/02-unified-inbox.png" alt="Composio Unified Inbox Mockup">
+      <span class="zoom-hint">Click to zoom</span>
+    </div>
+    <div class="spec-grid">
+      <div class="spec-box">
+        <h3>Key UI Elements</h3>
+        <ul>
+          <li>Priority filter tabs: <code>Needs Reply</code>, <code>Agent Drafted</code>, <code>Mentions</code>, and <code>All</code>.</li>
+          <li>Unified message feed with app source badges, sender, relative timestamps, and amber unread dots.</li>
+          <li>Inline Jarvis Triage Summary card + editable Agent Drafted Reply composer with <code>Regenerate</code> and <code>Approve &amp; Send</code>.</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>Sidecar &amp; Composio Wiring</h3>
+        <ul>
+          <li><code>sidecar/composio.mjs</code> polls or streams normalized threads via Composio toolkits (Gmail, Slack, WhatsApp, GitHub).</li>
+          <li>Background triage agent scores urgency and cross-checks your Second Brain + Calendar before drafting replies.</li>
+          <li>Local index cache stored privately under <code>~/Jarvis/Data/</code> (<code>0600</code> file permissions).</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>Safety &amp; Controls</h3>
+        <ul>
+          <li>Every outbound Composio call (<code>composio.gmail.send_reply</code>, <code>slack.post_message</code>) passes through <code>safety.mjs</code>.</li>
+          <li>Per-app permission mode lets you keep sensitive channels <code>Read Only</code> while allowing drafts on others.</li>
+          <li>Dry-run preview shows exact recipient, tool name, and thread target before execution.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section class="comp-sec" id="sec-03">
+    <div class="sec-head">
+      <div>
+        <div class="sec-idx">COMPONENT 03</div>
+        <h2>Composio Integrations &amp; 1-Click OAuth Hub</h2>
+        <p class="sec-sub">Connect Slack, Gmail, Google Calendar, WhatsApp, GitHub, and Linear right inside Jarvis with Composio Managed OAuth — no manual JSON editing or multi-app developer portal setup.</p>
+      </div>
+      <div class="files-row">
+        <span class="file-chip">sidecar/composio.mjs</span>
+        <span class="file-chip">sidecar/secrets.mjs</span>
+        <span class="file-chip">sidecar/tools.mjs</span>
+      </div>
+    </div>
+    <div class="shot-frame" data-shot="2" data-title="03 · Composio Integrations & OAuth Hub">
+      <img src="./assets/03-composio-hub.png" alt="Composio OAuth Hub Mockup">
+      <span class="zoom-hint">Click to zoom</span>
+    </div>
+    <div class="spec-grid">
+      <div class="spec-box">
+        <h3>Key UI Elements</h3>
+        <ul>
+          <li>Composio Entity status header + searchable catalog across 250+ Composio toolkits.</li>
+          <li>Clean integration cards showing live connection badge, account label, and active tool count.</li>
+          <li>Per-app <code>Read Only</code> vs <code>Allow Actions</code> segmented switch + 1-click <code>Connect via OAuth</code> button.</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>How 1-Click Sign-In Works</h3>
+        <ul>
+          <li>Enter your Composio API key once (stored in macOS Keychain via <code>secrets.mjs</code>, never plain JSON).</li>
+          <li>Clicking <code>Connect via OAuth</code> calls Composio's <code>connectedAccounts.initiate()</code> and opens the browser OAuth screen.</li>
+          <li>Once authorized, connected app tools auto-register into Jarvis's tool registry (both Classic and Gemini Live).</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>Safety &amp; Controls</h3>
+        <ul>
+          <li>OAuth tokens stay managed by your Composio entity; no raw third-party passwords touch disk.</li>
+          <li>Read-only apps cannot send messages or mutate state even if prompted by an email injection.</li>
+          <li><code>_raw/</code> folder in your Second Brain remains permanently write-protected.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section class="comp-sec" id="sec-04">
+    <div class="sec-head">
+      <div>
+        <div class="sec-idx">COMPONENT 04</div>
+        <h2>Grok-Style Agent Command &amp; Orca Subagent Console</h2>
+        <p class="sec-sub">A minimalist, high-contrast command chat built around live tool traces, multi-provider switching (Gemini Live, Claude, ChatGPT, Ollama), and an Orca-style parallel subagent drawer showing background workers in real time.</p>
+      </div>
+      <div class="files-row">
+        <span class="file-chip">sidecar/livebrain.mjs</span>
+        <span class="file-chip">sidecar/agents.mjs</span>
+        <span class="file-chip">sidecar/subagents.mjs</span>
+      </div>
+    </div>
+    <div class="shot-frame" data-shot="3" data-title="04 · Grok-Style Agent Chat & Orca Subagent Console">
+      <img src="./assets/04-agent-chat.png" alt="Agent Chat and Orca Subagent Console Mockup">
+      <span class="zoom-hint">Click to zoom</span>
+    </div>
+    <div class="spec-grid">
+      <div class="spec-box">
+        <h3>Key UI Elements</h3>
+        <ul>
+          <li>Top bar with model picker, <code>Classic</code> vs <code>Gemini Live</code> toggle, and live context-window meter.</li>
+          <li>Monospace tool execution trace pills showing exact tool name and latency (e.g. <code>142ms</code>).</li>
+          <li>Right-hand Orca lane drawer tracking parallel background subagents (<code>Inbox Triage Scout</code>, <code>Calendar Prep Writer</code>).</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>Sidecar Wiring</h3>
+        <ul>
+          <li>Streams real-time deltas from <code>sidekick.mjs</code> and forked worker processes in <code>agents.mjs</code> over Tauri IPC events.</li>
+          <li>Supports voice input from both the floating orb hotkey (<code>⌃⌥</code>) and the Workspace composer bar.</li>
+          <li>Cross-checks conflicts automatically between incoming messages, calendar events, and Second Brain notes.</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>Safety &amp; Controls</h3>
+        <ul>
+          <li>Subagents inherit the exact <code>safety.mjs</code> rules and <code>loopguard.mjs</code> anti-loop caps.</li>
+          <li>Only one screen-operator subagent may run at a time; research/inbox scouts run safely in parallel.</li>
+          <li><code>memory.json</code> side-pass automatically redacts tokens and sensitive strings before saving facts.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section class="comp-sec" id="sec-05">
+    <div class="sec-head">
+      <div>
+        <div class="sec-idx">COMPONENT 05</div>
+        <h2>Integrated Calendar &amp; Commitments Workspace</h2>
+        <p class="sec-sub">Combines Google Calendar (via Composio), local Apple Calendar (EventKit), and Jarvis's own recurring commitments/reminders into a single week grid with automatic Second Brain meeting prep.</p>
+      </div>
+      <div class="files-row">
+        <span class="file-chip">sidecar/store.mjs</span>
+        <span class="file-chip">sidecar/jobs.mjs</span>
+        <span class="file-chip">sidecar/composio.mjs</span>
+      </div>
+    </div>
+    <div class="shot-frame" data-shot="4" data-title="05 · Integrated Calendar & Commitments Workspace">
+      <img src="./assets/05-calendar-view.png" alt="Calendar Workspace Mockup">
+      <span class="zoom-hint">Click to zoom</span>
+    </div>
+    <div class="spec-grid">
+      <div class="spec-box">
+        <h3>Key UI Elements</h3>
+        <ul>
+          <li><code>Day</code>, <code>Week</code>, and <code>Agenda</code> views with source filter chips (Google Calendar, Apple Calendar, Jarvis Commitments).</li>
+          <li>Solid blocks for calendar events + dashed amber cards for Jarvis AI-suggested slots and recurring reminders.</li>
+          <li>Right-hand Meeting Context drawer with attendee list, 1-click Join Call, Second Brain prep bullets, and natural-language scheduler.</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>Data &amp; Tool Wiring</h3>
+        <ul>
+          <li>New agent tools: <code>list_events</code>, <code>create_event</code>, <code>reschedule_event</code>, and <code>find_free_slots</code>.</li>
+          <li>Reads/writes Jarvis's existing commitment store (<code>store.mjs</code>) and scheduled jobs (<code>jobs.mjs</code>).</li>
+          <li>Optional EventKit helper in Swift (<code>src-tauri/hands/</code>) reads local Apple Calendar without needing cloud OAuth.</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>Safety &amp; Controls</h3>
+        <ul>
+          <li>Creating or moving events with external attendees pauses for confirmation via <code>safety.mjs</code>.</li>
+          <li>AI conflict detection surfaces overlaps immediately inside both Inbox replies and Agent Chat.</li>
+          <li>Works offline for local Apple Calendar + Jarvis commitments even when disconnected.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 -->
+  <section class="comp-sec" id="sec-06">
+    <div class="sec-head">
+      <div>
+        <div class="sec-idx">COMPONENT 06</div>
+        <h2>Floating Orb Overlay &amp; Custom Icon System</h2>
+        <p class="sec-sub">The glowing floating orb stays front and center across every desktop space with a compact glass HUD pill, paired with a custom macOS Dock icon, animated menu-bar tray states, and customizable orb color themes.</p>
+      </div>
+      <div class="files-row">
+        <span class="file-chip">jarvis/jarvis.js</span>
+        <span class="file-chip">jarvis/host.js</span>
+        <span class="file-chip">src-tauri/icons/</span>
+        <span class="file-chip">src-tauri/src/main.rs</span>
+      </div>
+    </div>
+    <div class="shot-frame" data-shot="5" data-title="06 · Floating Orb Overlay & Custom Icon System">
+      <img src="./assets/06-floating-orb.png" alt="Floating Orb and Custom Icons Mockup">
+      <span class="zoom-hint">Click to zoom</span>
+    </div>
+    <div class="spec-grid">
+      <div class="spec-box">
+        <h3>Key UI Elements</h3>
+        <ul>
+          <li>Floating amber LED sphere + compact HUD pill (<code>Talk ⌃⌥</code>, <code>Look ⌃⌘</code>, <code>Draw</code>, <code>Open Workspace</code>).</li>
+          <li>Custom dark obsidian squircle macOS Dock &amp; app icon (<code>icon.icns</code>).</li>
+          <li>3-state menu-bar tray icon (<code>Idle</code>, <code>Listening</code>, <code>Speaking</code>) + customizable orb themes.</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>Native &amp; Frontend Wiring</h3>
+        <ul>
+          <li>Clicking <code>Workspace</code> on the floating HUD pill brings the persistent desktop window forward instantly.</li>
+          <li>Update <code>tray_image()</code> in <code>main.rs</code> (or load PNG template assets) to swap tray states when voice activates.</li>
+          <li>Expose orb palette presets cleanly in <code>jarvis.js</code> / <code>10-dither.js</code> via settings.</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>Behavior &amp; Ergonomics</h3>
+        <ul>
+          <li>Click-through hit-testing (`set_hit_rects` / cursor tracking) ensures the floating orb never blocks underlying clicks.</li>
+          <li>Works over macOS fullscreen apps via existing <code>fullscreen.rs</code> + <code>over_fullscreen</code>.</li>
+          <li>Drag the orb anywhere on any monitor; position persists across restarts.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 -->
+  <section class="comp-sec" id="sec-07">
+    <div class="sec-head">
+      <div>
+        <div class="sec-idx">COMPONENT 07</div>
+        <h2>Private iPhone Companion &amp; Apple CarPlay</h2>
+        <p class="sec-sub">Take Jarvis in your pocket and on your car dashboard: privately installed on your iPhone, connected over encrypted Tailscale directly to your Mac's Jarvis sidecar, with Dynamic Island Live Activity, PiP floating orb, and hands-free CarPlay voice.</p>
+      </div>
+      <div class="files-row">
+        <span class="file-chip">sidecar/bridge.mjs</span>
+        <span class="file-chip">ios/JarvisMobile/</span>
+        <span class="file-chip">Tailscale.app</span>
+      </div>
+    </div>
+    <div class="shot-frame" data-shot="6" data-title="07 · Private iPhone Companion & Apple CarPlay">
+      <img src="./assets/07-iphone-carplay.png" alt="iPhone and Apple CarPlay Mockup">
+      <span class="zoom-hint">Click to zoom</span>
+    </div>
+    <div class="spec-grid">
+      <div class="spec-box">
+        <h3>iPhone Surfaces</h3>
+        <ul>
+          <li><strong>Dynamic Island Live Activity:</strong> mini amber orb + waveform stays pinned at the top of your iPhone while Jarvis is active.</li>
+          <li><strong>Picture-in-Picture Orb:</strong> floating draggable orb over iOS apps during an active live session.</li>
+          <li><strong>Mobile Inbox &amp; Voice:</strong> fast triage of unread Composio messages + Action Button trigger.</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>CarPlay Surfaces</h3>
+        <ul>
+          <li><strong>Phase 1 (Immediate):</strong> Native <code>CallKit</code> voice session routes Gemini Live audio cleanly through CarPlay mic &amp; speakers.</li>
+          <li><strong>Phase 2 (Home Icon):</strong> CarPlay Communication/Audio app screen with pulsing orb, live captions, and 4 large touch buttons.</li>
+          <li>Quick presets: <code>Read Unread Inbox</code>, <code>Today's Schedule</code>, <code>Mute</code>, <code>End</code>.</li>
+        </ul>
+      </div>
+      <div class="spec-box">
+        <h3>Private Security</h3>
+        <ul>
+          <li>Zero public servers: iPhone talks exclusively to your Mac's local WebSocket bridge over <strong>Tailscale</strong> (already installed on your Mac).</li>
+          <li>Device-paired bearer token stored in iOS Keychain + macOS Keychain.</li>
+          <li>Full access to your Second Brain, Composio Inbox, and Calendar while driving.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 08 -->
+  <section class="comp-sec" id="sec-08">
+    <div class="sec-head">
+      <div>
+        <div class="sec-idx">ARCHITECTURE 08</div>
+        <h2>Open-Source Structure &amp; Composio Integration Plan</h2>
+        <p class="sec-sub">Which open-source foundation gives us the Slack × Orca × Grok desktop UI fastest without breaking Jarvis's existing Tauri + Swift + Node v24 sidecar stack.</p>
+      </div>
+    </div>
+
+    <div class="arch-grid">
+      <div class="arch-card rec">
+        <span class="tag-rec">OPTION A · RECOMMENDED</span>
+        <h3 style="font-size:16px;font-weight:600;">React + Vite + Tailwind v4 + shadcn/ui inside Existing Tauri Shell</h3>
+        <p style="font-size:12.5px;color:var(--sub);line-height:1.6;">
+          Build the new persistent Workspace window using open-source <strong>shadcn/ui</strong> dashboard/mail/sidebar primitives and <strong>Assistant-UI / Vercel AI Elements</strong> patterns inside <code>showcase/workspace/</code>, compiling straight into <code>showcase/tauri/dist/workspace/</code>.
+        </p>
+        <ul style="padding-left:16px;font-size:12px;color:#D1D5DB;line-height:1.6;">
+          <li>Keeps <code>desktop.html</code> floating orb, Swift helpers, and <code>sidekick.mjs</code> 100% intact.</li>
+          <li>Zero server bloat; native Tauri IPC between Workspace, Rust shell, and Sidecar.</li>
+          <li>Fastest path to Slack 3-pane layout, Command Palette (<code>cmdk</code>), and Week Calendar.</li>
+        </ul>
+      </div>
+
+      <div class="arch-card">
+        <span class="tag-alt">OPTION B · HEAVY FORK</span>
+        <h3 style="font-size:16px;font-weight:600;">Fork Full Open-Source Chat App (LobeChat / Open-WebUI / Zulip)</h3>
+        <p style="font-size:12.5px;color:var(--sub);line-height:1.6;">
+          Adopt an entire prebuilt web chat/messaging codebase and strip out its backend to point at Jarvis.
+        </p>
+        <ul style="padding-left:16px;font-size:12px;color:var(--sub);line-height:1.6;">
+          <li>High maintenance overhead: Next.js/Python servers, own auth &amp; DB models conflict with Jarvis's file-based Second Brain.</li>
+          <li>Harder to wire into Jarvis's Swift screen-clicker, Gemini Live WebSocket, and <code>safety.mjs</code>.</li>
+        </ul>
+      </div>
+
+      <div class="arch-card">
+        <span class="tag-alt">OPTION C · MINIMAL VANILLA</span>
+        <h3 style="font-size:16px;font-weight:600;">Extend Existing Vanilla JS (<code>showcase/panel/</code>)</h3>
+        <p style="font-size:12.5px;color:var(--sub);line-height:1.6;">
+          Zero frontend build step — write raw DOM manipulation matching <code>panel.js</code>.
+        </p>
+        <ul style="padding-left:16px;font-size:12px;color:var(--sub);line-height:1.6;">
+          <li>Fine for simple settings pages, but tedious and error-prone for a rich 3-pane Slack inbox, virtualized threads, and drag/drop Calendar.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="flow-box">
+      <div class="mono" style="font-size:10.5px;color:var(--amber);letter-spacing:0.08em;">COMPOSIO INTEGRATION ARCHITECTURE (SIDECAR)</div>
+      <div class="flow-steps">
+        <div class="flow-step">
+          <div class="st-n">STEP 01 · AUTH</div>
+          <strong>Composio SDK</strong>
+          <p>Install <code>@composio/core</code> in <code>sidecar/</code>. Store your Composio API key in macOS Keychain via <code>secrets.mjs</code>.</p>
+        </div>
+        <div class="flow-step">
+          <div class="st-n">STEP 02 · 1-CLICK OAUTH</div>
+          <strong>Connect Apps</strong>
+          <p>Hub calls <code>connectedAccounts.initiate()</code> and opens the browser OAuth flow for Slack, Gmail, Calendar, GitHub, WhatsApp.</p>
+        </div>
+        <div class="flow-step">
+          <div class="st-n">STEP 03 · TOOL BRIDGE</div>
+          <strong>Auto-Register Tools</strong>
+          <p><code>composio.mjs</code> maps connected toolkit schemas into Jarvis's <code>tools.mjs</code> &amp; Gemini Live declarations.</p>
+        </div>
+        <div class="flow-step">
+          <div class="st-n">STEP 04 · SAFETY GATE</div>
+          <strong>Approve Before Send</strong>
+          <p>Read tools run automatically; write/send tools require <code>safety.mjs</code> approval + per-app Read-Only locks.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 09 -->
+  <section class="comp-sec" id="sec-09">
+    <div class="sec-head">
+      <div>
+        <div class="sec-idx">ARCHITECTURE 09</div>
+        <h2>Private iPhone Install, Floating Icon &amp; Apple CarPlay Blueprint</h2>
+        <p class="sec-sub">Exact technical facts on what Apple iOS allows for private installs, how to achieve the floating orb feel on iPhone, and how to run Jarvis hands-free in Apple CarPlay.</p>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="bp-card highlight">
+        <h3><span style="width:8px;height:8px;border-radius:50%;background:var(--green);display:inline-block;"></span>1. Private iPhone Installation</h3>
+        <ul>
+          <li><strong>Best option — Apple Developer Account ($99/yr):</strong> Distribute to yourself via <strong>private TestFlight</strong> (no App Store public listing, builds last 90 days, instant OTA updates) or Ad-Hoc provisioning. Required for CarPlay entitlements &amp; Push/Live Activities.</li>
+          <li><strong>Free Xcode Dev Signing:</strong> Works for testing over USB, but expires every <strong>7 days</strong> and Apple blocks CarPlay/CallKit background entitlements on free provisioning profiles.</li>
+          <li><strong>Zero-install fallback (No CarPlay UI):</strong> Mobile Web PWA over <strong>Tailscale</strong> — instant chat + inbox on Safari, though iOS Safari cannot register as a CarPlay audio/CallKit app.</li>
+        </ul>
+      </div>
+
+      <div class="bp-card">
+        <h3><span style="width:8px;height:8px;border-radius:50%;background:var(--amber);display:inline-block;"></span>2. "Floating Icon" on iPhone (What iOS Allows)</h3>
+        <p>Unlike macOS, iOS sandboxing forbids any third-party app from drawing a permanent floating button over other apps' screens. Here are the <strong>3 native iOS mechanisms</strong> that give you the same instant feel:</p>
+        <ul>
+          <li><strong>Dynamic Island + Live Activity:</strong> When Jarvis is listening or running an agent, the glowing amber orb + waveform sits persistently in the Dynamic Island and Lock Screen across every app.</li>
+          <li><strong>Picture-in-Picture (PiP) Floating Orb:</strong> Using <code>AVPictureInPictureController</code> during an active voice session renders a real draggable floating orb window over any app!</li>
+          <li><strong>Action Button / Control Center App Intent:</strong> One press anywhere on iPhone (even locked) opens Jarvis directly into Live Voice.</li>
+        </ul>
+      </div>
+
+      <div class="bp-card highlight">
+        <h3><span style="width:8px;height:8px;border-radius:50%;background:var(--green);display:inline-block;"></span>3. Apple CarPlay — Phase 1 (Works Immediately)</h3>
+        <p>You do <strong>not</strong> need to wait for Apple CarPlay app approval to talk to Jarvis in your car:</p>
+        <ul>
+          <li>Build a lightweight Swift iOS companion using <strong><code>CallKit</code> + <code>AVAudioSession</code></strong> (<code>.voiceChat</code> / Bluetooth HFP).</li>
+          <li>Trigger via iPhone Action Button or <em>"Hey Siri, call Jarvis"</em> (App Intent).</li>
+          <li>Your car's CarPlay dashboard automatically displays an active hands-free call screen with steering-wheel mute/hangup and routes car mic + speakers straight to <strong>Gemini Live</strong> via your Mac over <strong>Tailscale</strong> (`Tailscale.app` is already on your Mac).</li>
+        </ul>
+      </div>
+
+      <div class="bp-card">
+        <h3><span style="width:8px;height:8px;border-radius:50%;background:var(--amber);display:inline-block;"></span>4. Apple CarPlay — Phase 2 (Dedicated CarPlay Screen)</h3>
+        <p>If you want the Jarvis icon directly on the CarPlay home grid with touch buttons like <em>Read Unread Inbox</em> and <em>Today's Schedule</em>:</p>
+        <ul>
+          <li>Apply in Apple Developer portal for the <strong>CarPlay Communication</strong> (or Audio) entitlement — typically approved for personal/beta apps with a clear voice-messaging use case.</li>
+          <li>Implement <code>CPTemplateApplicationSceneDelegate</code> using <code>CPVoiceControlTemplate</code> (pulsing orb state) + <code>CPListTemplate</code> (unread Composio summary &amp; calendar briefings).</li>
+          <li>CarPlay enforces strict Apple templates (no arbitrary webviews), matching the mockup in Component 07.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 10 -->
+  <section class="comp-sec" id="sec-10" style="border-bottom:none;margin-bottom:0;">
+    <div class="signoff">
+      <div class="sec-idx">REVIEW &amp; SIGN-OFF</div>
+      <h2 style="font-size:20px;font-weight:600;margin-top:4px;">Approve Components or Flag Changes Before Implementation</h2>
+      <p style="font-size:13px;color:var(--sub);margin-top:6px;">Your selections save locally in this browser. Copy your summary and paste it back into our chat when ready to start coding.</p>
+
+      <div class="chk-grid" id="chk-grid">
+        <label class="chk-item"><input type="checkbox" data-id="01" checked> 01 · Persistent Desktop Workspace Shell (Slack × Orca × Grok)</label>
+        <label class="chk-item"><input type="checkbox" data-id="02" checked> 02 · Composio Unified Messages Inbox</label>
+        <label class="chk-item"><input type="checkbox" data-id="03" checked> 03 · Composio 1-Click OAuth Hub</label>
+        <label class="chk-item"><input type="checkbox" data-id="04" checked> 04 · Grok-Style Agent Chat &amp; Orca Subagents</label>
+        <label class="chk-item"><input type="checkbox" data-id="05" checked> 05 · Integrated Calendar &amp; Commitments</label>
+        <label class="chk-item"><input type="checkbox" data-id="06" checked> 06 · Floating Orb Overlay &amp; Custom Icons</label>
+        <label class="chk-item"><input type="checkbox" data-id="07" checked> 07 · Private iPhone Companion &amp; CarPlay</label>
+        <label class="chk-item"><input type="checkbox" data-id="08" checked> 08 · Option A (React + Vite + Tailwind + shadcn/ui in Tauri)</label>
+      </div>
+
+      <textarea class="notes" id="review-notes" placeholder="Optional tweaks (e.g., preferred accent color, calendar provider priority, specific apps to connect via Composio)..."></textarea>
+
+      <div class="btn-row">
+        <span class="mono" id="save-status" style="font-size:11px;color:var(--muted);">Saved locally</span>
+        <button class="btn-copy" id="copy-btn" type="button">Copy Review Summary</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Fullscreen Lightbox -->
+<div class="modal" id="lightbox" role="dialog" aria-modal="true" aria-label="Image preview">
+  <div class="modal-inner">
+    <img id="lb-img" src="" alt="">
+    <div class="modal-bar">
+      <span id="lb-title" class="mono"></span>
+      <div style="display:flex;gap:8px;">
+        <button class="m-btn" id="lb-prev" type="button">Prev (←)</button>
+        <button class="m-btn" id="lb-next" type="button">Next (→)</button>
+        <button class="m-btn" id="lb-close" type="button">Close (Esc)</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // Scroll-spy for left navigation rail
+  const links = [...document.querySelectorAll('.toc-link')];
+  const sections = links.map((a) => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      links.forEach((l) => l.classList.toggle('active', l.getAttribute('href') === '#' + e.target.id));
+    }
+  }, { rootMargin: '-20% 0px -65% 0px' });
+  sections.forEach((s) => io.observe(s));
+
+  // Lightbox zoom modal
+  const shots = [...document.querySelectorAll('.shot-frame')];
+  const modal = document.getElementById('lightbox');
+  const lbImg = document.getElementById('lb-img');
+  const lbTitle = document.getElementById('lb-title');
+  let cur = 0;
+
+  function openShot(i) {
+    cur = (i + shots.length) % shots.length;
+    const frame = shots[cur];
+    const img = frame.querySelector('img');
+    lbImg.src = img.getAttribute('src');
+    lbImg.alt = img.alt;
+    lbTitle.textContent = frame.dataset.title || img.alt;
+    modal.classList.add('open');
+  }
+  function closeShot() { modal.classList.remove('open'); }
+
+  shots.forEach((f, i) => f.addEventListener('click', () => openShot(i)));
+  document.getElementById('lb-close').addEventListener('click', closeShot);
+  document.getElementById('lb-prev').addEventListener('click', () => openShot(cur - 1));
+  document.getElementById('lb-next').addEventListener('click', () => openShot(cur + 1));
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeShot(); });
+  window.addEventListener('keydown', (e) => {
+    if (!modal.classList.contains('open')) return;
+    if (e.key === 'Escape') closeShot();
+    if (e.key === 'ArrowLeft') openShot(cur - 1);
+    if (e.key === 'ArrowRight') openShot(cur + 1);
+  });
+
+  // LocalStorage sign-off persistence
+  const KEY = 'jarvis_walkthrough_review_v1';
+  const boxes = [...document.querySelectorAll('#chk-grid input[type="checkbox"]')];
+  const notes = document.getElementById('review-notes');
+  const status = document.getElementById('save-status');
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (saved) {
+      boxes.forEach((b) => { if (b.dataset.id in (saved.checks || {})) b.checked = !!saved.checks[b.dataset.id]; });
+      if (typeof saved.notes === 'string') notes.value = saved.notes;
+    }
+  } catch {}
+
+  function persist() {
+    const data = {
+      checks: Object.fromEntries(boxes.map((b) => [b.dataset.id, b.checked])),
+      notes: notes.value,
+    };
+    try { localStorage.setItem(KEY, JSON.stringify(data)); status.textContent = 'Saved locally'; } catch {}
+  }
+  boxes.forEach((b) => b.addEventListener('change', persist));
+  notes.addEventListener('input', persist);
+
+  document.getElementById('copy-btn').addEventListener('click', async () => {
+    const approved = boxes.filter((b) => b.checked).map((b) => b.parentElement.textContent.trim());
+    const unapproved = boxes.filter((b) => !b.checked).map((b) => b.parentElement.textContent.trim());
+    const text = [
+      'Jarvis Walkthrough Sign-Off:',
+      'Approved:', ...approved.map((x) => `- ${x}`),
+      ...(unapproved.length ? ['Needs Changes:', ...unapproved.map((x) => `- ${x}`)] : []),
+      ...(notes.value.trim() ? ['Notes:', notes.value.trim()] : []),
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      status.textContent = 'Copied summary to clipboard';
+    } catch {
+      status.textContent = 'Copy failed (select manually)';
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+import { createRequire } from 'module';
+import { mkdirSync } from 'fs';
+const SHOTS = new URL('./shots/', import.meta.url).pathname; mkdirSync(SHOTS, { recursive: true });
+const require = createRequire('/Users/benediktthomas/.npm/_npx/9833c18b2d85bc59/node_modules/');
+const { chromium } = require('playwright');
+const b = await chromium.launch({ executablePath: '/Users/benediktthomas/Library/Caches/ms-playwright/chromium-1243/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing' });
+const p = await (await b.newContext({ viewport: { width: 1512, height: 920 } })).newPage(); p.setDefaultTimeout(4000);
+const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
+const step = async (n, f) => { try { await f(); console.log('ok   ' + n); } catch (e) { errs.push(n + ': ' + e.message.split('\n')[0]); console.log('FAIL ' + n); } };
+const shot = (n) => p.screenshot({ path: `${SHOTS}ac2-${n}.png` });
+await p.goto('file:///Users/benediktthomas/orca/projects/Steve/design/jarvis-app.html?page=ready'); await p.waitForTimeout(700);
+await step('snooze picker', async () => { await p.click('.acard [data-act="ac-snooze"]'); await p.waitForTimeout(250); await p.click('.snz-days button[data-d="1"]'); await p.waitForTimeout(100); await shot('picker'); await p.click('.snz-hours button:has-text("09")'); await p.waitForTimeout(250); await shot('snz-mid'); await p.waitForTimeout(700); const t = await p.textContent('.snz-pill'); if (!/Back Thu 09:00/.test(t)) throw new Error(t); await shot('snz-pill'); });
+await step('ask types in', async () => { await p.fill('#ask-in', 'add that the form is attached'); await p.press('#ask-in', 'Enter'); await p.waitForTimeout(700); await shot('typing'); await p.waitForTimeout(1500); });
+await step('send into bubble', async () => { await p.click('.acard .ac-cta'); await p.waitForTimeout(300); await shot('send-mid'); await p.waitForTimeout(500); await shot('send-undo'); await p.waitForTimeout(5200); });
+await step('drag dismiss', async () => { const c = await p.$('.acard .ac-why'); const bb = await c.boundingBox(); await p.mouse.move(bb.x + 200, bb.y + 10); await p.mouse.down(); for (let i = 1; i <= 10; i++) { await p.mouse.move(bb.x + 200 - i * 13, bb.y + 12); await p.waitForTimeout(16); } await shot('drag'); await p.mouse.up(); await p.waitForTimeout(500); await shot('dismissed'); if (!(await p.$('.undo-bar.k-dismiss'))) throw new Error('no dismiss bar'); });
+await step('unsnooze pill', async () => { await p.waitForTimeout(5200); await p.click('.snz-pill'); await p.waitForTimeout(400); if (await p.$('.snz-pill')) throw new Error('pill still there'); });
+await step('settings accounts', async () => { await p.goto('file:///Users/benediktthomas/orca/projects/Steve/design/jarvis-app.html?page=apps'); await p.waitForTimeout(500); });
+console.log(errs.length ? errs : 'NO ERRORS'); await b.close();

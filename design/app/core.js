@@ -1,0 +1,603 @@
+/* Tandem Workspace prototype — core: state, shell, dialogs, notifications, orb, ask bar, palette, PRD drawer. */
+(() => {
+'use strict';
+const J = window.J = {};
+const $ = J.$ = (s, r = document) => r.querySelector(s);
+J.$$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = J.esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+J.eur = (n) => n.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+J.num = (n, d = 0) => n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+J.mins = (m) => { m = Math.round(m); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
+J.hhmm = (h) => { const H = Math.floor(h + 1e-6), M = Math.round((h - H) * 60); return `${String(H).padStart(2, '0')}:${String(M).padStart(2, '0')}`; };
+J.uid = () => Math.random().toString(36).slice(2, 8);
+
+/* ---------- icons (lucide-style paths) ---------- */
+const P = {
+  home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>',
+  chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  dumbbell: '<path d="M6.5 6.5 17.5 17.5"/><path d="m21 21-1-1"/><path d="m3 3 1 1"/><path d="m18 22 4-4"/><path d="m2 6 4-4"/><path d="m3 10 7-7"/><path d="m14 21 7-7"/>',
+  heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+  plug: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
+  gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  pleft: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  pright: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>', check: '<path d="M20 6 9 17l-5-5"/>',
+  chev: '<path d="m9 18 6-6-6-6"/>', chevl: '<path d="m15 18-6-6 6-6"/>', chevd: '<path d="m6 9 6 6 6-6"/>',
+  mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+  doc: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8M16 17H8M16 13h-2"/>',
+  bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+  video: '<path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  arrow: '<path d="M5 12h14M12 5l7 7-7 7"/>', hop: '<path d="M7 17 17 7"/><path d="M7 7h10v10"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  sparkles: '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>',
+  play: '<path d="m6 3 14 9-14 9V3z"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+  droplet: '<path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  scale: '<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10M12 3v18M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/>',
+  pill: '<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/>',
+  smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  pencil: '<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/>',
+  trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  ext: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+  receipt: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8M12 17.5v-11"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  grid: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+  bike: '<circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/>',
+  waves: '<path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/>',
+  ball: '<circle cx="12" cy="12" r="10"/><path d="m12 7 4 3-1.5 5h-5L8 10z"/>',
+  run: '<circle cx="15" cy="4" r="2"/><path d="m6 21 3-6 3 2v5M8 9l3-2 4 3 3 1M11 7l-1 5 3 2"/>',
+  stretch: '<circle cx="12" cy="4" r="2"/><path d="M4 20l5-6 3 2 3-2 5 6M9 14V9l3-2 3 2v5"/>',
+  utensils: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
+  brain: '<path d="M12 5a3 3 0 1 0-6 .13 4 4 0 0 0-2.52 5.77 4 4 0 0 0 .55 6.59A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 6 .13 4 4 0 0 1 2.52 5.77 4 4 0 0 1-.55 6.59A4 4 0 1 1 12 18Z"/>',
+  eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  palette: '<circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.75 1.5-1.67 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13A1.64 1.64 0 0 1 14.28 16.4H16c3.05 0 5.56-2.5 5.56-5.56C21.96 6.01 17.46 2 12 2z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  pen: '<path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/>',
+  cursor: '<path d="m4 4 7.07 17 2.51-7.39L21 11.07z"/>',
+  pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
+  power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+  keyboard: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 16h8"/>',
+  monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>',
+  minimize: '<path d="M5 12h14"/>',
+  reply: '<path d="M9 17 4 12l5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  filter: '<path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98"/>',
+};
+J.icons = P;
+J.APPNAME = 'Tandem';
+J.ic = (n, s = 16, sw = 1.8) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${P[n] || ''}</svg>`;
+
+/* ---------- orb drawing (Tandem dot-sphere) ---------- */
+const ORB_PAL = { amber: ['#FBBF24', '#F59E0B', '#92400E'], blue: ['#7DD3FC', '#3B82F6', '#1E3A8A'], emerald: ['#6EE7B7', '#10B981', '#065F46'], mono: ['#FFFFFF', '#A1A1AA', '#3F3F46'] };
+J.orbSvg = (size, pal) => {
+  const c = ORB_PAL[pal || J.S.orbTheme] || ORB_PAL.amber; const d = [];
+  for (let i = 0; i < 95; i++) {
+    const y = 1 - (2 * (i + 0.5)) / 95, r = Math.sqrt(1 - y * y), a = i * 2.39996, x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const px = 50 + x * 36, py = 50 + y * 36;
+    if (z < -0.2) d.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="1.2" fill="${c[2]}" opacity=".45"/>`);
+    else { const lit = Math.max(0, Math.min(1, -x * .35 - y * .45 + z * .72 + .35)); d.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${(1.3 + lit * 1.1).toFixed(2)}" fill="${lit > .65 ? c[0] : c[1]}" opacity="${(.5 + lit * .5).toFixed(2)}"/>`); }
+  }
+  return `<svg width="${size}" height="${size}" viewBox="0 0 100 100" fill="none"><circle cx="50" cy="50" r="49" fill="#07070a"/><g class="spin"><circle cx="50" cy="50" r="43" stroke="${c[1]}" stroke-opacity=".35" stroke-dasharray="3 4"/></g>${d.join('')}<circle cx="50" cy="50" r="7.5" fill="${c[0]}" opacity=".95"/></svg>`;
+};
+
+/* ---------- connected apps (simple tiles, not official logos) ---------- */
+J.APPS = {
+  gmail: { name: 'Gmail', bg: '#FFFFFF', fg: '#EA4335', g: 'M', cat: 'Mail', inbox: true },
+  outlook: { name: 'Outlook', bg: '#0A64D8', fg: '#fff', g: 'O', cat: 'Mail', inbox: true },
+  slack: { name: 'Slack', bg: '#4A154B', fg: '#fff', g: '#', cat: 'Chat', inbox: true },
+  whatsapp: { name: 'WhatsApp', bg: '#25D366', fg: '#fff', g: 'W', cat: 'Chat', inbox: true },
+  telegram: { name: 'Telegram', bg: '#229ED9', fg: '#fff', g: 'T', cat: 'Chat', inbox: true },
+  github: { name: 'GitHub', bg: '#1F2328', fg: '#fff', g: 'GH', cat: 'Engineering', inbox: true },
+  linear: { name: 'Linear', bg: '#5E6AD2', fg: '#fff', g: 'L', cat: 'Engineering', inbox: true },
+  gcal: { name: 'Google Calendar', bg: '#FFFFFF', fg: '#1A73E8', g: '31', cat: 'Calendar' },
+  acal: { name: 'Apple Calendar', bg: '#FFFFFF', fg: '#FF3B30', g: '9', cat: 'Calendar' },
+  health: { name: 'Apple Health', bg: '#FFFFFF', fg: '#FF2D55', g: '♥', cat: 'Health' },
+  garmin: { name: 'Garmin Connect', bg: '#111', fg: '#fff', g: 'G', cat: 'Health' },
+  strava: { name: 'Strava', bg: '#FC4C02', fg: '#fff', g: 'S', cat: 'Health' },
+  oura: { name: 'Oura', bg: '#2B2B33', fg: '#fff', g: 'O', cat: 'Health' },
+  notion: { name: 'Notion', bg: '#FFFFFF', fg: '#111', g: 'N', cat: 'Docs' },
+  dropbox: { name: 'Dropbox', bg: '#0061FF', fg: '#fff', g: 'D', cat: 'Files' },
+  drive: { name: 'Google Drive', bg: '#FFFFFF', fg: '#188038', g: '▲', cat: 'Files' },
+};
+J.tile = (id, s = 18) => { const a = J.APPS[id] || { bg: '#333', fg: '#fff', g: '?' }; return `<span class="tile" style="width:${s}px;height:${s}px;background:${a.bg};color:${a.fg};font-size:${Math.round(s * (a.g.length > 1 ? .42 : .56))}px;border-radius:${Math.round(s * .27)}px">${a.g}</span>`; };
+
+/* ---------- presence + popover ---------- */
+const PRES = { active: ['Active', 'g', 'All notifications'], focus: ['Focus', 'y', 'Only Priority banners'], away: ['Away', 'm', 'Tandem answers “back later” on WhatsApp'], dnd: ['Do not disturb', 'r', 'No banners until 07:00'] };
+J.PRES = PRES;
+/* ---------- state ---------- */
+const PREFS = ['theme', 'accent', 'chat', 'orbTheme', 'orbFollow', 'orbShow', 'sources', 'sideOff', 'rightOff', 'jarvisAv', 'notifPrefs', 'density', 'presence', 'calH0', 'calH1', 'workH0', 'workH1', 'evLen'];
+J.S = {
+  page: 'home', theme: 'dark', accent: 'blue', chat: 'slack', orbTheme: 'amber', orbFollow: true, orbShow: true, jarvisAv: 'orb', density: 'comfortable', presence: 'active', calH0: 7, calH1: 22, workH0: 9, workH1: 18, evLen: 60, paused: false,
+  sources: ['gmail', 'outlook', 'slack', 'whatsapp', 'github'], sideOff: false, rightOff: false,
+  notifPrefs: { priority: true, renewal: true, guardrail: true, subagent: true, suggestion: true, quiet: true },
+  agent: 'jarvis',
+};
+try { Object.assign(J.S, JSON.parse(localStorage.getItem('jv2_prefs') || '{}')); } catch {}
+J.save = () => { try { const o = {}; PREFS.forEach((k) => { o[k] = J.S[k]; }); localStorage.setItem('jv2_prefs', JSON.stringify(o)); } catch {} };
+J.applyPrefs = () => { const d = document.documentElement.dataset; d.theme = J.S.theme; d.accent = J.S.accent; };
+
+/* workspace_context — what the agent sees about the app (pushed to the sidecar on every change) */
+J.ctx = { activeView: 'home', selection: null };
+J.setCtx = (o) => { Object.assign(J.ctx, o); const pre = $('#ctxpre'); if (pre) pre.textContent = JSON.stringify(J.ctx, null, 2); };
+
+/* ---------- registries ---------- */
+J.pages = {}; J.page = (id, def) => { J.pages[id] = def; };
+J.act = {}; J.inp = {};
+J.DLG = {}; J.dlg = (k, def) => { J.DLG[k] = def; };
+J.agents = [
+  { id: 'jarvis', name: 'Tandem', role: 'Main agent · voice, inbox, calendar, all categories', model: 'Gemini Live + Claude', av: 'orb', pinned: true, scopes: ['All'], sandbox: 'Strands Box · main policy' },
+  { id: 'verein', name: 'Verein-Assistent', role: 'Drafts replies for Verein from its folder', model: 'Claude Sonnet', av: 'VE', color: '#DB2777', scopes: ['Inbox', 'Projects/Verein'], sandbox: 'Strands Box · default-deny network', unread: 1 },
+  { id: 'coach', name: 'Fitness Coach', role: 'Plans training and nutrition, reads Health', model: 'Gemini Flash', av: 'FC', color: '#059669', scopes: ['Fitness', 'Health & Sleep', 'Calendar'], sandbox: 'Strands Box · default-deny network' },
+];
+J.avatar = (a, s = 20) => {
+  if (a.id === 'me') return `<span class="av" style="width:${s}px;height:${s}px;font-size:${Math.round(s * .36)}px;border-radius:${Math.round(s * .3)}px">BT</span>`;
+  if (a.av === 'orb') {
+    const st = J.S.jarvisAv;
+    if (st === 'mono') return `<span class="agv" style="width:${s}px;height:${s}px;border-radius:${Math.round(s * .3)}px;background:var(--cta-bg);color:var(--cta-fg);font-size:${Math.round(s * .5)}px">J</span>`;
+    if (st === 'bot') return `<span class="agv" style="width:${s}px;height:${s}px;border-radius:${Math.round(s * .3)}px;background:var(--accent);">${J.ic('bot', Math.round(s * .62))}</span>`;
+    if (st === 'ring') return `<span class="agv" style="width:${s}px;height:${s}px;border-radius:50%;background:conic-gradient(from 90deg,var(--accent),#F59E0B,#EC4899,var(--accent));padding:2px"><span style="width:100%;height:100%;border-radius:50%;background:var(--surface);display:flex;align-items:center;justify-content:center;color:var(--text);font-size:${Math.round(s * .42)}px">J</span></span>`;
+    return `<span class="agv" style="width:${s}px;height:${s}px;border-radius:50%">${J.orbSvg(s)}</span>`;
+  }
+  return `<span class="agv" style="width:${s}px;height:${s}px;border-radius:${Math.round(s * .3)}px;background:${a.color || '#4F46E5'};font-size:${Math.round(s * .4)}px">${esc(a.av)}</span>`;
+};
+
+/* Parallel Subagent lanes */
+J.lanes = [
+  { id: 'l1', name: 'Inbox Triage', agent: 'Tandem', status: 'running', pct: 46, note: 'Scoring 3 new threads with keyword rules + folder match', sandbox: 'read-only' },
+  { id: 'l2', name: 'Calendar Prep', agent: 'Tandem', status: 'done', pct: 100, note: 'Linked Hop targets for Wed 19:00 Vorstandssitzung', sandbox: 'read-only' },
+  { id: 'l3', name: 'Fitness Sync', agent: 'Fitness Coach', status: 'done', pct: 100, note: 'Wrote _context/fitness/2026-w50.md', sandbox: 'write: _context/fitness/' },
+  { id: 'lv', name: 'Reply to Markus · Beitrag', agent: 'Verein-Assistent', status: 'done', pct: 100, note: 'Draft ready in Inbox, cites _context/satzung.md', sandbox: 'read: Verein/' },
+  { id: 'l4', name: 'Invoice Capture', agent: 'Tandem', status: 'queued', pct: 0, note: 'Waiting for Gmail sync', sandbox: 'write: Finance/_raw/' },
+];
+J.addLane = (name, agent, note, onDone) => { const l = { id: 'l' + J.uid(), name, agent, status: 'running', pct: 4, note, sandbox: 'Strands Box', onDone }; J.lanes.unshift(l); renderRight(); return l; };
+setInterval(() => {
+  let changed = false;
+  J.lanes.forEach((l) => {
+    if (l.status === 'queued' && !J.lanes.some((x) => x.status === 'running' && x !== l) && Math.random() < .3) { l.status = 'running'; changed = true; }
+    if (l.status !== 'running') return;
+    l.pct = Math.min(100, l.pct + (l.speed || 1) * (6 + Math.random() * 10));
+    const el = document.getElementById('lane-' + l.id); if (el) el.querySelector('.bar i').style.width = l.pct + '%';
+    if (l.pct >= 100) {
+      l.status = 'done'; changed = true;
+      J.notify({ kind: 'subagent', title: `Parallel Subagent done · ${l.name}`, body: l.done || l.note, go: l.go });
+      if (l.onDone) l.onDone(l);
+    }
+  });
+  if (changed) { renderRight(); if (J.S.page === 'chat') J.renderStage(true); }
+}, 900);
+
+/* ---------- navigation ---------- */
+const NAV_CATS = [['calendar', 'Calendar', 'calendar'], ['fitness', 'Fitness', 'dumbbell'], ['health', 'Health & Sleep', 'heart'], ['finance', 'Finance & Admin', 'wallet'], ['projects', 'Projects / Second Brain', 'folder'], ['automations', 'Automations', 'zap']];
+J.go = (page, opts = {}) => {
+  if (!J.pages[page]) return;
+  J.S.page = page;
+  if (J.pages[page].onGo) J.pages[page].onGo(opts);
+  J.setCtx({ activeView: page, selection: null });
+  J.render(true);
+  hideReply();
+};
+J.render = (anim) => { renderTop(); renderRail(); renderSide(); renderHead(); J.renderStage(false, anim); renderRight(); renderAsk(); };
+J.refresh = () => { renderSide(); renderHead(); J.renderStage(true); renderRight(); };
+
+function renderTop() {
+  const unread = J.notifs.filter((n) => !n.read).length;
+  $('#top').innerHTML = `
+    <div class="lights"><button class="r" data-act="close-win" data-g="×" title="Close window (orb stays on your desktop)"></button><button class="y" data-act="close-win" data-g="–" title="Minimize"></button><button class="g" data-act="toggle-full" data-g="+" title="Zoom"></button></div>
+    <div class="top-title"><b>Tandem</b> · Workspace</div>
+    <button class="search" data-act="palette">${J.ic('search', 14)}<span class="sp">Search, jump or run a command…</span><span class="kbd">⌘K</span></button>
+    <button class="ib" data-act="notif" title="Notifications">${J.ic('bell', 16)}${unread ? `<span class="pip">${unread}</span>` : ''}</button>
+    <button class="ib ${J.S.rightOff ? '' : 'on'}" data-act="toggle-right" title="Toggle Parallel Subagent pane">${J.ic('pright', 16)}</button>`;
+}
+function renderRail() {
+  const q = [['home', 'Mission Control', 'home'], ['chat', 'Agent Chat', 'chat'], ['inbox', 'Inbox', 'inbox'], ['calendar', 'Calendar', 'calendar'], ['fitness', 'Fitness', 'dumbbell'], ['projects', 'Projects', 'folder']];
+  $('#rail').innerHTML = `<button class="rail-logo" data-act="toggle-side" title="Toggle sidebar">${J.orbSvg(26)}</button>
+    ${q.map(([id, t, i]) => `<button class="ib ${J.S.page === id ? 'on' : ''}" data-go="${id}" data-tip="${t}">${J.ic(i, 18)}</button>`).join('')}
+    <div class="rail-foot"><button class="ib only-off" data-go="settings" data-tip="Settings">${J.ic('gear', 18)}</button><button class="only-off" data-go="settings" data-tab="profile" title="Profile"><span class="av on">BT</span></button></div>`;
+}
+function renderSide() {
+  const S = J.S, pg = S.page;
+  const it = (id, label, icon, extra = '', attrs = '') => `<button class="si ${pg === id && !attrs ? 'on' : ''}" data-go="${id}" ${attrs}>${J.ic(icon, 16)}<span class="nm">${label}</span>${extra}</button>`;
+  const badge = (id) => { const b = J.pages[id]?.badge?.(); return b ? `<span class="cnt ${b.hot ? 'hot' : ''}">${b.v}</span>` : ''; };
+  let h = `<div class="side-h"><button class="ws" data-act="ws-menu" title="Workspace menu"><span class="ws-t">B</span>Benedikt OS ${J.ic('chevd', 13)}</button><button class="ib sm" data-act="palette" title="Search (⌘K)">${J.ic('search', 14)}</button></div><div class="side-b">`;
+  h += it('home', 'Mission Control', 'home', badge('home'));
+  h += it('ready', 'Prepared for you', 'sparkles', badge('ready'));
+  h += `<div class="sec"><span class="lbl">Agents</span><button class="ib sm" data-dlg="agent" title="New agent">${J.ic('plus', 14)}</button></div>`;
+  h += J.agents.map((a) => `<button class="si ${pg === 'chat' && S.agent === a.id ? 'on' : ''}" data-go="chat" data-agent="${a.id}">${J.avatar(a, 18)}<span class="nm">${esc(a.name)}</span>${a.pinned ? '<span class="tag">MAIN</span>' : ''}${a.unread ? `<span class="cnt hot">${a.unread}</span>` : ''}</button>`).join('');
+  const ib = J.inbox ? J.inbox.threads.filter((t) => t.unread && S.sources.includes(t.src)) : [];
+  h += `<div class="sec"><span class="lbl">Inbox</span><button class="ib sm" data-dlg="compose" title="Compose">${J.ic('pencil', 13)}</button></div>`;
+  h += `<button class="si ${pg === 'inbox' && (!J.inboxSrc || J.inboxSrc === 'all') ? 'on' : ''}" data-go="inbox" data-src="all">${J.ic('inbox', 16)}<span class="nm">Unified Inbox</span>${ib.length ? `<span class="cnt hot">${ib.length}</span>` : ''}</button>`;
+  h += S.sources.map((s) => { const n = ib.filter((t) => t.src === s).length; return `<button class="si sub ${pg === 'inbox' && J.inboxSrc === s ? 'on' : ''}" data-go="inbox" data-src="${s}">${J.tile(s, 15)}<span class="nm">${J.APPS[s].name}</span>${n ? `<span class="cnt">${n}</span>` : ''}</button>`; }).join('');
+  h += `<button class="si sub addl" data-go="settings" data-tab="sources">${J.ic('plus', 13)}<span class="nm">Add or remove sources</span></button>`;
+  h += `<div class="sec"><span class="lbl">Categories</span></div>`;
+  h += NAV_CATS.map(([id, l, i]) => {
+    if (id === 'projects') { const open = pg === 'projects' && S.projTree !== false; let x = `<button class="si ${pg === 'projects' ? 'on' : ''}" data-act="proj-nav" data-nav="projects" title="${pg === 'projects' ? (open ? 'Collapse folders' : 'Show folders') : 'Open Projects'}">${J.ic('folder', 16)}<span class="nm">${l}</span>${badge(id)}<span class="chv ${open ? 'open' : ''}" style="display:inline-flex">${J.ic('chev', 12, 2)}</span></button>`;
+      if (open && J.projects) x += J.projects.list.map((p, k) => `<button class="si sub ${J.projects.S.proj === p.id ? 'on' : ''}" data-act="proj" data-p="${p.id}">${J.projects.mono(p, k, 16)}<span class="nm">${esc(p.name)}</span></button>`).join('') + `<button class="si sub addl" data-dlg="project">${J.ic('plus', 13)}<span class="nm">New project</span></button>`;
+      return x; }
+    return it(id, l, i, badge(id));
+  }).join('');
+  h += `<div class="sec"><span class="lbl">Workspace</span></div>`;
+  h += it('apps', 'Connected Apps', 'plug', badge('apps')) + it('settings', 'Settings', 'gear');
+  h += `</div><div class="side-f"><button class="me" data-act="me-menu" title="Status and devices"><span class="av on">BT<i class="pres ${PRES[S.presence][1]}"></i></span><span style="min-width:0"><b style="font-size:12.5px;display:block">Benedikt</b><small>${S.paused ? 'Tandem paused · 1 h' : PRES[S.presence][0] + ' · Mac + iPhone'}</small></span></button><button class="ib" data-go="settings" title="Settings">${J.ic('gear', 16)}</button></div>`;
+  $('#side').innerHTML = h;
+}
+function renderHead() {
+  const p = J.pages[J.S.page]; const t = typeof p.title === 'function' ? p.title() : p.title;
+  const sub = typeof p.sub === 'function' ? p.sub() : p.sub;
+  $('#page-h').innerHTML = `<div class="pt"><span class="pic">${J.ic(p.icon, 17)}</span><div style="min-width:0"><h1>${t}</h1><p>${sub || ''}</p></div></div>
+    <div class="pa">${p.actions ? p.actions() : ''}</div>`;
+}
+J.renderStage = (keepScroll, anim) => {
+  const p = J.pages[J.S.page], st = $('#stage');
+  const scroller = keepScroll ? J.$$('#stage, #stage [data-keep]').map((e) => [e.dataset.keep || 'stage', e.scrollTop]) : [];
+  st.className = 'stage' + (p.flush ? ' flush' : '') + (anim ? ' enter' : '');
+  st.innerHTML = p.render();
+  if (p.after) p.after(st);
+  scroller.forEach(([k, y]) => { const e = k === 'stage' ? st : st.querySelector(`[data-keep="${k}"]`); if (e) e.scrollTop = y; });
+  if (anim) setTimeout(() => st.classList.remove('enter'), 260);
+};
+function renderRight() {
+  const p = J.pages[J.S.page];
+  const lane = (l) => `<div class="lane" id="lane-${l.id}"><div class="row"><span class="dot ${l.status === 'running' ? 'a' : l.status === 'done' ? 'g' : 'm'}"></span><b style="font-size:12.5px" class="sp">${esc(l.name)}</b><span class="pill ${l.status === 'running' ? 'a' : l.status === 'done' ? 'g' : ''}">${l.status === 'running' ? 'Running' : l.status === 'done' ? 'Done' : 'Queued'}</span></div>
+    <div class="small sub">${esc(l.note)}</div><div class="bar ${l.status === 'done' ? 'g' : ''}"><i style="width:${l.pct}%"></i></div>
+    <div class="row tiny muted">${J.ic('shield', 11)}<span>${esc(l.agent)} · ${esc(l.sandbox)}</span></div></div>`;
+  $('#right').innerHTML = `<div class="right-h"><span class="semi" style="font-size:13px">Context & Parallel Subagent</span><button class="ib sm" data-act="toggle-right" title="Hide pane">${J.ic('x', 14)}</button></div>
+    <div class="right-b">
+      ${p.context ? p.context() : ''}
+      <div class="row" style="justify-content:space-between;margin-top:2px"><span class="lbl">Parallel Subagent · ${J.lanes.filter((l) => l.status === 'running').length} active</span><button class="btn xs" data-act="run-sub">${J.ic('play', 11)}Run</button></div>
+      ${J.lanes.slice(0, 6).map(lane).join('')}
+      <details class="ctxjson"><summary><span class="lbl">Live in-app context → agent</span>${J.ic('chevd', 13)}</summary><pre id="ctxpre">${esc(JSON.stringify(J.ctx, null, 2))}</pre></details>
+    </div>`;
+}
+J.act['run-sub'] = () => {
+  const opts = { home: ['Daily Brief', 'Summarizing today across all categories'], inbox: ['Inbox Triage', 'Re-scoring threads with the current rules'], calendar: ['Calendar Prep', 'Building prep notes for this week'], fitness: ['Fitness Review', 'Comparing this week to your goals'], health: ['Recovery Check', 'Checking guardrails against last night'], finance: ['Invoice Capture', 'Scanning mail for invoices and receipts'], projects: ['Folder Research', 'Reading the project folder for open points'] };
+  const [n, note] = opts[J.S.page] || ['Background Task', 'Working in its own sandbox'];
+  J.addLane(n, 'Tandem', note); J.toast({ kind: 'subagent', title: 'Parallel Subagent started', body: `${n} runs in its own Strands Box sandbox.` });
+};
+
+/* ---------- ask bar (centered) ---------- */
+function renderAsk() {
+  const p = J.pages[J.S.page];
+  const ph = J.S.page === 'chat' ? `Message ${(J.agents.find((a) => a.id === J.S.agent) || {}).name || 'Tandem'} · type @ to hand off to another agent` : (p.askPh || 'Ask Tandem about this page…');
+  $('#ask-in').placeholder = ph;
+}
+const hideReply = () => $('#reply').classList.remove('show');
+J.reply = (html, steps = []) => {
+  const r = $('#reply');
+  r.innerHTML = `${J.avatar(J.agents[0], 26)}<div class="sp"><div class="row" style="gap:6px"><b style="font-size:12.5px">Tandem</b><span class="tiny muted">uses: ${esc(J.ctx.activeView)}${J.ctx.selection ? ' · ' + esc(J.ctx.selection.label || J.ctx.selection.id || '') : ''}</span></div><div style="font-size:13px;line-height:1.55;margin-top:2px">${html}</div>${steps.length ? `<div class="steps">${steps.map((s) => `<span class="step">${J.ic('check', 11, 2.4)}${esc(s)}</span>`).join('')}</div>` : ''}</div><button class="ib sm" data-act="hide-reply">${J.ic('x', 13)}</button>`;
+  r.classList.add('show'); clearTimeout(J._rt); J._rt = setTimeout(hideReply, 12000);
+};
+J.act['hide-reply'] = hideReply;
+function submitAsk(e) {
+  e.preventDefault(); const inp = $('#ask-in'); const t = inp.value.trim(); if (!t) return; inp.value = ''; closeMention();
+  if (J.S.page === 'chat') return J.chatSend(t);
+  const p = J.pages[J.S.page]; const r = p.ask ? p.ask(t) : null;
+  if (r === false) return;
+  if (r) return J.reply(r.html, r.steps || []);
+  J.reply(`Got it. I’ll use what’s on screen (<b>${esc(J.pages[J.S.page].title instanceof Function ? J.S.page : J.pages[J.S.page].title)}</b>) as context. Open <a href="#" data-go="chat" data-agent="jarvis" style="color:var(--accent)">Agent Chat</a> for a longer conversation.`, ['Read in-app context']);
+}
+/* @mention autocomplete */
+function closeMention() { $('#mention').classList.remove('show'); }
+J.inp['ask'] = (el) => {
+  const m = /@([\wäöü-]*)$/i.exec(el.value);
+  if (!m || J.S.page !== 'chat') return closeMention();
+  const list = J.agents.filter((a) => a.id !== J.S.agent && a.name.toLowerCase().startsWith(m[1].toLowerCase()));
+  if (!list.length) return closeMention();
+  $('#mention').innerHTML = `<span class="lbl" style="padding:4px 8px">Hand off to agent</span>` + list.map((a) => `<button type="button" data-act="mention" data-name="${esc(a.name)}">${J.avatar(a, 20)}<b style="font-size:12.5px">${esc(a.name)}</b><span class="tiny muted">${esc(a.role)}</span></button>`).join('');
+  $('#mention').classList.add('show');
+};
+J.act['mention'] = (el) => { const inp = $('#ask-in'); inp.value = inp.value.replace(/@([\wäöü-]*)$/i, '@' + el.dataset.name + ' '); closeMention(); inp.focus(); };
+
+/* ---------- dialogs (every manual dialog = a future agent tool) ---------- */
+let curDlg = null;
+J.dialog = (key, data = {}) => {
+  const d = J.DLG[key]; if (!d) return;
+  curDlg = { key, d, data };
+  const fields = (typeof d.fields === 'function' ? d.fields(data) : d.fields) || [];
+  const fh = (f) => {
+    const v = data[f.k] ?? f.val ?? '';
+    const attrs = `data-k="${f.k}" ${f.rerender ? 'data-rr="1"' : ''}`;
+    if (f.type === 'row') return `<div class="frow">${f.items.map(fh).join('')}</div>`;
+    if (f.type === 'html') return `<div>${typeof f.html === 'function' ? f.html(data) : f.html}</div>`;
+    let ctl;
+    if (f.type === 'select') ctl = `<select ${attrs}>${f.opts.map((o) => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`; }).join('')}</select>`;
+    else if (f.type === 'textarea') ctl = `<textarea ${attrs} placeholder="${esc(f.ph || '')}">${esc(v)}</textarea>`;
+    else if (f.type === 'seg') ctl = `<div class="seg" ${attrs} data-type="seg">${f.opts.map((o) => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<button type="button" data-v="${esc(val)}" class="${String(val) === String(v) ? 'on' : ''}">${lab}</button>`; }).join('')}</div>`;
+    else if (f.type === 'checks') { const arr = Array.isArray(v) ? v : (f.val || []); ctl = `<div class="chips" ${attrs} data-type="checks">${f.opts.map((o) => `<button type="button" class="chip ${arr.includes(o) ? 'on' : ''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`; }
+    else if (f.type === 'toggle') ctl = `<button type="button" class="tog ${v ? 'on' : ''}" ${attrs} data-type="toggle"></button>`;
+    else if (f.type === 'file') ctl = `<div class="drop">${J.ic('upload', 16)}<span>${esc(f.ph || 'Drop a file or click to attach')}</span></div>`;
+    else ctl = `<input ${attrs} type="${f.type || 'text'}" value="${esc(v)}" placeholder="${esc(f.ph || '')}" ${f.step ? `step="${f.step}"` : ''}>`;
+    return f.type === 'toggle' ? `<label class="fld" style="flex-direction:row;align-items:center;justify-content:space-between">${f.label}${ctl}</label>` : `<label class="fld">${f.label || ''}${ctl}</label>`;
+  };
+  $('#dlg').className = 'dlg' + (d.wide ? ' wide' : '');
+  $('#dlg').innerHTML = `<h2>${esc(typeof d.title === 'function' ? d.title(data) : d.title)}</h2>${d.sub ? `<div class="dsub">${typeof d.sub === 'function' ? d.sub(data) : d.sub}</div>` : ''}
+    ${fields.map(fh).join('')}
+    ${d.live ? `<div class="live" id="dlg-live"></div>` : ''}
+    <div class="toolbox"><span class="lbl">Becomes agent tool</span><code>${esc(d.tool)}</code>${d.gate ? `<span class="tiny muted">${J.ic('shield', 11)} ${esc(d.gate)}</span>` : ''}</div>
+    <div class="row" style="justify-content:flex-end"><button class="btn" data-act="dlg-x">Cancel</button><button class="btn p" data-act="dlg-ok">${esc(d.ok_label || 'Save')}</button></div>`;
+  $('#modal').classList.add('open');
+  updateLive();
+  const first = $('#dlg input, #dlg textarea'); if (first && !data._nofocus) setTimeout(() => first.focus(), 30);
+};
+J.dlgVals = () => {
+  const o = {};
+  J.$$('#dlg [data-k]').forEach((el) => {
+    const k = el.dataset.k, t = el.dataset.type;
+    if (t === 'seg') o[k] = el.querySelector('.on')?.dataset.v;
+    else if (t === 'checks') o[k] = J.$$('.chip.on', el).map((c) => c.dataset.v);
+    else if (t === 'toggle') o[k] = el.classList.contains('on');
+    else o[k] = el.value;
+  });
+  return o;
+};
+function updateLive() { if (curDlg?.d.live) { const el = $('#dlg-live'); if (el) el.innerHTML = curDlg.d.live({ ...curDlg.data, ...J.dlgVals() }); } }
+J.closeDlg = () => { $('#modal').classList.remove('open'); curDlg = null; };
+J.act['dlg-x'] = J.closeDlg;
+J.act['dlg-ok'] = () => { if (!curDlg) return; const v = J.dlgVals(); const r = curDlg.d.ok ? curDlg.d.ok(v, curDlg.data) : null; if (r === false) return; J.closeDlg(); };
+J.confirm = ({ title, body, tool, ok_label = 'Approve', ok, danger }) => {
+  J.DLG.__confirm = { title, sub: body, tool: tool || 'approval gate', gate: 'Nothing leaves your Mac without this approval.', ok_label, fields: [], ok };
+  J.dialog('__confirm');
+};
+
+/* ---------- notifications & toasts ---------- */
+J.notifs = [
+  { id: 'n1', kind: 'priority', title: 'Priority · Verein', body: 'Markus Weber: Frage zum Mitgliedsbeitrag 2027. Draft ready.', time: '08:41', go: 'inbox', thread: 't1' },
+  { id: 'n2', kind: 'renewal', title: 'Renewal in 3 days', body: 'Claude Pro renews Dec 12 · 18,00 €', time: '09:00', go: 'finance', read: false },
+  { id: 'n3', kind: 'guardrail', title: 'Recovery guardrail', body: 'Readiness 84%. No change needed for Thursday’s Lower Strength.', time: '07:05', go: 'health', read: true },
+];
+const NK = { priority: ['inbox', ''], renewal: ['repeat', 'y'], guardrail: ['shield', 'g'], subagent: ['bot', 'v'], suggestion: ['sparkles', ''], ok: ['check', 'g'], warn: ['shield', 'y'], error: ['x', 'r'] };
+J.toast = ({ kind = 'ok', title, body, go, thread, action }) => {
+  const [ic, c] = NK[kind] || NK.ok;
+  const el = document.createElement('div'); el.className = 'toast';
+  el.innerHTML = `<span class="nk ${c}">${J.ic(ic, 15)}</span><div class="sp" style="min-width:0"><b style="font-size:12.5px">${esc(title)}</b>${body ? `<div class="small sub" style="margin-top:2px;line-height:1.45">${esc(body)}</div>` : ''}${go ? `<button class="btn xs" style="margin-top:7px" data-go="${go}" ${thread ? `data-thread="${thread}"` : ''}>${esc(action || 'Open')}</button>` : ''}</div><button class="ib sm" data-act="toast-x">${J.ic('x', 12)}</button>`;
+  $('#toasts').prepend(el);
+  const kill = () => { el.classList.add('out'); setTimeout(() => el.remove(), 260); };
+  el._kill = kill; setTimeout(kill, 5200);
+  J.orbPulse();
+};
+J.act['toast-x'] = (el) => el.closest('.toast')._kill();
+J.notify = (n) => {
+  const item = { id: J.uid(), time: new Date().toTimeString().slice(0, 5), read: false, ...n };
+  J.notifs.unshift(item); renderTop(); if ($('#npanel').classList.contains('open')) renderNotif();
+  const pr = J.S.presence; if (pr === 'dnd' || (pr === 'focus' && n.kind !== 'priority')) return;
+  if (J.S.notifPrefs[n.kind] !== false) J.toast(n);
+};
+function renderNotif() {
+  $('#npanel').innerHTML = `<div class="row" style="padding:12px 14px;box-shadow:0 1px 0 var(--line)"><b style="font-size:13px" class="sp">Notifications</b><button class="btn xs" data-act="notif-read">Mark all read</button><button class="btn xs" data-act="notif-demo">${J.ic('play', 10)}Demo</button></div>
+    <div class="nlist">${J.notifs.map((n) => { const [ic, c] = NK[n.kind] || NK.ok; return `<button class="nitem ${n.read ? '' : 'unread'}" style="width:100%" data-go="${n.go || J.S.page}" ${n.thread ? `data-thread="${n.thread}"` : ''} data-nid="${n.id}"><span class="nk ${c}">${J.ic(ic, 14)}</span><span class="sp" style="min-width:0"><span class="row"><b style="font-size:12.5px" class="sp">${esc(n.title)}</b><span class="tiny muted">${n.time}</span></span><span class="small sub" style="display:block;margin-top:2px">${esc(n.body)}</span></span></button>`; }).join('') || '<div class="empty">All clear.</div>'}</div>
+    <div class="tiny muted" style="padding:9px 14px;box-shadow:0 -1px 0 var(--line)">Configure which types show a banner in Settings → Notifications.</div>`;
+}
+J.act['notif'] = () => { const p = $('#npanel'); p.classList.toggle('open'); if (p.classList.contains('open')) { renderNotif(); document.querySelectorAll('#toasts .toast').forEach((t) => t._kill && t._kill()); } };
+J.act['notif-read'] = () => { J.notifs.forEach((n) => { n.read = true; }); renderNotif(); renderTop(); };
+J.act['notif-demo'] = () => {
+  const demo = [
+    { kind: 'priority', title: 'Priority · Studium', body: 'Prof. Schmid: Klausurtermin IoT verschoben. Calendar update proposed.', go: 'inbox', thread: 't8' },
+    { kind: 'guardrail', title: 'Recovery guardrail', body: 'Sleep 6.2h. Suggest swapping Thursday Lower Strength for Zone 2.', go: 'health' },
+    { kind: 'suggestion', title: 'New automation suggestion', body: 'Auto-file Hetzner invoices (5 of 5 filed the same way).', go: 'automations' },
+    { kind: 'renewal', title: 'Renewal in 6 days', body: 'Domain jarvis.dev renews Dec 15 · 14,00 €', go: 'finance' },
+  ];
+  demo.forEach((n, i) => setTimeout(() => J.notify(n), i * 650));
+};
+document.addEventListener('click', (e) => { const nid = e.target.closest('[data-nid]')?.dataset.nid; if (nid) { const n = J.notifs.find((x) => x.id === nid); if (n) n.read = true; $('#npanel').classList.remove('open'); renderTop(); } }, true);
+
+/* fly a label from an element to a target (Approve & File, Approve & Send …) */
+J.fly = (fromEl, toSel, label) => {
+  const to = typeof toSel === 'string' ? $(toSel) : toSel; if (!fromEl || !to) return;
+  const a = fromEl.getBoundingClientRect(), b = to.getBoundingClientRect();
+  const g = document.createElement('div'); g.className = 'flyer'; g.textContent = label; document.body.append(g);
+  g.style.left = a.left + 'px'; g.style.top = a.top + 'px';
+  requestAnimationFrame(() => requestAnimationFrame(() => { g.style.transform = `translate(${b.left + 20 - a.left}px,${b.top + 4 - a.top}px) scale(.45)`; g.style.opacity = '.15'; }));
+  setTimeout(() => { g.remove(); to.classList.add('ping'); setTimeout(() => to.classList.remove('ping'), 700); }, 780);
+};
+
+/* ---------- PRD drawer ---------- */
+J.act['prd'] = () => {
+  const p = J.pages[J.S.page], r = p.prd || {};
+  const dl = Object.entries(J.DLG).filter(([k, d]) => d.page === J.S.page);
+  const sec = (t, arr) => arr && arr.length ? `<div><div class="lbl" style="margin-bottom:6px">${t}</div><ul>${arr.map((x) => `<li>${x}</li>`).join('')}</ul></div>` : '';
+  $('#prd').innerHTML = `<div class="dh"><div class="row">${J.ic('doc', 16)}<b style="font-size:14px">PRD · ${typeof p.title === 'function' ? 'Agent Chat' : p.title}</b></div><button class="ib" data-act="prd-x">${J.ic('x', 15)}</button></div>
+    <div class="db">
+      <div class="card" style="font-size:13px;line-height:1.55"><div class="lbl" style="margin-bottom:5px">Goal</div>${r.goal || ''}</div>
+      ${sec('Functions', r.functions)}
+      ${dl.length ? `<div><div class="lbl" style="margin-bottom:6px">Manual dialogs → agent tools</div><div class="col">${dl.map(([k, d]) => `<button class="hopto" data-act="prd-dlg" data-k="${k}"><b style="font-size:12px">${esc(typeof d.title === 'function' ? d.title({}) : d.title)}</b><span class="sp mono" style="font-size:10px;color:var(--accent)">${esc(d.tool)}</span></button>`).join('')}</div></div>` : ''}
+      ${sec('Data & storage', r.data)}
+      ${sec('Notifications & animations', r.notify)}
+      ${sec('Agent context (workspace_context)', r.context)}
+      ${sec('Decisions', r.decisions)}
+      ${sec('Open questions', r.open)}
+    </div>`;
+  $('#prd').classList.add('open');
+};
+J.act['prd-x'] = () => $('#prd').classList.remove('open');
+J.act['prd-dlg'] = (el) => { $('#prd').classList.remove('open'); J.dialog(el.dataset.k); };
+
+/* ---------- command palette ---------- */
+let palSel = 0, palItems = [];
+J.act['palette'] = () => {
+  const P2 = $('#palette'); P2.classList.add('open');
+  P2.innerHTML = `<div class="pal"><input id="pal-in" data-in="pal" placeholder="Jump to a page or run an action…" autocomplete="off"><div class="pl" id="pal-l"></div></div>`;
+  palFilter(''); setTimeout(() => $('#pal-in').focus(), 20);
+};
+function palAll() {
+  const a = Object.entries(J.pages).map(([id, p]) => ({ t: typeof p.title === 'function' ? 'Agent Chat' : p.title, ic: p.icon, k: 'Go to', run: () => J.go(id) }));
+  Object.entries(J.DLG).filter(([k, d]) => d.page && !k.startsWith('__')).forEach(([k, d]) => a.push({ t: typeof d.title === 'function' ? d.title({}) : d.title, ic: 'plus', k: 'Action', run: () => J.dialog(k) }));
+  a.push({ t: 'Toggle V1 Dark / V2 Light', ic: 'palette', k: 'Appearance', run: () => { J.S.theme = J.S.theme === 'dark' ? 'light' : 'dark'; J.applyPrefs(); J.save(); } });
+  a.push({ t: 'Close window (orb follows the cursor)', ic: 'x', k: 'Window', run: () => J.act['close-win']() });
+  a.push({ t: 'Toggle sidebar', ic: 'pleft', k: 'Window', run: () => J.act['toggle-side']() });
+  return a;
+}
+function palFilter(q) {
+  palItems = palAll().filter((x) => x.t.toLowerCase().includes(q.toLowerCase())); palSel = 0; drawPal();
+}
+function drawPal() { $('#pal-l').innerHTML = palItems.map((x, i) => `<button class="po ${i === palSel ? 'sel' : ''}" data-act="pal-run" data-i="${i}">${J.ic(x.ic, 15)}<span class="sp">${esc(x.t)}</span><span class="tiny muted">${x.k}</span></button>`).join('') || '<div class="empty">No match</div>'; }
+J.act['pal-run'] = (el) => { const x = palItems[+el.dataset.i]; $('#palette').classList.remove('open'); x?.run(); };
+J.inp['pal'] = (el) => palFilter(el.value);
+
+/* ---------- window + floating orb ---------- */
+const O = { x: innerWidth - 120, y: innerHeight - 60, s: 38, mx: innerWidth / 2, my: innerHeight / 2, mode: 'docked', hud: false, listening: false };
+J.orb = O;
+document.addEventListener('mousemove', (e) => { O.mx = e.clientX; O.my = e.clientY; });
+function orbLoop() {
+  const el = $('#orb'); let tx, ty, ts;
+  if (O.mode === 'docked') {
+    const r = $('#orb-dock')?.getBoundingClientRect();
+    if (r && r.width) { tx = r.left + r.width / 2; ty = r.top + r.height / 2; ts = r.width; } else { tx = O.x; ty = O.y; ts = O.s; }
+  } else if (O.hud || !J.S.orbFollow) { tx = O.x; ty = O.y; ts = 58; if (!J.S.orbFollow && !O.hud) { tx = innerWidth - 70; ty = innerHeight - 150; } }
+  else { tx = J.orbSpring ? O.x : O.mx + 38; ty = J.orbSpring ? O.y : O.my + 38; ts = 58; }
+  const k = O.mode === 'docked' ? .16 : .14;
+  O.x += (tx - O.x) * k; O.y += (ty - O.y) * k; O.s += (ts - O.s) * .14;
+  el.style.width = el.style.height = O.s + 'px';
+  el.style.transform = `translate(${O.x - O.s / 2}px,${O.y - O.s / 2}px)`;
+  if (O.hud) { const h = $('#hud'); h.style.left = (O.x + O.s / 2 + 10) + 'px'; h.style.top = (O.y - 21) + 'px'; }
+  requestAnimationFrame(orbLoop);
+}
+J.drawOrb = () => { $('#orb').innerHTML = J.orbSvg(64); $('#orb').classList.toggle('hidden', !J.S.orbShow && O.mode === 'docked'); };
+J.orbPulse = () => { const o = $('#orb'); o.classList.remove('pulse'); void o.offsetWidth; o.classList.add('pulse'); };
+J.act['close-win'] = () => {
+  $('#win').classList.add('closed'); O.mode = 'free'; $('#orb').classList.add('free'); $('#orb').classList.remove('hidden');
+  $('#npanel').classList.remove('open'); $('#prd').classList.remove('open');
+  stopListening();
+};
+J.act['open-win'] = () => {
+  O.hud = false; $('#hud').classList.remove('open');
+  $('#win').classList.remove('closed'); O.mode = 'docked'; $('#orb').classList.remove('free'); J.drawOrb();
+};
+J.act['toggle-full'] = () => J.toast({ kind: 'ok', title: 'Zoom', body: 'The real window is resizable and remembers its size per display.' });
+J.act['toggle-side'] = () => { J.S.sideOff = !J.S.sideOff; $('#app').classList.toggle('side-off', J.S.sideOff); J.save(); if (J.S.page === 'settings') J.renderStage(true); };
+J.act['toggle-right'] = () => { J.S.rightOff = !J.S.rightOff; $('#app').classList.toggle('right-off', J.S.rightOff); J.save(); renderTop(); if (J.S.page === 'settings') J.renderStage(true); };
+function startListening() {
+  O.listening = true; $('#orb').classList.add('listening'); $('#ask').classList.add('listening'); $('#ask-in').placeholder = 'Listening… (Gemini Live, barge-in on)';
+  clearTimeout(J._lt); J._lt = setTimeout(() => { const samples = { calendar: 'verschieb die Vorstandssitzung um 30 Minuten', fitness: 'log 5 km run in 27 minutes', inbox: 'fasse die ungelesenen Mails zusammen', chat: '@Fitness Coach plan my long run on Saturday' }; $('#ask-in').value = samples[J.S.page] || 'what’s next today?'; stopListening(); $('#ask-in').focus(); }, 2600);
+}
+function stopListening() { O.listening = false; $('#orb').classList.remove('listening'); $('#ask')?.classList.remove('listening'); renderAsk(); }
+J.act['orb'] = () => {
+  if (O.mode === 'docked') return O.listening ? stopListening() : startListening();
+  O.hud = !O.hud; $('#hud').classList.toggle('open', O.hud);
+};
+J.act['hud-talk'] = () => { O.hud = false; $('#hud').classList.remove('open'); J.toast({ kind: 'ok', title: 'Talk', body: 'Live voice runs on the desktop. The workspace stays closed.' }); };
+J.act['hud-look'] = () => { O.hud = false; $('#hud').classList.remove('open'); J.toast({ kind: 'ok', title: 'Look', body: 'Tandem reads the active app via accessibility + OCR.' }); };
+J.act['hud-draw'] = () => { O.hud = false; $('#hud').classList.remove('open'); J.toast({ kind: 'ok', title: 'Draw', body: 'Screen ink overlay: Tandem can point and annotate.' }); };
+
+/* ---------- popover menus ---------- */
+J.pop = (anchor, html, up = false) => {
+  let p = $('#pop'); if (!p) { p = document.createElement('div'); p.id = 'pop'; p.className = 'pop'; document.body.appendChild(p); }
+  if (p.classList.contains('open') && p._a === anchor) return J.popClose();
+  p.innerHTML = html; p._a = anchor; const r = anchor.getBoundingClientRect();
+  p.style.left = r.left + 'px'; p.style.width = Math.max(r.width, 264) + 'px';
+  if (up) { p.style.top = ''; p.style.bottom = (innerHeight - r.top + 6) + 'px'; } else { p.style.bottom = ''; p.style.top = (r.bottom + 6) + 'px'; }
+  p.classList.add('open');
+};
+J.popClose = () => { const p = $('#pop'); if (p) { p.classList.remove('open'); p._a = null; } };
+const pi = (act, icon, label, extra = '', attrs = '') => `<button class="pi" data-act="${act}" ${attrs}>${J.ic(icon, 14)}<span class="sp">${label}</span>${extra}</button>`;
+J.act['ws-menu'] = (el) => J.pop(el, `<div class="pop-h"><span class="ws-t lg">B</span><div class="sp"><b>Benedikt OS</b><small>~/Desktop/Benedikt OS · 8 projects · 3 agents</small></div></div>
+  <div class="pop-l">Workspaces</div>
+  ${pi('ws-switch', 'check', 'Benedikt OS', '<span class="tiny muted">Personal</span>', 'data-v="me"')}
+  ${pi('ws-switch', 'users', 'Verein Weichs', '<span class="pill">later · shared</span>', 'data-v="verein"')}
+  ${pi('ws-new', 'plus', 'New workspace from a folder…')}
+  <div class="pop-s"></div>
+  ${pi('ws-pause', J.S.paused ? 'play' : 'pause', J.S.paused ? 'Resume all agents' : 'Pause all agents', '<span class="kbd">⇧⌘P</span>')}
+  ${pi('ws-finder', 'folder', 'Open Second Brain in Finder')}
+  ${pi('ws-sync', 'refresh', 'Sync now', '<span class="tiny muted">iPhone · 2 min ago</span>')}
+  <div class="pop-s"></div>
+  ${pi('ws-keys', 'keyboard', 'Keyboard shortcuts', '<span class="kbd">⌘/</span>')}
+  ${pi('close-win', 'minimize', 'Hide workspace', '<span class="kbd">⌃⌥J</span>')}
+  ${pi('ws-quit', 'power', 'Quit Tandem', '<span class="kbd">⌘Q</span>')}`);
+J.act['me-menu'] = (el) => J.pop(el, `<div class="pop-h"><span class="av on" style="width:34px;height:34px">BT</span><div class="sp"><b>Benedikt</b><small>Europe/Berlin · 10:41</small></div></div>
+  <div class="pop-l">Status · tells Tandem how to treat you</div>
+  ${Object.entries(PRES).map(([k, [l, c, d]]) => `<button class="pi" data-act="set-pres" data-v="${k}"><span class="dot ${c}"></span><span class="sp">${l}<small>${d}</small></span>${J.S.presence === k ? J.ic('check', 13, 2.4) : ''}</button>`).join('')}
+  <div class="pop-s"></div><div class="pop-l">Devices</div>
+  <div class="pi ro">${J.ic('monitor', 14)}<span class="sp">MacBook Pro<small>This device · sidecar running</small></span><span class="dot g"></span></div>
+  <div class="pi ro">${J.ic('phone', 14)}<span class="sp">iPhone 16 Pro<small>Tailscale · synced 2 min ago</small></span><span class="dot g"></span></div>
+  <div class="pop-s"></div>
+  ${pi('ws-pause', J.S.paused ? 'play' : 'pause', J.S.paused ? 'Resume Tandem' : 'Pause Tandem for 1 hour')}`, true);
+J.act['set-pres'] = (el) => { J.S.presence = el.dataset.v; J.save(); J.popClose(); renderSide(); J.toast({ kind: 'ok', title: `Status: ${PRES[el.dataset.v][0]}`, body: PRES[el.dataset.v][2] + '. Synced to iPhone.' }); };
+J.act['ws-pause'] = () => { J.S.paused = !J.S.paused; J.popClose(); renderSide(); J.toast({ kind: J.S.paused ? 'warn' : 'ok', title: J.S.paused ? 'All agents paused' : 'Agents resumed', body: J.S.paused ? 'Scheduled jobs and automations wait. Talk still works.' : 'Missed runs are caught up now.' }); };
+J.act['ws-switch'] = (el) => { J.popClose(); if (el.dataset.v !== 'me') J.toast({ kind: 'ok', title: 'Shared workspaces come later', body: 'A workspace is one Second Brain folder with its own agents, sources and memory.' }); };
+J.act['ws-new'] = () => { J.popClose(); J.toast({ kind: 'ok', title: 'New workspace', body: 'Pick a folder. Tandem writes an AGENTS.md and CONTEXT.md and asks what it is for.' }); };
+J.act['ws-finder'] = () => { J.popClose(); J.toast({ kind: 'ok', title: 'Opened in Finder', body: '~/Desktop/Benedikt OS' }); };
+J.act['ws-sync'] = () => { J.popClose(); J.toast({ kind: 'ok', title: 'Synced', body: 'iPhone is up to date.' }); };
+J.act['ws-quit'] = () => { J.popClose(); J.confirm({ title: 'Quit Tandem?', body: 'The orb and voice stop. Scheduled jobs and automations do not run until you start Tandem again.', tool: 'quit_app()', ok_label: 'Quit', ok() { J.toast({ kind: 'warn', title: 'Prototype', body: 'In the app this quits; here nothing happens.' }); } }); };
+J.act['proj-nav'] = () => { if (J.S.page === 'projects') { J.S.projTree = J.S.projTree === false; renderSide(); } else { J.S.projTree = true; J.go('projects'); } };
+J.act['ws-keys'] = () => { J.popClose(); J.dialog('__keys'); };
+
+/* ---------- global events ---------- */
+document.addEventListener('click', (e) => {
+  if (e.target.id === 'modal') return J.closeDlg();
+  if (e.target.id === 'palette') return $('#palette').classList.remove('open');
+  if (!e.target.closest('#npanel') && !e.target.closest('[data-act="notif"]')) $('#npanel').classList.remove('open');
+  if (!e.target.closest('#pop .pi[data-act="ws-menu"]') && !e.target.closest('[data-act="ws-menu"],[data-act="me-menu"]') && !e.target.closest('#pop')) J.popClose();
+  // dialog controls
+  const segB = e.target.closest('#dlg [data-type="seg"] button');
+  if (segB) { J.$$('button', segB.parentElement).forEach((b) => b.classList.toggle('on', b === segB)); if (segB.parentElement.dataset.rr) J.dialog(curDlg.key, { ...curDlg.data, ...J.dlgVals(), _nofocus: 1 }); else updateLive(); return; }
+  const chk = e.target.closest('#dlg [data-type="checks"] .chip'); if (chk) { chk.classList.toggle('on'); updateLive(); return; }
+  const tg = e.target.closest('#dlg [data-type="toggle"]'); if (tg) { tg.classList.toggle('on'); updateLive(); return; }
+  const el = e.target.closest('[data-go],[data-act],[data-dlg]'); if (!el) return;
+  if (el.tagName === 'A') e.preventDefault();
+  if (el.dataset.dlg) return J.dialog(el.dataset.dlg, { ...el.dataset });
+  if (el.dataset.act) { const fn = J.act[el.dataset.act]; if (fn) fn(el, e); return; }
+  if (el.dataset.go) J.go(el.dataset.go, { ...el.dataset });
+});
+document.addEventListener('dblclick', (e) => { if (e.target.closest('#orb') && O.mode === 'free') J.act['open-win'](); });
+const onInput = (e) => {
+  if (e.target.closest('#dlg')) { if (e.target.dataset.rr && e.type === 'change') J.dialog(curDlg.key, { ...curDlg.data, ...J.dlgVals(), _nofocus: 1 }); else updateLive(); }
+  const k = e.target.dataset.in; if (k && J.inp[k]) J.inp[k](e.target, e);
+};
+document.addEventListener('input', onInput); document.addEventListener('change', (e) => { if (e.target.tagName === 'SELECT' || e.target.dataset.rr) onInput(e); });
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return J.act['palette'](); }
+  if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); return $('#win').classList.contains('closed') ? J.act['open-win']() : J.act['close-win'](); }
+  if ($('#palette').classList.contains('open')) {
+    if (e.key === 'ArrowDown') { palSel = Math.min(palItems.length - 1, palSel + 1); drawPal(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { palSel = Math.max(0, palSel - 1); drawPal(); e.preventDefault(); }
+    else if (e.key === 'Enter') { const x = palItems[palSel]; $('#palette').classList.remove('open'); x?.run(); }
+    else if (e.key === 'Escape') $('#palette').classList.remove('open');
+    return;
+  }
+  if (e.key === 'Escape') { if ($('#modal').classList.contains('open')) return J.closeDlg(); if ($('#prd').classList.contains('open')) return $('#prd').classList.remove('open'); if (J.pages[J.S.page].esc) J.pages[J.S.page].esc(); }
+});
+
+/* ---------- boot ---------- */
+J.boot = () => {
+  J.applyPrefs();
+  if (innerWidth < 1240 && localStorage.getItem('jv2_prefs') === null) J.S.rightOff = true;
+  $('#app').classList.toggle('side-off', J.S.sideOff); $('#app').classList.toggle('right-off', J.S.rightOff);
+  $('#ask').addEventListener('submit', submitAsk);
+  $('#orb').addEventListener('click', () => J.act['orb']());
+  J.drawOrb();
+  const q = new URLSearchParams(location.search);
+  if (q.get('theme')) J.S.theme = q.get('theme');
+  if (q.get('accent')) J.S.accent = q.get('accent');
+  if (q.get('chat')) J.S.chat = q.get('chat');
+  if (q.get('right') === '0') { J.S.rightOff = true; $('#app').classList.add('right-off'); }
+  if (q.get('right') === '1') { J.S.rightOff = false; $('#app').classList.remove('right-off'); }
+  J.applyPrefs();
+  const opts = Object.fromEntries(q.entries());
+  J.go(q.get('page') || 'home', opts);
+  if (q.get('closed')) J.act['close-win']();
+  if (q.get('dlg')) J.dialog(q.get('dlg'), opts);
+  if (q.get('prd')) J.act['prd']();
+  if (q.get('notif')) J.act['notif']();
+  requestAnimationFrame(() => { const r = $('#orb-dock').getBoundingClientRect(); if (r.width) { O.x = r.left + r.width / 2; O.y = r.top + r.height / 2; O.s = r.width; } orbLoop(); });
+};
+})();
