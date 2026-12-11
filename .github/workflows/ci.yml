@@ -26,7 +26,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: showcase/tauri
+        working-directory: .
     steps:
       - uses: actions/checkout@v7
 
@@ -34,14 +34,14 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: showcase/tauri/sidecar/package-lock.json
+          cache-dependency-path: senses/package-lock.json
 
       - name: Install sidecar dependencies
-        working-directory: showcase/tauri/sidecar
+        working-directory: senses
         run: npm ci
 
       - name: Test sidecar
-        working-directory: showcase/tauri/sidecar
+        working-directory: senses
         run: npm test
 
       - name: Check the workflows' inline node scripts
@@ -61,61 +61,61 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            showcase/tauri/src-tauri -> target
-            showcase/tauri/src-tauri/voice-win -> target
-            showcase/tauri/src-tauri/hands-win -> target
+            desktop -> target
+            desktop/voice-win -> target
+            desktop/hands-win -> target
 
       # Copies the web files into dist/, bundles the sidecar, then `cargo build` (debug). On macOS this also
       # compiles the Swift helpers; on Windows it builds the voice and hands helpers first, on Linux the voice helper
       # (release, as shipped).
       - name: Build
-        run: ./build.sh dev
+        run: ./scripts/build.sh dev
 
       - name: Test the macOS voice helper
         if: runner.os == 'macOS'
         run: |
-          src-tauri/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-gain
-          src-tauri/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-wake
-          src-tauri/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-snap
-          src-tauri/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-clicks
-          src-tauri/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-chord
-          src-tauri/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-mics
-          src-tauri/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-livemic
+          desktop/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-gain
+          desktop/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-wake
+          desktop/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-snap
+          desktop/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-clicks
+          desktop/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-chord
+          desktop/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-mics
+          desktop/binaries/tandem-voice-"$(rustc -vV | sed -n 's/^host: //p')" --test-livemic
 
       - name: Test the macOS hands helper
         if: runner.os == 'macOS'
         run: |
-          src-tauri/binaries/tandem-hands-"$(rustc -vV | sed -n 's/^host: //p')" --self-test
+          desktop/binaries/tandem-hands-"$(rustc -vV | sed -n 's/^host: //p')" --self-test
 
       # The shell's own checks (second-launch flags; on Linux the session, click areas, autostart and screenshots).
       - name: Test the app shell
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path desktop/Cargo.toml
 
       # --release reuses the voice helper build.sh just made instead of compiling Parakeet again.
       - name: Test the Linux voice helper
         if: runner.os == 'Linux'
-        run: cargo test --release --locked --manifest-path src-tauri/voice-win/Cargo.toml
+        run: cargo test --release --locked --manifest-path desktop/voice-win/Cargo.toml
 
       - name: Test the Windows voice helper
         if: runner.os == 'Windows'
-        run: cargo test --release --locked --manifest-path src-tauri/voice-win/Cargo.toml --target x86_64-pc-windows-msvc
+        run: cargo test --release --locked --manifest-path desktop/voice-win/Cargo.toml --target x86_64-pc-windows-msvc
 
       # The Windows hands helper's logic (logic.rs) builds and is tested anywhere.
       - name: Test the hands helper's logic
         if: runner.os != 'Windows'
-        run: cargo test --locked --manifest-path src-tauri/hands-win/Cargo.toml
+        run: cargo test --locked --manifest-path desktop/hands-win/Cargo.toml
 
       - name: Test the Windows hands helper
         if: runner.os == 'Windows'
         run: |
-          cargo test --release --locked --manifest-path src-tauri/hands-win/Cargo.toml --target x86_64-pc-windows-msvc
-          src-tauri/binaries/tandem-hands-x86_64-pc-windows-msvc.exe --self-test
+          cargo test --release --locked --manifest-path desktop/hands-win/Cargo.toml --target x86_64-pc-windows-msvc
+          desktop/binaries/tandem-hands-x86_64-pc-windows-msvc.exe --self-test
 
       # The real helper against a real app (Notepad): list, locate, capture, read, fill, read back, OCR (skipped with a
       # reason when the runner has no OCR language) and refusing a terminal.
       - name: Smoke test the Windows hands helper
         if: runner.os == 'Windows'
-        run: src-tauri/binaries/tandem-hands-x86_64-pc-windows-msvc.exe --smoke
+        run: desktop/binaries/tandem-hands-x86_64-pc-windows-msvc.exe --smoke
 
       # The debug app starts under a virtual X screen, moves the old-layout sidekick.json into Tandem/Data, starts its
       # sidecar (its "start" log line, in Tandem/Data/logs) and keeps running; a
@@ -128,7 +128,7 @@ jobs:
           export TANDEM_DATA_DIR="$RUNNER_TEMP/jarvis-data" TANDEM_TRACE=1
           mkdir -p "$TANDEM_DATA_DIR"
           echo '{"onboarded":true,"setupVersion":2,"voice":false}' > "$TANDEM_DATA_DIR/sidekick.json"
-          src-tauri/target/debug/tandem > "$RUNNER_TEMP/app.log" 2>&1 &
+          desktop/target/debug/tandem > "$RUNNER_TEMP/app.log" 2>&1 &
           pid=$!
           started=false
           for _ in $(seq 60); do
@@ -141,7 +141,7 @@ jobs:
             # A cold runner can take a while to draw the first frame: wait up to 60 s, asking again every 15 s.
             for i in $(seq 60); do
               grep -q 'hit rects: \[(' "$RUNNER_TEMP/app.log" && break
-              if [ $(( (i - 1) % 15 )) = 0 ]; then src-tauri/target/debug/tandem --summon; fi
+              if [ $(( (i - 1) % 15 )) = 0 ]; then desktop/target/debug/tandem --summon; fi
               sleep 1
             done
             grep -q 'hit rects: \[(' "$RUNNER_TEMP/app.log" && shaped=true
@@ -163,7 +163,7 @@ jobs:
         run: |
           $data = Join-Path $env:RUNNER_TEMP 'jarvis-data'
           $env:TANDEM_DATA_DIR = $data
-          $p = Start-Process -FilePath src-tauri/target/debug/tandem.exe -PassThru
+          $p = Start-Process -FilePath desktop/target/debug/tandem.exe -PassThru
           $logs = Join-Path $data 'Tandem/Data/logs'
           $started = $false
           for ($i = 0; $i -lt 60; $i++) {

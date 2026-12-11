@@ -9,10 +9,10 @@ the Xcode Command Line Tools installed:
 
 ```bash
 git clone https://github.com/EricTechPro/jarvis.git
-cd jarvis/showcase/tauri
-(cd sidecar && npm ci && npm test)
-./build.sh dev        # debug build
-./build.sh            # release bundle for this OS
+cd jarvis
+(cd senses && npm ci && npm test)
+./scripts/build.sh dev        # debug build
+./scripts/build.sh            # release bundle for this OS
 ```
 
 On Windows, run these in **Git Bash** (it comes with [Git for Windows](https://git-scm.com/download/win)), not PowerShell or
@@ -20,7 +20,7 @@ Command Prompt: `build.sh` is a Bash script, and Windows PowerShell 5 doesn't ac
 
 ## Before you open a pull request
 
-- Run `npm test` in `showcase/tauri/sidecar`.
+- Run `npm test` in `senses`.
 - Run `shellcheck` on any shell script you changed.
 - Write commit subjects and the pull request title as `<emoji> [type] scope: subject` (see the Commits section of
   [AGENTS.md](AGENTS.md)); `git config core.hooksPath .githooks` checks them for you.
@@ -30,7 +30,7 @@ Command Prompt: `build.sh` is a Bash script, and Windows PowerShell 5 doesn't ac
 ## The safety rule
 
 Every tool that touches files, commands, URLs or other apps goes through
-`showcase/tauri/sidecar/safety.mjs`. Add a test case in `showcase/tauri/sidecar/test/safety.test.mjs` with
+`senses/safety.mjs`. Add a test case in `senses/test/safety.test.mjs` with
 every rule change.
 
 ## Security problems

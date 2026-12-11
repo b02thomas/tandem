@@ -46,9 +46,9 @@ Build from source instead:
 
 ```bash
 git clone https://github.com/EricTechPro/jarvis.git
-cd jarvis/showcase/tauri
-(cd sidecar && npm ci && npm test)
-./build.sh
+cd jarvis
+(cd senses && npm ci && npm test)
+./scripts/build.sh
 ```
 
 - Needs Rust, Node.js 22+, [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)

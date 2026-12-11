@@ -1,16 +1,16 @@
 # AGENTS.md
 
-Tandem (built from Jarvis, based on Roamies): a Tauri 2 desktop app (Rust shell in `showcase/tauri/src-tauri`), a Node sidecar that runs the
-agent (`showcase/tauri/sidecar`), shared browser JS in `showcase/jarvis`, macOS Swift helpers built by
-`src-tauri/build.rs`, and two Windows helpers built by `build.sh` for Windows targets: voice
-(`src-tauri/voice-win`, Rust + Parakeet; `--transcribe <wav>` and `--test-audio <wav>` test speech without a
-Windows PC, see the top of its `main.rs`) and hands (`src-tauri/hands-win`, the twin of `hands/main.swift`: same
+Tandem (built from Jarvis, based on Roamies): a Tauri 2 desktop app (Rust shell in `desktop`), a Node sidecar that runs the
+agent (`senses`), shared browser JS in `ui/overlay`, macOS Swift helpers built by
+`desktop/build.rs`, and two Windows helpers built by `build.sh` for Windows targets: voice
+(`desktop/voice-win`, Rust + Parakeet; `--transcribe <wav>` and `--test-audio <wav>` test speech without a
+Windows PC, see the top of its `main.rs`) and hands (`desktop/hands-win`, the twin of `hands/main.swift`: same
 commands and JSON, over Win32, UI Automation and Windows OCR). Only hands-win's `logic.rs` builds off Windows, so
 `cargo test` there runs its checks anywhere; `tandem-hands --smoke` drives Notepad on a real Windows desktop (CI).
 From a Mac, `cargo xwin check --target x86_64-pc-windows-msvc` type-checks the Windows code with the real SDK.
 
 Linux (beta) uses the same voice helper (`voice-win` builds for Linux too: ALSA mic, talk keys over X11, and a
-`toggle` command for `tandem --talk` on Wayland) and no hands helper. Its shell code is `src-tauri/src/linux.rs`:
+`toggle` command for `tandem --talk` on Wayland) and no hands helper. Its shell code is `desktop/src/linux.rs`:
 every window is an X11 window (`GDK_BACKEND=x11` on Wayland, through XWayland), the overlay lets clicks through by
 region (the page reports its click areas, `host.js` → `set_hit_rects`) instead of following the cursor, and
 screenshots, copying, Open at Login and AppImage-only updates live there. Debug aids: `TANDEM_TRACE=1` prints the
@@ -19,11 +19,11 @@ overlay's click areas, and in debug builds `TANDEM_TEST_AUDIO=<wav>` stands in f
 ## Commands
 
 ```sh
-cd showcase/tauri/sidecar && npm ci     # install sidecar deps
+cd senses && npm ci     # install sidecar deps
 npm test                                # sidecar tests (reply stream, storage, pointing, safety, voice model download)
 npm run build                           # bundle the sidecar into dist/
-cd .. && ./build.sh dev                 # web files + sidecar + debug `cargo build`
-./build.sh                              # release bundle for this OS (signs on macOS if a Developer ID is in the keychain)
+cd .. && ./scripts/build.sh dev                 # web files + sidecar + debug `cargo build`
+./scripts/build.sh                              # release bundle for this OS (signs on macOS if a Developer ID is in the keychain)
 ```
 
 There is no linter configured yet.
@@ -50,7 +50,7 @@ scope is optional.
 
 ## Rules
 
-- Every tool that touches files, commands, URLs or other apps goes through `showcase/tauri/sidecar/safety.mjs`
+- Every tool that touches files, commands, URLs or other apps goes through `senses/safety.mjs`
   (tested in `test/safety.test.mjs`); the hands helpers also refuse to type or click in the apps in `HANDS_OFF`
   (by bundle id in `hands/main.swift`, by program name in `hands-win/src/logic.rs`).
   Add a test case with every rule change.
