@@ -39,9 +39,9 @@ in step. `latest.json` is written only when the updater signing key is set.
 
 ## Commits
 
-Subject: `<emoji> [type] scope: subject`, then short bullets in the body, for example `✨ [feat] install: one-line
-curl installers`. Types: ✨ feat · 🐛 fix · 🔧 chore · ♻️ refactor · 🧪 test · ⚡ perf · 📝 docs · 👷 ci · 💄 ui ·
-🔒 security · ⏪ revert · 🚧 wip.
+Subject: `type(scope): description`, lowercase and imperative, then short bullets in the body, for example
+`feat(install): add one-line curl installers`. Types: feat · fix · chore · docs · refactor · test · perf · ci. The
+scope is optional.
 
 - `.githooks/commit-msg` rejects other subjects (git's own Merge, Revert and fixup! subjects pass). Enable it once
   per clone: `git config core.hooksPath .githooks`.

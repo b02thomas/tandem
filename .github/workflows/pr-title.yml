@@ -1,4 +1,5 @@
-# Squash merges use the pull request title as the commit subject, so it follows the commit format (AGENTS.md, Commits).
+# Squash merges use the pull request title as the commit subject, so it follows the commit format
+# `type(scope): description` (AGENTS.md, Commits).
 name: PR title
 
 on:

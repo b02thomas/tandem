@@ -3,7 +3,7 @@
 Branch: work directly on `main` for M0 only (the repo does not exist yet). From M1 on, one branch per milestone.
 Paths in M0 and M1 are the old Jarvis paths (`showcase/tauri/...`); M2 moves them.
 
-- [ ] **T0.1 Create the repo**
+- [x] **T0.1 Create the repo**
   - Do:
     - `git -C /Users/benediktthomas/orca/projects/Steve/jarvis archive af7465f | tar -x -C <new dir>` into `/Users/benediktthomas/orca/projects/Steve/tandem/`, leaving out `slides/` (Jarvis marketing material).
     - Copy in `Steve/design/` → `tandem/design/` and `Steve/docs/` → `tandem/docs/`. The originals stay where they are.
@@ -12,7 +12,7 @@ Paths in M0 and M1 are the old Jarvis paths (`showcase/tauri/...`); M2 moves the
     - Make the first commit: `chore: import jarvis af7465f as the starting point`.
   - Done when: `git -C tandem log --oneline` shows exactly one commit; `LICENSE`, `THIRD_PARTY_NOTICES.md`, `design/jarvis-app.html` and `docs/phase-1/README.md` exist in it; there is no remote (`git remote` prints nothing).
 
-- [ ] **T0.2 Commit convention**
+- [x] **T0.2 Commit convention**
   - Do:
     - Change `.githooks/commit-msg` to accept `^(feat|fix|chore|docs|refactor|test|perf|ci)(\([a-z0-9-]+\))?: [a-z].+`, plus git's own Merge, Revert and fixup! subjects (keep those branches as they are).
     - Change `.github/workflows/pr-title.yml` the same way.
