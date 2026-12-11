@@ -33,6 +33,10 @@ Phase 1 = the app with all its functions. Phase 2 (later, not yours) = the voice
    - **Senses** = the existing Node sidecar, which keeps models, sign-ins, keys and voice.
    - **Shell** = the existing Tauri 2 / Rust app.
    - **UI** = plain HTML/CSS/JS ES modules ported from the prototype.
+10. **Gmail, Google Calendar and Google Drive connect through Composio** (managed OAuth; owner decision 2026-12-11, replaces the own Google Cloud OAuth client).
+    - Composio sits behind the brain's `connectors/` module. Agents only see Tandem tools (`inbox.draft`, `calendar.read`, `drive.search`, ...), never Composio tools. Anything sent still goes only through an approved card (§9 of CONTRACTS).
+    - The Composio API key stays in senses (Keychain through `secrets.mjs`); senses proxies Composio calls (CONTRACTS §3). Composio is a swappable transport: the connector interface does not change.
+    - Drive scope in Phase 1: read and search; anything that writes or shares prepares a card.
 
 ## Which copy of this plan you tick
 
@@ -111,5 +115,5 @@ Each milestone ends with a **gate**, a list of checks that must all be green bef
 3. Chat with the main agent works on a Claude subscription, on ChatGPT, on a Gemini key and on a local Ollama model.
 4. Creating `~/Tandem/Agents/x/AGENT.md` shows agent x in the sidebar and in @mentions within 2 s. Deleting the folder removes it.
 5. An agent prepares a card. You can snooze it to a chosen hour, it comes back on time, and Send works only after approval.
-6. All 12 pages show real data. Gmail and Google Calendar are connected.
+6. All 12 pages show real data. Gmail, Google Calendar and Google Drive are connected (via Composio).
 7. All four suites above are green, and the release build installs and starts.

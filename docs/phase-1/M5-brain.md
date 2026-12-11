@@ -64,7 +64,8 @@ uv run python -c "import inspect, deepagents; print(deepagents.__version__); pri
     - `gemini_cli.py` has **no existing code to port**: nothing in senses starts the Gemini CLI. Install it, read `gemini --help` for its headless and JSON-output options, and write them into `Harnesses/gemini-cli/HARNESS.toml`; if possible, make it a plain `cli.py` harness with no adapter of its own.
     - Write `cli.py`, which runs any `HARNESS.toml`: `command`/`args` placeholders `{scope}` `{task}`, `protocol = jsonl` mapped through `[events]`.
     - Every CLI gets the brain tools over MCP with a run token.
-  - Done when: pytest drives `cli.py` with a fake CLI script that prints jsonl lines, and the run events match. Live checks (logged): one run each on claude-code, codex and gemini-cli.
+    - The CLI child environment never carries `TANDEM_*` variables (token, ports): a shell-capable harness must not reach senses or the brain outside its run token.
+  - Done when: pytest drives `cli.py` with a fake CLI script that prints jsonl lines, and the run events match; a pytest asserts the child environment has no `TANDEM_*` key. Live checks (logged): one run each on claude-code, codex and gemini-cli.
 
 - [ ] **T5.6 Cards**
   - Do: `prepare/list/decide/snooze/reopen_due` per CONTRACTS §9, plus the tool `cards.prepare`. `reopen_due(now)` reopens snoozed cards; the Scheduler (T5.7) calls it. The file is the truth and the Store indexes it. `decide(send)` gives 5 s of `pending` (undo), then resumes the parked run; the run's connector call is the only way anything is sent. Archive to `done/<yyyy-mm>/` with `## Outcome`.

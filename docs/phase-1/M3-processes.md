@@ -62,7 +62,9 @@ The two riskiest parts of Phase 1 come first, as **tracer bullets**: the thinnes
     - `/auth/state`, `/auth/login`, `/auth/cancel`, `/auth/code` (Claude only), `/auth/logout`, `/keys/set`, `/keys/delete` and `/events` (SSE) in senses, wrapping today's functions (CONTRACTS §3).
     - `tell()` in `oauthLogin` emits only while onboarding is running (`sidekick.mjs:1711`); make it always emit an `auth` event, keeping the `say()` bubbles for the overlay.
     - The brain relays these as Bridge commands `auth.*`/`keys.*` and events `auth`.
+    - `/keys/set` routes explicitly (CONTRACTS §3): provider ids to `apiKeyLogin`, every other id (e.g. `composio`) to `secrets.mjs`.
   - Done when:
+    - A senses test sets `composio` to a fake value and reads it back through `secrets.get` (with a stubbed Keychain), and an unknown id is never silently dropped.
     - Senses tests: the state shape equals today's objects; Claude login emits `browser` then `done` with the existing login fake `test/cp13-fakeclaude.mjs`; ChatGPT has no login fake yet, so inject a stub for gg-core's `loginChatGPT` and test it the same way; the key value never appears in logs (grep the test log).
     - A brain test checks the relay with a stub senses.
 

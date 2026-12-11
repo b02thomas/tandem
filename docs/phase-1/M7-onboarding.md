@@ -11,7 +11,7 @@ First run = `~/Tandem/_config/owner.md` does not exist. Onboarding then opens in
 | 3 Your AI | the same calls as M6: `auth.login` for Claude and ChatGPT, `keys.set` for Gemini (inline field), harness detection plus Download (with approval) for the CLIs, API keys and local models behind "API keys and local models", main model → `models.toml` `chat` |
 | 4 Voice | Classic or Gemini Live (Live needs a Gemini key; without one the option says so and links back to step 3), reply voice, auto-listen, wake word on/off, a **custom wake word** saved through senses `cleanWakeName` (`senses/wakename.mjs:11`) into `config.wakeName`, "Try it" uses the existing wake listener |
 | 5 Second brain | `workspace.create` makes `~/Tandem/` from `templates/workspace/` and `~/Desktop/<Name>/Projekte/<chosen projects>/` with `AGENTS.md _context/ _research/ _raw/`; or choose an existing folder |
-| 6 Apps (optional) | the connector list; connecting is M8, so here it records the wish and shows "after setup" |
+| 6 Apps (optional) | the connector list, **plus Google Drive** (not in `design/onboarding.html:266`; log it as DEVIATION); connecting is M8 through Composio, so here it records the wish and shows "after setup · needs a Composio key" for Gmail, Calendar and Drive |
 | 7 Permissions | requests mic, accessibility and screen recording through the existing helpers; a new bundle id means they are asked again (M1 T1.7) |
 | 8 About you (optional) | each answer → `memory.note(text, source="onboarding")` |
 | 9 Shortcuts | holding ⌃⌥ reacts live, as in the design |
