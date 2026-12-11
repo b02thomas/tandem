@@ -33,7 +33,7 @@ Paths in M0 and M1 are the old Jarvis paths (`showcase/tauri/...`); M2 moves the
 
   - Done when: all versions are written to `docs/phase-1/LOG.md`.
 
-- [ ] **T0.4 Fix the red baseline**
+- [x] **T0.4 Fix the red baseline**
   - Fact, measured 11 Dec 2026 on Node v26.13.1 (red in 3 of 3 runs): `test/cp13-providers.test.mjs:72` expects a cancelled Claude sign-in to reject with `/cancelled/i`.
     - gg-core rejects with the raw `AbortError: The operation was aborted` when the abort lands during `auth status`, and with "Sign-in cancelled." during the login process.
     - Users never see either message: `cancelLogin` (`sidekick.mjs:1701`) clears the run first, and the catch returns on `!live()`.

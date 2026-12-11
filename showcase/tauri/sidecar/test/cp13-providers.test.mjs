@@ -69,7 +69,10 @@ const callbacks = (log) => ({ onOpenUrl: (u) => log.push(['open', u]), onStatus:
   const ac = new AbortController();
   const p = signInWithClaudeCode(auth, callbacks([]), claudeOpts(ac.signal));
   setTimeout(() => ac.abort(), 100);
-  await assert.rejects(p, /cancelled/i);
+  // gg-core rejects with the raw "AbortError: The operation was aborted" when the abort lands during `auth status`,
+  // and with "Sign-in cancelled." during the login process. Users never see either: cancelLogin (sidekick.mjs)
+  // clears the run first, and the catch returns on !live(). So both messages are a correct cancel.
+  await assert.rejects(p, /aborted|cancelled/i);
   assert.equal(await auth.hasClaudeCodeLogin(), false);
 }
 
