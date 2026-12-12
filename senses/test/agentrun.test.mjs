@@ -53,7 +53,7 @@ const log = fs.readFileSync(process.env.FAKE_LOG, 'utf8').trim().split('\n').map
 
 assert.equal(end.type, 'done', `${end.agent.reason}\n${JSON.stringify(log, null, 1)}`);
 assert.deepEqual(log.filter((l) => l.isError), [], 'every tool call worked');
-assert.equal(a.dir, path.join(tmp, 'data', 'Tandem', 'Agents', a.folder), 'its folder is under TANDEM_DATA_DIR');
+assert.equal(a.dir, path.join(tmp, 'data', 'Tandem', 'Agents', 'main', 'runs', a.folder), 'its folder is under TANDEM_DATA_DIR');
 // What the model was given: its brief, only its tools, a prompt about its folder.
 assert.match(log[0].prompt, /Brief from Ken:\nMake a landing page for Woof Co\./);
 assert.deepEqual([...log[0].tools].sort(), ['finish', 'list_files', 'plan', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file']);
@@ -74,7 +74,7 @@ const state = JSON.parse(fs.readFileSync(path.join(a.dir, '.agent.json'), 'utf8'
 assert.equal(state.state, 'done');
 assert.deepEqual(state.tokens, { in: 500, out: 50 });
 assert.equal(state.turns, 5);
-assert.match(fs.readFileSync(path.join(agentsRoot(), 'Agents', 'index.md'), 'utf8'), / · Dog brand landing page · .+ · asked: Make a landing page for Woof Co\. · done: Made a one-page site for Woof Co\.\n$/);
+assert.match(fs.readFileSync(path.join(agentsRoot(), 'Agents', 'main', 'runs', 'index.md'), 'utf8'), / · Dog brand landing page · .+ · asked: Make a landing page for Woof Co\. · done: Made a one-page site for Woof Co\.\n$/);
 assert.ok(!fs.existsSync(path.join(tmp, 'work')), 'nothing landed in the home folder');
 assert.deepEqual(mgr.news().map((n) => [n.id, n.kind]), [[a.id, 'done']], 'its result is news for the chat');
 
