@@ -1,7 +1,7 @@
 // The workspace UI's entry: the same order as the prototype's scripts (core → pages → motion), because later modules
 // wrap and extend what earlier ones put on J. Data is loaded through ui/brain.js before the first render.
 import { J } from './core.js';
-import { load, on, reloadAll, useAdapter } from './brain.js';
+import { load, on, reloadAll, useAdapter, watch } from './brain.js';
 import './pages/home.js';
 import './pages/chat.js';
 import './pages/inbox.js';
@@ -23,7 +23,7 @@ const ENTITIES = ['agent', 'run', 'notification', 'thread', 'triage_rule', 'mess
   'invoice', 'subscription', 'finance_month', 'project', 'project_file', 'recent_file', 'automation', 'automation_suggestion', 'automation_run', 'connection', 'card'];
 
 // Namespaces whose pages already read the brain's shapes (T4.5 mux): M5–M8 add one when its pages are ported.
-const PORTED = [];
+const PORTED = ['agents'];
 
 // Shown instead of the UI while it cannot start: no brain yet, or the brain lacks what the pages need.
 const status = (text) => {
@@ -40,14 +40,17 @@ if (globalThis.__TAURI__) {
   J.act['close-win'] = () => tauri.invoke('workspace_hide');
   const [{ wsAdapter }, { muxAdapter }] = await Promise.all([import('./adapters/ws.js'), import('./adapters/mux.js')]);
   const ws = wsAdapter();
-  // With a fake the UI waits at most 3 s for the brain; if it answers later, everything is re-read then.
-  const first = fake ? await Promise.race([ws.ready.then(() => 'brain'), new Promise((ok) => setTimeout(() => ok('late'), 3000))]) : null;
-  if (!fake) { status('Connecting to the brain…'); await ws.ready; }
+  status('Connecting to the brain…');
+  const hello = await ws.ready;
   useAdapter(muxAdapter({ ws, fake, ported: PORTED }));
-  if (first === 'late') ws.ready.then(reloadAll);
-  on('reconnect', reloadAll); // CONTRACTS §2: after a reconnect, re-read what the pages show
+  J.canCreateAgents = hello.commands.includes('agents.create');
+  on('reconnect', (hello) => {
+    J.canCreateAgents = hello.commands.includes('agents.create');
+    reloadAll(); // CONTRACTS §2: after a reconnect, re-read what the pages show
+  });
 } else {
   useAdapter(fake); // a browser tab (the test suite): the fake alone
+  J.canCreateAgents = true;
 }
 let loaded = false;
 try {
@@ -58,6 +61,16 @@ try {
   status(`The brain cannot show this yet (${e?.code || 'error'}: ${e?.message || e}).`);
 }
 if (loaded) {
+  const selectAvailableAgent = () => {
+    if (!J.agents.some((agent) => agent.id === J.S.agent)) J.S.agent = J.agents.find((agent) => agent.pinned)?.id || J.agents[0]?.id || '';
+  };
+  selectAvailableAgent();
+  watch((entity) => {
+    if (entity !== 'agent') return;
+    selectAvailableAgent();
+    J.refresh();
+    J.refreshMentions();
+  });
   document.getElementById('boot-status')?.remove();
   document.getElementById('dock-jv').innerHTML = J.appIcon ? J.appIcon(40) : J.orbSvg(40);
   J.boot();

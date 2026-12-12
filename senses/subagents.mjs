@@ -26,10 +26,23 @@ export const JOB_OF = { scout: 'web', builder: 'code', reviewer: 'code', tidier:
 /** The crew: specialists with a model of their own (crew = { id: 'provider:model' }), or else the one hybrid models set
  *  for their kind of job (heavy = { kind: 'provider:model' }, passed only while hybrid is on), that can run now.
  *  Each has spec (parsed), slot (the effort slot it thinks with) and via ('own' | 'hybrid'). */
-export function activeCrew(crew, canRun = () => true, heavy = null) {
+export function workspaceSubagents(snapshot) {
+  if (!Array.isArray(snapshot?.agents)) return SUBAGENTS;
+  return snapshot.agents.filter((agent) => !agent.error && !agent.draft && agent.id && agent.name && agent.id !== 'main') // INTENTIONAL-SPECIAL-CASE: M5-brain.md:90 defines Agents/main/AGENT.md as the main agent.
+    .map((agent) => ({
+    id: agent.id,
+    label: agent.name,
+    type: agent.type || 'organizer',
+    hint: agent.description || String(agent.instructions || '').split(/\n+/).find(Boolean) || 'Workspace agent.',
+    role: agent.instructions || agent.description || `You are ${agent.name}. Follow the workspace agent instructions.`,
+    job: JOB_OF[agent.id] || ({ maker: 'code', researcher: 'web', organizer: 'agents' })[agent.type],
+  }));
+}
+
+export function activeCrew(crew, canRun = () => true, heavy = null, agents = SUBAGENTS) {
   const out = [];
-  for (const s of SUBAGENTS) {
-    const own = parseSpec(crew?.[s.id]), kind = JOB_OF[s.id], mine = own && canRun(own.provider, own.model);
+  for (const s of agents) {
+    const own = parseSpec(crew?.[s.id]), kind = s.job || JOB_OF[s.id], mine = own && canRun(own.provider, own.model);
     const h = !mine && heavy && kind ? parseSpec(heavy[kind]) : null;
     if (mine) out.push({ ...s, spec: own, slot: `sub_${s.id}`, via: 'own' });
     else if (h && canRun(h.provider, h.model)) out.push({ ...s, spec: h, slot: kind, via: 'hybrid' });
@@ -41,7 +54,11 @@ export function activeCrew(crew, canRun = () => true, heavy = null) {
 export function findSubagent(name, crew) {
   const n = String(name ?? '').toLowerCase();
   if (!n.trim()) return null;
-  return crew.find((s) => n === s.id || new RegExp(`\\b${s.id}\\b`).test(n) || n.includes(s.label.toLowerCase())) ?? null;
+  const words = ` ${n.replace(/[^\p{L}\p{N}_-]+/gu, ' ').trim()} `;
+  return crew.find((s) => {
+    const id = s.id.toLowerCase(), label = s.label.toLowerCase();
+    return n === id || words.includes(` ${id} `) || words.includes(` ${label} `);
+  }) ?? null;
 }
 
 /** The brief a specialist gets: its role first, then the brief the chat wrote (which opens with the user's own words). */

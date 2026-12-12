@@ -137,7 +137,7 @@ J.PRES = PRES;
 const PREFS = ['theme', 'accent', 'chat', 'orbTheme', 'orbFollow', 'orbShow', 'sources', 'sideOff', 'rightOff', 'jarvisAv', 'notifPrefs', 'density', 'presence', 'calH0', 'calH1', 'workH0', 'workH1', 'evLen'];
 // View state lives here; saved preferences are read-only views of the brain's settings, changed with J.set().
 // A URL parameter (?theme=light) overrides a preference for this window only, until J.set changes it.
-J.S = { page: 'home', paused: false, agent: 'jarvis' };
+J.S = { page: 'home', paused: false, agent: '' };
 const override = {};
 PREFS.forEach((k) => Object.defineProperty(J.S, k, { enumerable: true, get: () => (k in override ? override[k] : setting(k)) }));
 J.override = (values) => Object.assign(override, values);
@@ -151,9 +151,29 @@ J.setCtx = (o) => { Object.assign(J.ctx, o); const pre = $('#ctxpre'); if (pre) 
 /* ---------- registries ---------- */
 J.pages = {}; J.page = (id, def) => { J.pages[id] = def; };
 J.act = {}; J.inp = {};
+J.canCreateAgents = false;
 J.DLG = {}; J.dlg = (k, def) => { J.DLG[k] = def; };
-Object.defineProperty(J, 'agents', { get: () => read('agent') });
+function displayAgent(entry) {
+  const name = entry.name || entry.id;
+  const scope = entry.scope || {};
+  const scopes = entry.scopes || [...(Array.isArray(scope.read) ? scope.read : scope.read ? [scope.read] : []),
+    ...(Array.isArray(scope.write) ? scope.write : scope.write ? [scope.write] : [])];
+  return {
+    ...entry,
+    name,
+    role: entry.description || entry.role || entry.type || 'Workspace agent',
+    model: entry.model || entry.harness || 'Workspace configured',
+    av: entry.av || (entry.id === 'main' ? 'orb' : name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()),
+    color: /^#[\da-f]{6}$/i.test(entry.color || '') ? entry.color : '#4F46E5',
+    scopes,
+    sandbox: typeof entry.sandbox === 'string' ? entry.sandbox : entry.sandbox?.policy || entry.harness || 'Workspace scope',
+    pinned: entry.pinned || entry.id === 'main',
+    unread: entry.unread || 0,
+  };
+}
+Object.defineProperty(J, 'agents', { get: () => read('agent').filter((a) => !a.error && !a.draft).map(displayAgent).sort((a, b) => Number(b.pinned) - Number(a.pinned)) });
 J.avatar = (a, s = 20, st = J.S.jarvisAv) => {
+  if (!a) return `<span class="av" style="width:${s}px;height:${s}px;font-size:${Math.round(s * .36)}px;border-radius:${Math.round(s * .3)}px">TN</span>`;
   if (a.id === 'me') return `<span class="av" style="width:${s}px;height:${s}px;font-size:${Math.round(s * .36)}px;border-radius:${Math.round(s * .3)}px">AB</span>`;
   if (a.av === 'orb') {
     if (st === 'mono') return `<span class="agv" style="width:${s}px;height:${s}px;border-radius:${Math.round(s * .3)}px;background:var(--cta-bg);color:var(--cta-fg);font-size:${Math.round(s * .5)}px">J</span>`;
@@ -216,8 +236,8 @@ function renderSide() {
   let h = `<div class="side-h"><button class="ws" data-act="ws-menu" title="Workspace menu"><span class="ws-t">A</span>Alex OS ${J.ic('chevd', 13)}</button><button class="ib sm" data-act="palette" title="Search (⌘K)">${J.ic('search', 14)}</button></div><div class="side-b">`;
   h += it('home', 'Mission Control', 'home', badge('home'));
   h += it('ready', 'Prepared for you', 'sparkles', badge('ready'));
-  h += `<div class="sec"><span class="lbl">Agents</span><button class="ib sm" data-dlg="agent" title="New agent">${J.ic('plus', 14)}</button></div>`;
-  h += J.agents.map((a) => `<button class="si ${pg === 'chat' && S.agent === a.id ? 'on' : ''}" data-go="chat" data-agent="${a.id}">${J.avatar(a, 18)}<span class="nm">${esc(a.name)}</span>${a.pinned ? '<span class="tag">MAIN</span>' : ''}${a.unread ? `<span class="cnt hot">${a.unread}</span>` : ''}</button>`).join('');
+  h += `<div class="sec"><span class="lbl">Agents</span><button class="ib sm" data-dlg="agent" ${J.canCreateAgents ? '' : 'disabled'} title="${J.canCreateAgents ? 'New agent' : 'Agent files are managed under Agents/ until M8'}">${J.ic('plus', 14)}</button></div>`;
+  h += J.agents.map((a) => `<button class="si ${pg === 'chat' && S.agent === a.id ? 'on' : ''}" data-go="chat" data-agent="${esc(a.id)}">${J.avatar(a, 18)}<span class="nm">${esc(a.name)}</span>${a.pinned ? '<span class="tag">MAIN</span>' : ''}${a.unread ? `<span class="cnt hot">${a.unread}</span>` : ''}</button>`).join('');
   const ib = J.inbox ? J.inbox.threads.filter((t) => t.unread && S.sources.includes(t.src)) : [];
   h += `<div class="sec"><span class="lbl">Inbox</span><button class="ib sm" data-dlg="compose" title="Compose">${J.ic('pencil', 13)}</button></div>`;
   h += `<button class="si ${pg === 'inbox' && (!J.inboxSrc || J.inboxSrc === 'all') ? 'on' : ''}" data-go="inbox" data-src="all">${J.ic('inbox', 16)}<span class="nm">Unified Inbox</span>${ib.length ? `<span class="cnt hot">${ib.length}</span>` : ''}</button>`;
@@ -289,7 +309,7 @@ function submitAsk(e) {
   const p = J.pages[J.S.page]; const r = p.ask ? p.ask(t) : null;
   if (r === false) return;
   if (r) return J.reply(r.html, r.steps || []);
-  J.reply(`Got it. I’ll use what’s on screen (<b>${esc(J.pages[J.S.page].title instanceof Function ? J.S.page : J.pages[J.S.page].title)}</b>) as context. Open <a href="#" data-go="chat" data-agent="jarvis" style="color:var(--accent)">Agent Chat</a> for a longer conversation.`, ['Read in-app context']);
+  J.reply(`Got it. I’ll use what’s on screen (<b>${esc(J.pages[J.S.page].title instanceof Function ? J.S.page : J.pages[J.S.page].title)}</b>) as context. Open <a href="#" data-go="chat" data-agent="${esc(J.agents[0]?.id || '')}" style="color:var(--accent)">Agent Chat</a> for a longer conversation.`, ['Read in-app context']);
 }
 /* @mention autocomplete */
 function closeMention() { $('#mention').classList.remove('show'); }
@@ -302,6 +322,7 @@ J.inp['ask'] = (el) => {
   $('#mention').classList.add('show');
 };
 J.act['mention'] = (el) => { const inp = $('#ask-in'); inp.value = inp.value.replace(/@([\wäöü-]*)$/i, '@' + el.dataset.name + ' '); closeMention(); inp.focus(); };
+J.refreshMentions = () => { const inp = $('#ask-in'); if (inp) J.inp.ask(inp); };
 
 /* ---------- dialogs (every manual dialog = a future agent tool) ---------- */
 let curDlg = null;

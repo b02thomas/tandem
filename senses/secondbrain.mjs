@@ -65,7 +65,7 @@ const LOC = Object.fromEntries(LOCATIONS.map((l) => [l.key, l]));
 
 /** Cache the brain's imported locations while keeping senses' current config usable offline. */
 export function createBrainLocationCache(client, fallback, { retryMs = 5000 } = {}) {
-  let locations = null, ready = false, pending = null, retryTimer = null, generation = 0;
+  let locations = null, currentSnapshot = null, ready = false, pending = null, retryTimer = null, generation = 0;
   const get = () => ready ? locations : fallback();
   const cancelRetry = () => {
     if (retryTimer) clearTimeout(retryTimer);
@@ -80,6 +80,7 @@ export function createBrainLocationCache(client, fallback, { retryMs = 5000 } = 
       try {
         const snapshot = await client.workspaceSnapshot();
         if (requestGeneration === generation) {
+          currentSnapshot = snapshot;
           locations = snapshot?.second_brain ?? null;
           ready = true;
         }
@@ -103,7 +104,7 @@ export function createBrainLocationCache(client, fallback, { retryMs = 5000 } = 
     return pending ? pending.then(refresh) : refresh();
   };
   const close = () => cancelRetry();
-  return { get, refresh, invalidate, close };
+  return { get, snapshot: () => currentSnapshot, refresh, invalidate, close };
 }
 
 // A typed path, made full: quotes and a trailing slash dropped, ~ is the home folder. null when it isn't a full path.

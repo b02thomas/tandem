@@ -96,7 +96,7 @@ uv run python -c "import inspect, deepagents; print(deepagents.__version__); pri
     - The UI chat page shows the reply streaming.
     - @mentioning a folder agent shows a lane with progress and a result.
 
-- [ ] **T5.10 Default agents as folders**
+- [x] **T5.10 Default agents as folders**
   - Do:
     - Today's hardcoded `SUBAGENTS` (`senses/subagents.mjs:7`) become `templates/workspace/Agents/_templates/{scout,builder,writer,reviewer,tidier}/AGENT.md`. Each entry has `id, label, type, hint, role`: `label` → `name`, `type` → `type:`, `role` → the Markdown body, `hint` → `description`. There are no tool lists: tools come from `type`.
     - The starter templates: `fitness-coach` from the prototype's agent data (`design/app/core.js:152`). `coding-agent` and `project-assistant` have no source beyond their names; write a short first draft each and mark it `draft: true` for the owner to review.

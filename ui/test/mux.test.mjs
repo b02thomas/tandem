@@ -27,7 +27,7 @@ function parse(buf) {
 }
 
 // A stub brain: checks the token frame, answers hello with `commands`, runs `handlers`, records every frame.
-function stubBrain({ commands, handlers = {} }) {
+function stubBrain({ commands, handlers = {}, helloDelay = 0 }) {
   const server = createServer(), sockets = new Set(), seen = [];
   server.on('upgrade', (req, socket) => {
     const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
@@ -47,7 +47,11 @@ function stubBrain({ commands, handlers = {} }) {
           if (f.token !== TOKEN) { socket.end(Buffer.from([0x88, 2, 0x11, 0x31])); return; } // close 4401
           authed = true; sockets.add(socket); continue;
         }
-        if (f.cmd === 'hello') { socket.write(frame(JSON.stringify({ id: f.id, ok: true, result: { version: 'test', commands } }))); continue; }
+        if (f.cmd === 'hello') {
+          const sendHello = () => socket.write(frame(JSON.stringify({ id: f.id, ok: true, result: { version: 'test', commands } })));
+          if (helloDelay) setTimeout(sendHello, helloDelay); else sendHello();
+          continue;
+        }
         const h = handlers[f.cmd];
         if (h === 'hang') continue;
         const out = h ? { id: f.id, ok: true, result: await h(f.args) } : { id: f.id, ok: false, error: { code: 'unknown_command', message: `No command ${f.cmd}` } };
@@ -75,35 +79,40 @@ function recordingFake() {
 }
 const until = async (cond, what) => { const t = Date.now(); while (!cond()) { if (Date.now() - t > 2000) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 10)); } };
 
-const brain = await stubBrain({ commands: ['hello', 'store.read', 'auth.state', 'slow.cmd'], handlers: { 'store.read': ({ entity }) => [{ id: 'c1', entity, from: 'ws' }], 'slow.cmd': 'hang' } });
+const brain = await stubBrain({ commands: ['hello', 'store.read', 'agents.list', 'auth.state', 'slow.cmd'], handlers: { 'store.read': ({ entity }) => [{ id: 'c1', entity, from: 'ws' }], 'agents.list': () => ({ agents: [{ id: 'main' }] }), 'slow.cmd': 'hang' } });
 const ws = wsAdapter({ info: async () => ({ port: brain.port, token: TOKEN }), backoff: [30] });
 const fake = recordingFake();
-const mux = muxAdapter({ ws, fake, ported: ['store', 'slow'] });
+const mux = muxAdapter({ ws, fake, ported: ['store', 'agents', 'slow'] });
 try {
   const hello = await ws.ready;
-  assert.deepEqual(hello.commands, ['hello', 'store.read', 'auth.state', 'slow.cmd']);
+  assert.deepEqual(hello.commands, ['hello', 'store.read', 'agents.list', 'auth.state', 'slow.cmd']);
   assert.deepEqual(brain.seen[0], { token: TOKEN }, 'the first frame is the token');
 
   // A listed command of a ported namespace goes to the brain, an unlisted one to the fake.
   assert.deepEqual(await mux.request('store.read', { entity: 'card' }), [{ id: 'c1', entity: 'card', from: 'ws' }]);
+  assert.deepEqual(await mux.request('agents.list'), { agents: [{ id: 'main' }] });
+  await assert.rejects(mux.request('agents.create'), (e) => e.code === 'unknown_command');
   assert.deepEqual(await mux.request('runs.start', { name: 'x' }), { from: 'fake', cmd: 'runs.start', args: { name: 'x' } });
   // Listed by the brain but not ported (its pages still read the fake's shapes): stays with the fake, so a coupled
   // group such as auth.state + auth.logout never splits across the two.
   assert.deepEqual(await mux.request('auth.state'), { from: 'fake', cmd: 'auth.state', args: {} });
-  assert.deepEqual(fake.calls, ['runs.start', 'auth.state'], 'the fake saw the unlisted and the unported command');
+  assert.deepEqual(fake.calls, ['runs.start', 'auth.state'], 'the fake saw unported commands, never agents.create');
   assert.ok(!brain.seen.some((f) => f.cmd === 'runs.start' || f.cmd === 'auth.state'), 'the brain saw neither');
 
   // The stub's `changed` event reaches on(); so does an event from the fake; unsubscribing stops both.
   const got = [];
   const off = mux.on('changed', (d) => got.push(d));
+  const offWorkspace = mux.on('workspace', (d) => got.push({ event: 'workspace', ...d }));
   brain.push('changed', { entity: 'card', id: 'c1', by: 'agent' });
+  brain.push('workspace', { agents: [{ id: 'main' }], harnesses: [] });
   fake.emit('changed', { entity: 'run', id: 'r1', by: 'agent' });
-  await until(() => got.length === 2, 'two changed events');
-  assert.deepEqual(got.map((d) => d.entity).sort(), ['card', 'run']);
+  await until(() => got.length === 3, 'changed and workspace events');
+  assert.deepEqual(got.map((d) => d.entity ?? 'workspace').sort(), ['card', 'run', 'workspace']);
   off();
+  offWorkspace();
   brain.push('changed', { entity: 'card', id: 'c2', by: 'agent' });
   await new Promise((r) => setTimeout(r, 100));
-  assert.equal(got.length, 2, 'no event after unsubscribe');
+  assert.equal(got.length, 3, 'no event after unsubscribe');
 
   // A brain error comes back as the rejection {code, message}.
   await assert.rejects(ws.request('nope.cmd'), (e) => e.code === 'unknown_command' && /nope\.cmd/.test(e.message));
@@ -126,6 +135,21 @@ try {
   await assert.rejects(bare.request('auth.state'), (e) => e.code === 'unknown_command'); // the stub lists it but has no handler
   assert.ok(brain.seen.some((f) => f.cmd === 'auth.state'), 'without a fake, auth.state reached the brain');
   assert.equal(bare.on('changed', () => {}) instanceof Function, true);
+
+  // A slow first hello must finish before the UI installs its adapter and reads agents.list.
+  const delayedBrain = await stubBrain({ commands: ['hello', 'agents.list'], handlers: { 'agents.list': () => ({ agents: [{ id: 'main' }] }) }, helloDelay: 160 });
+  const delayedWs = wsAdapter({ info: async () => ({ port: delayedBrain.port, token: TOKEN }), backoff: [30] });
+  const delayedFake = recordingFake();
+  const delayedMux = muxAdapter({ ws: delayedWs, fake: delayedFake, ported: ['agents'] });
+  let delayedReady = false;
+  delayedWs.ready.then(() => { delayedReady = true; });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(delayedReady, false, 'the UI has not crossed the first-load gate before hello');
+  assert.deepEqual(delayedFake.calls, [], 'agents.list cannot fall back while hello is delayed');
+  await delayedWs.ready;
+  assert.deepEqual(await delayedMux.request('agents.list'), { agents: [{ id: 'main' }] });
+  assert.deepEqual(delayedFake.calls, [], 'the delayed Bridge remains the source of agent rows');
+  delayedWs.close(); delayedBrain.close();
 
   // A wrong token gets no hello: the adapter never becomes ready.
   const bad = wsAdapter({ info: async () => ({ port: brain.port, token: 'wrong' }), backoff: [10000] });

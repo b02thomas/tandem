@@ -37,7 +37,10 @@ function freeze(v) {
 }
 
 async function reload(entity) {
-  rows.set(entity, freeze(await request('store.read', { entity })));
+  const result = entity === 'agent'
+    ? await request('agents.list')
+    : await request('store.read', { entity });
+  rows.set(entity, freeze(entity === 'agent' ? (result?.agents ?? []) : result));
 }
 
 // Loads the given entities and the settings, then keeps them current from `changed` events.
@@ -50,6 +53,11 @@ export async function load(entities) {
     else if (rows.has(entity)) await reload(entity);
     else return;
     for (const fn of watchers) fn(entity);
+  });
+  on('workspace', async () => {
+    if (!rows.has('agent')) return;
+    await reload('agent');
+    for (const fn of watchers) fn('agent');
   });
 }
 

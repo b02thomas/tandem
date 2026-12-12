@@ -26,6 +26,7 @@ J.msgHtml = msgHtml;
 // The agent's answer arrives as a `changed` event; until then the thread shows the thinking line.
 J.chatSend = async (text) => {
   const id = J.S.agent;
+  if (!id) return;
   J.typing = id; J.thinkLbl = text.includes('@') ? 'handing off' : id === 'coach' ? 'reading Health and Calendar' : id === 'verein' ? 'searching Verein/' : 'reading Calendar and Inbox';
   await request('chat.send', { agent: id, text });
   await refresh('message');
@@ -36,8 +37,9 @@ J.page('chat', {
   title: () => nameOf(J.S.agent), icon: 'chat', flush: true,
   sub: () => { const a = J.agents.find((x) => x.id === J.S.agent); return a ? esc(a.role) : ''; },
   onGo: (o) => { if (o.agent) J.S.agent = o.agent; const a = J.agents.find((x) => x.id === J.S.agent); if (a?.unread) apply({ entity: 'agent', op: 'update', id: a.id, data: { unread: 0 } }).then(J.refresh); },
-  actions: () => `<button class="btn sm" data-dlg="agent">${ic('plus', 13)}New agent</button>`,
+  actions: () => `<button class="btn sm" data-dlg="agent" ${J.canCreateAgents ? '' : 'disabled'} title="${J.canCreateAgents ? 'New agent' : 'Agent files are managed under Agents/ until M8'}">${ic('plus', 13)}New agent</button>`,
   render() {
+    if (!J.agents.length) return '<div class="empty">No active workspace agents. Add an AGENT.md file under Agents/ to make one available.</div>';
     const a = J.agents.find((x) => x.id === J.S.agent) || J.agents[0];
     const th = J.threads[a.id] || [];
     return `<div class="chat"><div class="chat-h">${J.avatar(a, 36)}<div class="sp" style="min-width:0"><div class="row"><b style="font-size:14px">${esc(a.name)}</b>${a.pinned ? '<span class="pill a">Main</span>' : '<span class="pill">Role agent</span>'}<span class="pill">${esc(a.model)}</span></div><div class="tiny muted" style="margin-top:2px">${ic('shield', 11)} ${esc(a.sandbox)} · can reach: ${esc(a.scopes.join(', '))}</div></div>
@@ -45,7 +47,7 @@ J.page('chat', {
       <div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${J.typing === a.id ? `<div class="msg"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b></div><div class="think">${J.orbSvg(16)}<span class="tx">Thinking · ${esc(J.thinkLbl || 'reading context')}</span></div></div></div>` : ''}${!th.length ? `<div class="empty">New conversation with ${esc(a.name)}.</div>` : ''}</div></div>`;
   },
   after: () => { const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; },
-  context: () => { const a = J.agents.find((x) => x.id === J.S.agent) || J.agents[0]; return `<div class="card"><div class="lbl" style="margin-bottom:8px">Agent sandbox</div><div class="col small" style="gap:6px"><div class="row">${ic('shield', 13)}<span>${esc(a.sandbox)}</span></div><div class="row">${ic('folder', 13)}<span>${esc(a.scopes.join(', '))}</span></div><div class="row">${ic('lock', 13)}<span>Credentials injected by the box, never visible to the agent</span></div></div></div>`; },
+  context: () => { const a = J.agents.find((x) => x.id === J.S.agent) || J.agents[0]; return a ? `<div class="card"><div class="lbl" style="margin-bottom:8px">Agent sandbox</div><div class="col small" style="gap:6px"><div class="row">${ic('shield', 13)}<span>${esc(a.sandbox)}</span></div><div class="row">${ic('folder', 13)}<span>${esc(a.scopes.join(', '))}</span></div><div class="row">${ic('lock', 13)}<span>Credentials injected by the box, never visible to the agent</span></div></div></div>` : '<div class="card small muted">No active workspace agent.</div>'; },
   prd: {
     goal: 'Slack/Grok-style chat with the main Tandem agent and any number of role agents. Each agent has its own DM and its own sandbox. Main Tandem hands work to them with @mentions; the handoff runs as a Parallel Subagent.',
     functions: ['DM per agent; Main Tandem pinned on top', '+ New agent: name, role, model, avatar, scopes, sandbox policy', '@mention autocomplete → handoff card with live progress → result link', 'Tool steps shown as plain-language chips (never raw tool names)', '4 chat styles: Slack · Grok · Bubbles · Compact (Settings → Chat & Avatar)', 'Voice: orb in the composer starts Gemini Live; transcript lands in the thread'],

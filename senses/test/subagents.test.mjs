@@ -1,6 +1,6 @@
 // Subagents: the crew, its models (its own or hybrid's), and the brief a specialist gets (subagents.mjs). Run: npm test
 import assert from 'node:assert/strict';
-import { JOB_OF, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent, specialistFor, withRole } from '../subagents.mjs';
+import { JOB_OF, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent, specialistFor, withRole, workspaceSubagents } from '../subagents.mjs';
 
 const all = () => true;
 // Nobody on the crew until a model is picked
@@ -52,6 +52,19 @@ assert.equal(who('tidy up the files in my downloads folder'), 'tidier');
 // Not for chit-chat, system lines, the screen, or a specialist that isn't on the crew
 for (const t of ['thanks!', 'how are you', '(Reminder: stand up)', 'click the blue button', 'draw a diagram of DNS', '']) assert.equal(who(t), null, t);
 assert.equal(who('search the web for dentist chairs', activeCrew({ builder: 'a:b' }, all)), null);
+const workspaceCrew = workspaceSubagents({ agents: [
+  { id: 'main', name: 'Tandem', type: 'organizer' },
+  { id: 'tax-researcher', name: 'Tax Researcher', harness: 'deepagents', type: 'researcher', description: 'Finds current tax guidance.', instructions: 'Search current primary sources and cite them.' },
+  { id: 'draft-only', name: 'Draft Only', draft: true, type: 'maker' },
+  { id: 'invalid', name: 'Invalid', error: 'bad frontmatter' },
+] });
+assert.deepEqual(workspaceSubagents({ agents: [] }), [], 'a valid empty workspace stays empty rather than restoring default seats');
+assert.deepEqual(workspaceCrew.map((s) => s.id), ['tax-researcher']);
+assert.equal(workspaceCrew[0].role, 'Search current primary sources and cite them.');
+const configuredWorkspaceCrew = activeCrew({ 'tax-researcher': 'a:b' }, all, null, workspaceCrew);
+assert.equal(findSubagent('ask the tax researcher to check this', configuredWorkspaceCrew).id, 'tax-researcher');
+assert.equal(findSubagent('start the task', configuredWorkspaceCrew), null, 'a workspace id matches as a whole token');
+assert.equal(configuredWorkspaceCrew[0].job, 'web');
 // The nudge only in auto mode, and it points at a specialist without taking the decision
 assert.equal(delegateNote('search the web for chairs', full, 'ask'), '');
 assert.match(delegateNote('search the web for chairs', full, 'auto'), /Scout subagent.*subagent "scout"/);

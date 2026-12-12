@@ -41,6 +41,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
   }
 
   const handlers = {
+    'agents.list': () => ({ agents: table('agent') }),
     'store.read': ({ entity }) => table(entity),
     'store.apply': ({ entity, op, id, data = {} }) => {
       const rows = table(entity);

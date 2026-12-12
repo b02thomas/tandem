@@ -18,6 +18,7 @@ assert.equal(calls, 1);
 offline = false;
 assert.deepEqual(await locations.refresh(), imported, 'a successful snapshot replaces the fallback');
 assert.deepEqual(locations.get(), imported);
+assert.deepEqual(locations.snapshot().agents, [], 'the caller can use the same snapshot for workspace agents');
 await locations.invalidate();
 assert.deepEqual(locations.get(), imported, 'a settings refresh reads the updated snapshot');
 assert.equal(calls, 3);
