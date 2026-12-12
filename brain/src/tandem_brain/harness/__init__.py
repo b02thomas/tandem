@@ -49,3 +49,7 @@ class Live:
 
 
 LIVE = Live()
+
+from tandem_brain.harness.runner import Harness, Run, approval_tools  # noqa: E402
+
+__all__ = ["Harness", "LIVE", "Live", "Run", "approval_tools"]

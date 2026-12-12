@@ -1,0 +1,263 @@
+"""Start, persist and resume folder-backed harness runs (CONTRACTS §5, §7)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import subprocess
+import uuid
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+from tandem_brain.errors import CommandError
+from tandem_brain import workspace
+
+
+class Run:
+    def __init__(self, manager: Harness, run_id: str, folder: Path, agent: dict[str, Any], task: str, adapter: Any, *, state: str = "running", ask: dict[str, Any] | None = None):
+        self.manager, self.id, self.folder = manager, run_id, folder
+        self.agent, self.task, self.adapter = agent, task, adapter
+        self.state, self.ask = state, ask
+        self._queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+        self._task: asyncio.Task[None] | None = None
+
+    def _save(self) -> None:
+        data = {"id": self.id, "agent": self.agent["id"], "task": self.task, "state": self.state, "ask": self.ask}
+        (self.folder / "run.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    def launch(self, resume: dict[str, Any] | None = None) -> None:
+        self.state = "running"
+        self._save()
+        self._task = asyncio.create_task(self._drive(resume))
+
+    async def _drive(self, resume: dict[str, Any] | None) -> None:
+        try:
+            async for event in self.adapter.events(self.task, self.id, resume=resume):
+                kind = event.get("kind")
+                if kind == "ask":
+                    self.ask = event["data"]
+                    self.state = "waiting"
+                    self._save()
+                    emitted = {"runId": self.id, "agent": self.agent["id"], **event}
+                    await self._queue.put(emitted)
+                    await self.manager._write_event(emitted)
+                    return
+                emitted = {"runId": self.id, "agent": self.agent["id"], **event}
+                await self._queue.put(emitted)
+                await self.manager._write_event(emitted)
+                if kind == "result":
+                    self.state = "done"
+                    self.ask = None
+                    self._save()
+        except asyncio.CancelledError:
+            self.state = "cancelled"
+            self.ask = None
+            self._save()
+            await self._queue.put({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}})
+            raise
+        except Exception as exc:
+            self.state = "failed"
+            self.ask = None
+            self._save()
+            await self._queue.put({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "failed", "error": str(exc)}})
+        finally:
+            if self.state != "waiting":
+                await self._queue.put(None)
+
+    async def events(self) -> AsyncIterator[dict[str, Any]]:
+        while True:
+            event = await self._queue.get()
+            if event is None:
+                return
+            yield event
+
+    async def answer(self, ask_id: str, decision: str | Mapping[str, Any]) -> None:
+        if self.state != "waiting" or not self.ask or self.ask.get("askId") != ask_id:
+            raise CommandError("no_pending_ask", f"Run {self.id} has no pending ask {ask_id}")
+        if isinstance(decision, str):
+            decision = {"type": {"yes": "approve", "no": "reject", "edit": "edit"}.get(decision, "")}
+        if decision.get("type") not in {"approve", "reject", "edit", "respond"}:
+            raise CommandError("bad_decision", "Answer with yes, no, edit, or respond")
+        if decision["type"] == "edit" and "edited_action" not in decision:
+            raise CommandError("bad_decision", "An edit answer needs the approved tool's edited_action")
+        self.ask = None
+        self.launch({"ask_id": ask_id, "decision": dict(decision)})
+
+    async def cancel(self) -> None:
+        if self._task and not self._task.done():
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+        elif self.state not in {"done", "failed", "cancelled"}:
+            self.state = "cancelled"
+            self.ask = None
+            self._save()
+            await self._queue.put({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}})
+            await self._queue.put(None)
+        await self.manager._write_event({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}})
+
+
+class Harness:
+    """The brain's harness factory. `adapter_factories` is injectable for tests and future CLI adapters."""
+
+    def __init__(self, root: str | Path, *, models: Any, tools: Sequence[Callable[..., Any]] = (), allowed_tools: Iterable[str] | None = None, default_model: str | Callable[[dict[str, Any]], str | None] | None = None, adapter_factories: Mapping[str, Callable[..., Any]] | None = None, on_event: Callable[[dict[str, Any]], Any] | None = None):
+        self.root = Path(root).expanduser().resolve()
+        self.state_path = self.root / "Data" / "agent-state.db"
+        self.models, self.tools, self.allowed_tools, self.default_model = models, tuple(tools), None if allowed_tools is None else frozenset(allowed_tools), default_model
+        self.adapter_factories = dict(adapter_factories or {})
+        self.on_event = on_event or (lambda _event: None)
+        self.checkpointer: AsyncSqliteSaver | None = None
+        self._saver_context = None
+        self.runs: dict[str, Run] = {}
+
+    async def open(self) -> Harness:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self._saver_context = AsyncSqliteSaver.from_conn_string(str(self.state_path))
+        self.checkpointer = await self._saver_context.__aenter__()
+        await self.checkpointer.setup()
+        return self
+
+    async def close(self) -> None:
+        if self._saver_context is not None:
+            await self._saver_context.__aexit__(None, None, None)
+            self._saver_context = None
+            self.checkpointer = None
+
+    async def __aenter__(self) -> Harness:
+        return await self.open()
+
+    async def __aexit__(self, _type, _value, _tb) -> None:
+        await self.close()
+
+    def _model_id(self, agent: dict[str, Any]) -> str:
+        configured = self.default_model(agent) if callable(self.default_model) else self.default_model
+        model = agent.get("model") or configured
+        if not isinstance(model, str) or not model.strip():
+            raise CommandError("model_required", f"Agent {agent['id']} needs a configured provider:model")
+        return model
+
+    def _adapter(self, agent: dict[str, Any], harness: dict[str, Any], run_id: str, folder: Path, second_brain: dict[str, str] | None) -> Any:
+        if self.checkpointer is None:
+            raise RuntimeError("Harness.open() must be called before starting runs")
+        name = harness.get("adapter") or harness["id"]
+        factory = self.adapter_factories.get(name)
+        if factory is None and name == "deepagents":
+            from tandem_brain.harness.adapters.deepagents import DeepAgentsAdapter
+
+            factory = DeepAgentsAdapter
+        if factory is None:
+            raise CommandError("unknown_harness", f"No adapter is installed for {name}")
+        scoped = workspace.scope(self.root, agent, second_brain.get("root") if second_brain else None)
+        model = self.models.chat_model(self._model_id(agent)) if name == "deepagents" else None
+        available = {getattr(tool, "name", getattr(tool, "__name__", "")): tool for tool in self.tools}
+        requested = agent.get("tools")
+        if requested is not None and (not isinstance(requested, list) or not all(isinstance(item, str) for item in requested)):
+            raise CommandError("invalid_agent", f"Agent {agent['id']} tools must be a list of names")
+        names = available.keys() if requested is None else available.keys() & set(requested)
+        if self.allowed_tools is not None:
+            names = names & self.allowed_tools
+        tools = tuple(available[name] for name in sorted(names))
+        return factory(
+            agent=agent, run_id=run_id, run_dir=folder, model=model, tools=tools,
+            checkpointer=self.checkpointer, scope=scoped, approved_tools=approval_tools(self.root),
+        )
+
+    def _prepare_worktree(self, agent: dict[str, Any], run_dir: Path) -> Path:
+        spec = agent.get("scope") or {}
+        repo = spec.get("repo") if isinstance(spec, dict) else None
+        work = run_dir / "work"
+        if not repo:
+            work.mkdir()
+            return work
+        repo_path = Path(str(repo)).expanduser()
+        if not repo_path.is_absolute():
+            repo_path = (self.root / repo_path).resolve()
+        else:
+            repo_path = repo_path.resolve()
+        check = subprocess.run(["git", "-C", str(repo_path), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        if check.returncode:
+            raise CommandError("invalid_repo", f"scope.repo is not a Git repository: {repo}")
+        worktree = subprocess.run(["git", "-C", str(repo_path), "worktree", "add", "--detach", str(work), "HEAD"], capture_output=True, text=True)
+        if worktree.returncode:
+            raise CommandError("worktree_failed", worktree.stderr.strip() or "Could not create the run worktree")
+        return work
+
+    async def start(self, agent: str, task: str, inputs: Sequence[str] | None = None) -> Run:
+        if not isinstance(task, str) or not task.strip():
+            raise CommandError("bad_args", "A run needs a task")
+        snapshot = workspace.load(self.root)
+        entry = next((item for item in snapshot.agents if item["id"] == agent), None)
+        if entry is None or entry.get("error"):
+            raise CommandError("invalid_agent", f"Agent {agent} is missing or invalid")
+        harness_id = entry.get("harness")
+        harness_entry = next((item for item in snapshot.harnesses if item["id"] == harness_id), None)
+        if harness_entry is None or harness_entry.get("error"):
+            raise CommandError("unknown_harness", f"Agent {agent} references an invalid harness")
+        run_id = "run_" + uuid.uuid4().hex
+        run_dir = self.root / "Agents" / agent / "runs" / run_id
+        (run_dir / "inputs").mkdir(parents=True, exist_ok=False)
+        (run_dir / "files").mkdir()
+        self._prepare_worktree(entry, run_dir)
+        (run_dir / "inputs" / "task.md").write_text(task.strip() + "\n", encoding="utf-8")
+        for source in inputs or ():
+            value = workspace.scope(self.root, entry, snapshot.second_brain.get("root") if snapshot.second_brain else None).read(source)
+            name = Path(source).name or "input.txt"
+            target = run_dir / "inputs" / name
+            if target.exists():
+                raise CommandError("bad_args", f"Duplicate input name {name}")
+            target.write_text(value, encoding="utf-8")
+        adapter = self._adapter(entry, harness_entry, run_id, run_dir, snapshot.second_brain)
+        run = Run(self, run_id, run_dir, entry, task.strip(), adapter)
+        run._save()
+        self.runs[run_id] = run
+        run.launch()
+        return run
+
+    async def restore(self, run_id: str) -> Run:
+        if not re.fullmatch(r"run_[a-f0-9]{32}", run_id):
+            raise CommandError("bad_args", "Run id is invalid")
+        for descriptor in self.root.glob(f"Agents/*/runs/{run_id}/run.json"):
+            try:
+                saved = json.loads(descriptor.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if saved.get("state") != "waiting":
+                raise CommandError("run_not_waiting", f"Run {run_id} has no pending approval")
+            snapshot = workspace.load(self.root)
+            agent = next((item for item in snapshot.agents if item["id"] == saved.get("agent")), None)
+            if agent is None or agent.get("error"):
+                raise CommandError("invalid_agent", f"Agent {saved.get('agent')} is missing or invalid")
+            harness_entry = next((item for item in snapshot.harnesses if item["id"] == agent.get("harness")), None)
+            if harness_entry is None:
+                raise CommandError("unknown_harness", f"Agent {agent['id']} references an invalid harness")
+            adapter = self._adapter(agent, harness_entry, run_id, descriptor.parent, snapshot.second_brain)
+            run = Run(self, run_id, descriptor.parent, agent, saved["task"], adapter, state="waiting", ask=saved.get("ask"))
+            self.runs[run_id] = run
+            return run
+        raise CommandError("not_found", f"No run {run_id}")
+
+    async def _write_event(self, event: dict[str, Any]) -> None:
+        result = self.on_event(event)
+        if asyncio.iscoroutine(result):
+            await result
+
+
+def approval_tools(root: str | Path) -> frozenset[str]:
+    """Read exact tool names from owner-authored Markdown bullets in `_config/approvals.md`."""
+    path = Path(root) / "_config" / "approvals.md"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return frozenset()
+    names = set()
+    for line in lines:
+        match = re.fullmatch(r"\s*[-*]\s*`?([A-Za-z][A-Za-z0-9_.-]*)`?\s*", line)
+        if match:
+            names.add(match.group(1))
+    return frozenset(names)

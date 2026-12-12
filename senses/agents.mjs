@@ -249,13 +249,30 @@ const IMAGE = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'
 const one = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const exists = (p) => fs.promises.stat(p).then(() => true, () => false);
 
+export async function migrateLegacyRuns(root, log = () => {}) {
+  const agentsDir = path.join(root, 'Agents'), runsDir = path.join(agentsDir, 'main', 'runs');
+  const names = await fs.promises.readdir(agentsDir).catch(() => []);
+  await fs.promises.mkdir(runsDir, { recursive: true });
+  const moved = [];
+  for (const name of names) {
+    if (name === 'main' || name === '_templates' || name === 'runs' || name.startsWith('.')) continue;
+    const from = path.join(agentsDir, name), marker = path.join(from, '.agent.json');
+    if (!(await exists(marker)) || !(await fs.promises.stat(from).then((s) => s.isDirectory(), () => false))) continue;
+    const to = path.join(runsDir, name);
+    if (await exists(to)) { log('agent_migration_conflict', { folder: name }); continue; }
+    try { await fs.promises.rename(from, to); moved.push(name); }
+    catch (e) { log('agent_migration_failed', { folder: name, error: String(e.message) }); }
+  }
+  return moved;
+}
+
 /**
  * deps: fork (node:child_process's), ui (to the overlay), root (~/Tandem), userName, runner (agentrun.mjs),
  * config: { model() → what to run on, creds(model) → { apiKey, accountId }, allowActions(), image() → this request's
  * snap or null, open(path), reveal(path) }, safety: { checkRead, checkWrite, checkOpen } from safety.mjs, home.
  */
 export function createAgents({ fork, ui, config, root, userName = 'The user', runner, safety, home = os.homedir(), log = () => {}, now = () => Date.now() }) {
-  const dirOf = path.join(root, 'Agents'), launchAt = now();
+  const dirOf = path.join(root, 'Agents', 'main', 'runs'), launchAt = now();
   const agents = new Map(), procs = new Map();
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
   const pub = (a) => ({
@@ -286,6 +303,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   // Agents from earlier sessions (for follow-ups and the live state); one still marked working was cut off when
   // Jarvis closed.
   const loaded = (async () => {
+    await migrateLegacyRuns(root, log);
+    await fs.promises.mkdir(dirOf, { recursive: true });
     const names = await fs.promises.readdir(dirOf).catch(() => []);
     for (const name of names) {
       const a = await fs.promises.readFile(path.join(dirOf, name, '.agent.json'), 'utf8').then(JSON.parse, () => null);

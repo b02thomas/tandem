@@ -4,10 +4,32 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { AGENT_TYPES, SCREEN_TOOLS, agentNews, agentSystem, canNudge, checkFinish, createAgents, folderName, holdAfterLaunch, liveAgentsText, newsDesk, newsText, toolsFor, wantsAgent } from '../agents.mjs';
+import { AGENT_TYPES, SCREEN_TOOLS, agentNews, agentSystem, canNudge, checkFinish, createAgents, folderName, holdAfterLaunch, liveAgentsText, migrateLegacyRuns, newsDesk, newsText, toolsFor, wantsAgent } from '../agents.mjs';
 import { checkLink, checkOpen, checkRead, checkWrite } from '../safety.mjs';
 
 const day = new Date(2026, 10, 13, 14, 5);
+// Old per-agent runs move under main/runs; the workspace's actual main agent is never moved or rewritten.
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tandem-agent-migration-'));
+  const agents = path.join(root, 'Agents'), main = path.join(agents, 'main');
+  fs.mkdirSync(main, { recursive: true });
+  fs.writeFileSync(path.join(main, 'AGENT.md'), '---\nname: Main\nharness: deepagents\n---\nmain');
+  for (const id of ['2026-11-01 Research', '2026-11-02 Build']) {
+    const dir = path.join(agents, id); fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, '.agent.json'), JSON.stringify({ id: id.slice(0, 2), type: 'maker' }));
+    fs.writeFileSync(path.join(dir, 'history.md'), id);
+  }
+  fs.mkdirSync(path.join(agents, 'unmarked'));
+  const mainFile = path.join(main, 'AGENT.md'), before = fs.readFileSync(mainFile, 'utf8');
+  assert.deepEqual((await migrateLegacyRuns(root)).sort(), ['2026-11-01 Research', '2026-11-02 Build']);
+  assert.equal(fs.readFileSync(mainFile, 'utf8'), before);
+  for (const id of ['2026-11-01 Research', '2026-11-02 Build']) {
+    assert.equal(fs.readFileSync(path.join(main, 'runs', id, 'history.md'), 'utf8'), id);
+    assert.ok(!fs.existsSync(path.join(agents, id)));
+  }
+  assert.ok(fs.existsSync(path.join(agents, 'unmarked')));
+  fs.rmSync(root, { recursive: true, force: true });
+}
 // Folder names: the date, then a clean title; never a path, never a clash.
 assert.equal(folderName('Dog brand landing page', day), '2026-11-13 Dog brand landing page');
 assert.equal(folderName('a/b:c*d?"e"<f>|g', day), '2026-11-13 a b c d e f g');
@@ -316,7 +338,7 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   assert.equal(JSON.parse(fs.readFileSync(path.join(a.dir, '.agent.json'), 'utf8')).told, true, 'saved told');
   const hist = fs.readFileSync(path.join(a.dir, 'history.md'), 'utf8');
   assert.match(hist, /## Run 1 · 2026-11-13 14:05 · done\nAsked: Make a landing page for Woof Co\.\nOutcome: Made a one-page site for Woof Co\.\nFiles: files\/index\.html \(the page\)/);
-  const index = fs.readFileSync(path.join(root, 'Agents', 'index.md'), 'utf8');
+  const index = fs.readFileSync(path.join(root, 'Agents', 'main', 'runs', 'index.md'), 'utf8');
   assert.match(index, /- 2026-11-13 14:05 · Dog brand landing page · 2026-11-13 Dog brand landing page\/ · asked: Make a landing page for Woof Co\. · done: Made a one-page site/);
   assert.match(await mgr.report(a.id), /files\/index\.html/);
   // Opening what it made: its files open, a script is shown in its folder, anything else is refused.
