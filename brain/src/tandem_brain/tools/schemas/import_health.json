@@ -1,7 +1,7 @@
 {
   "name": "import_health",
   "title": "Import health data",
-  "description": "Import health data. Prototype dialog: himport. import_health(file, format, mapping)",
+  "description": "Import health data. Prototype dialog: himport. import_health(file, format, mapping) Pass file content directly; local paths are never opened.",
   "inputSchema": {
     "type": "object",
     "properties": {

@@ -1,7 +1,7 @@
 {
   "name": "import_bank_csv",
   "title": "Import bank CSV",
-  "description": "Import bank CSV. Prototype dialog: fimport. import_bank_csv(file, mapping)",
+  "description": "Import bank CSV. Prototype dialog: fimport. import_bank_csv(file, mapping) Pass file content directly; local paths are never opened.",
   "inputSchema": {
     "type": "object",
     "properties": {
