@@ -241,12 +241,16 @@ def test_approval_list_reads_exact_bullet_tool_names(tmp_path):
 
 
 def test_jsonl_event_matcher_accepts_and_rejects_expected_conditions():
-    from tandem_brain.harness.adapters.cli import _matches
+    from tandem_brain.harness.adapters.cli import _error_category, _matches
 
     assert _matches({"type": "tool"}, "$.type == 'tool'")[0]
     assert not _matches({"type": "final"}, "$.type == 'tool'")[0]
     assert _matches({"progress": "working"}, "$.progress") == (True, "working")
     assert _matches({"progress": ""}, "$.progress") == (False, "")
+    assert _error_category("HTTP 429 usage limit exceeded") == "usage_limit"
+    assert _error_category("{\"error\": \"OAuth credentials are missing\"}") == "auth"
+    assert _error_category("invalid option --mcp") == "cli_args"
+    assert _error_category("provider returned an unexpected response") == "runtime"
 
 
 @pytest.mark.asyncio
@@ -256,23 +260,24 @@ async def test_cli_maps_jsonl_and_removes_tandem_environment(tmp_path):
     run_dir = tmp_path / "run"
     (run_dir / "work").mkdir(parents=True)
     script = (
-        "import json,os; "
+        "import json,os,sys; "
         "print(json.dumps({'type':'tool','name':'inspect'})); "
         "print(json.dumps({'progress':'working'})); "
-        "print(json.dumps({'type':'final','result':{'text':'done','tandem':sorted(k for k in os.environ if k.startswith('TANDEM_'))}}))"
+        "print(json.dumps({'type':'final','result':{'text':'done','tandem':sorted(k for k in os.environ if k.startswith('TANDEM_')),'allowed':sys.argv[1]}}))"
     )
     harness = {
         "name": "Fake CLI", "command": sys.executable, "protocol": "jsonl", "mcp": False,
-        "args": ["-c", script],
+        "args": ["-c", script, "{allowed_tools}"],
         "events": {"step": "$.type == 'tool'", "progress": "$.progress", "result": "$.type == 'final'"},
     }
     events = [event async for event in cli.run(
         harness, run_dir=run_dir, task="local synthetic prompt",
+        tool_names=("sample_tool",),
         base_env={"PATH": os.environ.get("PATH", ""), "TANDEM_TOKEN": "must-not-pass", "TANDEM_BRAIN_PORT": "1"},
     )]
     assert [event["kind"] for event in events] == ["step", "progress", "result"]
     assert events[1]["data"]["text"] == "working"
-    assert events[2]["data"] == {"type": "final", "result": {"text": "done", "tandem": []}}
+    assert events[2]["data"] == {"type": "final", "result": {"text": "done", "tandem": [], "allowed": "mcp__tandem__sample_tool"}}
 
 
 @pytest.mark.asyncio
@@ -308,8 +313,8 @@ async def test_cli_error_discards_stderr_and_reports_only_exit_status(tmp_path):
 
     run_dir = tmp_path / "run"
     (run_dir / "work").mkdir(parents=True)
-    harness = {"name": "Fake CLI", "command": sys.executable, "args": ["-c", "import sys; print('secret output', file=sys.stderr); sys.exit(7)"]}
-    with pytest.raises(cli.CliError, match="status 7") as error:
+    harness = {"name": "Fake CLI", "command": sys.executable, "args": ["-c", "import sys; print('401 unauthorized secret output', file=sys.stderr); sys.exit(7)"]}
+    with pytest.raises(cli.CliError, match="status 7 \\(auth\\)") as error:
         [event async for event in cli.run(harness, run_dir=run_dir, task="synthetic")]
     assert "secret output" not in str(error.value)
 
@@ -347,6 +352,31 @@ async def test_cli_run_token_is_scoped_while_parked_and_revoked_when_done(tmp_pa
         events = [event async for event in run.events()]
         assert events[-1]["kind"] == "result"
         assert tokens.tools_for(token) is None
+
+
+@pytest.mark.asyncio
+async def test_custom_harness_uses_cli_adapter_and_result_beats_stale_progress(tmp_path):
+    root = workspace(tmp_path)
+    (root / "Agents" / "main" / "AGENT.md").write_text(
+        '---\nname: Main\nharness: orchard\n---\nSynthetic CLI test.\n', encoding="utf-8"
+    )
+    orchard = root / "Harnesses" / "orchard"
+    orchard.mkdir()
+    script = (
+        "import json; print(json.dumps({'progress':'Orchard in progress'})); "
+        "print(json.dumps({'type':'result','result':'Orchard complete'}))"
+    )
+    (orchard / "HARNESS.toml").write_text(
+        "name = 'Orchard'\ncommand = " + json.dumps(sys.executable) + "\nprotocol = 'jsonl'\nmcp = false\n"
+        "args = ['-c', " + json.dumps(script) + "]\n"
+        "[events]\nprogress = '$.progress'\nresult = \"$.type == 'result'\"\n",
+        encoding="utf-8",
+    )
+    async with Harness(root, models=Models()) as harness:
+        run = await harness.start("main", "synthetic orchard prompt")
+        events = [event async for event in run.events()]
+        assert events[-1]["kind"] == "result"
+        assert events[-1]["data"]["text"] == "Orchard complete"
 
 
 @pytest.mark.asyncio

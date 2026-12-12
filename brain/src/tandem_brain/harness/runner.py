@@ -156,7 +156,8 @@ class Harness:
             from tandem_brain.harness.adapters.deepagents import DeepAgentsAdapter
 
             factory = DeepAgentsAdapter
-        if factory is None and name in {"claude-code", "codex", "gemini-cli", "cli"}:
+        is_cli = name in {"claude-code", "codex", "gemini-cli", "cli"} or bool(harness.get("command") and harness.get("protocol") in {"jsonl", "text"})
+        if factory is None and is_cli:
             from tandem_brain.harness.adapters.cli import CliAdapter
 
             factory = CliAdapter
@@ -173,7 +174,7 @@ class Harness:
             names = names & self.allowed_tools
         tools = tuple(available[name] for name in sorted(names))
         tool_names = tuple(getattr(tool, "name", getattr(tool, "__name__", "")) for tool in tools)
-        cli = name in {"claude-code", "codex", "gemini-cli", "cli"}
+        cli = is_cli
         run_token = None
         if cli and harness.get("mcp", True):
             if not self.mcp_url:

@@ -21,6 +21,19 @@ class CliError(RuntimeError):
     pass
 
 
+def _error_category(stderr: str) -> str:
+    text = stderr.casefold()
+    if any(word in text for word in ("usage limit", "rate limit", "quota", "overloaded", "billing")):
+        return "usage_limit"
+    if any(word in text for word in ("not logged in", "not signed in", "authentication", "credential", "unauthorized", "api key", "login required")):
+        return "auth"
+    if any(word in text for word in ("unknown option", "invalid option", "unexpected argument", "requires an argument")):
+        return "cli_args"
+    if any(word in text for word in ("unknown model", "model not found", "model is not available")):
+        return "model_unavailable"
+    return "runtime"
+
+
 def _value(record: Any, path: str) -> Any:
     value = record
     for part in path.split("."):
@@ -93,7 +106,8 @@ async def run(
                 if harness.get("mcp_format") == "gemini":
                     env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"] = config_path
         env.update({key: value for key, value in (probe or {}).get("env", {}).items() if not key.startswith("TANDEM_")})
-        values = {"scope": str(scope), "task": task, "mcp_config": config_path or "", "model": model or "", "allowed_tools": ",".join(tool_names)}
+        claude_tools = ",".join(f"mcp__tandem__{name}" for name in tool_names)
+        values = {"scope": str(scope), "task": task, "mcp_config": config_path or "", "model": model or "", "allowed_tools": claude_tools}
         argv = [arg.replace("{scope}", values["scope"]).replace("{task}", task).replace("{mcp_config}", values["mcp_config"]).replace("{model}", values["model"]).replace("{allowed_tools}", values["allowed_tools"]) for arg in args]
         proc = await asyncio.create_subprocess_exec(
             command, *argv, cwd=scope, env=env,
@@ -107,6 +121,7 @@ async def run(
         stderr_task = asyncio.create_task(proc.stderr.read())
         events = harness.get("events", {})
         protocol = harness.get("protocol", "jsonl")
+        output_category = "runtime"
         async for line in proc.stdout:
             text = line.decode(errors="replace").rstrip("\r\n")
             if not text:
@@ -120,14 +135,20 @@ async def run(
                 continue
             if not isinstance(record, dict):
                 continue
+            detected = _error_category(json.dumps(record, ensure_ascii=False))
+            if detected != "runtime":
+                output_category = detected
             for kind, expression in events.items():
                 matched, value = _matches(record, expression)
                 if matched:
                     yield _event(kind, record, value)
         code = await proc.wait()
-        await stderr_task
+        stderr = (await stderr_task).decode(errors="replace")
         if code:
-            raise CliError(f"{harness.get('name', 'CLI')} exited with status {code}")
+            category = _error_category(stderr)
+            if category == "runtime":
+                category = output_category
+            raise CliError(f"{harness.get('name', 'CLI')} exited with status {code} ({category})")
     finally:
         if "proc" in locals():
             if proc.returncode is None:
@@ -157,7 +178,9 @@ class CliAdapter:
         adapter = config.get("adapter", config.get("id", "cli"))
         config["adapter"] = adapter
         config.setdefault("protocol", "jsonl")
-        config.setdefault("mcp", adapter in {"claude-code", "codex", "gemini-cli"})
+        if config["protocol"] not in {"jsonl", "text"}:
+            raise CliError(f"Unsupported CLI protocol {config['protocol']}")
+        config.setdefault("mcp", True)
         if adapter == "claude-code":
             config["mcp_format"] = "claude"
         elif adapter == "codex":
@@ -165,7 +188,7 @@ class CliAdapter:
         elif adapter == "gemini-cli":
             config["mcp_format"] = "gemini"
         if self.model and "{model}" not in config.get("args", []):
-            args = list(config["args"])
+            args = list(config.get("args", []))
             insert_at = args.index("-") if adapter == "codex" and "-" in args else len(args)
             args[insert_at:insert_at] = ["--model" if adapter == "claude-code" else "-m", "{model}"]
             config["args"] = args
@@ -185,7 +208,13 @@ class CliAdapter:
                 last_text = event["data"].get("text", "")
             if event["kind"] == "result":
                 completed = True
-                event["data"].setdefault("text", last_text)
+                result = event["data"].get("result")
+                if isinstance(result, str):
+                    event["data"]["text"] = result
+                elif isinstance(result, dict) and isinstance(result.get("text"), str):
+                    event["data"]["text"] = result["text"]
+                else:
+                    event["data"].setdefault("text", last_text)
             yield event
         if not completed:
             yield {"kind": "result", "data": {"text": last_text}}
