@@ -76,13 +76,17 @@ import { createMcp, createMcpTools } from './mcp.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
-import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
+import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, createBrainLocationCache, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
+import { brainClient } from './brainclient.mjs';
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
 import { z } from 'zod';
 
 // The launch token (CONTRACTS §1) leaves process.env before anything else runs, so no process started from here
 // (agents, Claude Code, helpers) inherits it.
 const LAUNCH_TOKEN = takeToken();
+const BRAIN_CLIENT = process.env.TANDEM_BRAIN_PORT
+  ? brainClient({ port: process.env.TANDEM_BRAIN_PORT, token: LAUNCH_TOKEN })
+  : null;
 
 console.log = console.info = (...a) => console.error(...a);
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
@@ -232,7 +236,14 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
 }
 // The second brain's locations in use (null when off or its root is gone): the saved ones, and each one left unset
 // found in root again (each new chat looks again; a saved one is never replaced). File tools, prompt and skills follow it.
-const brain = () => resolveBrain(config.secondBrain, HOME);
+const brainLocations = createBrainLocationCache(BRAIN_CLIENT, () => config.secondBrain);
+const brain = () => resolveBrain(brainLocations.get(), HOME);
+const refreshBrainSnapshot = async () => {
+  await brainLocations.refresh();
+  agentStale = true;
+  menu();
+};
+const secondBrainChanged = () => void brainLocations.invalidate().then(() => { agentStale = true; menu(); });
 const brainDir = () => brain()?.root ?? '';
 // Its raw evidence (unedited): never written, moved or deleted by the chat or its agents (safety.mjs).
 const rawDirs = () => { const b = brain(); return b?.raw ? [b.raw] : []; };
@@ -2329,7 +2340,7 @@ function onSecondBrain(m) {
     const bad = BRAIN_KEYS.find((k) => status[k].status === 'bad');
     if (bad) return panelNote(`${bad[0].toUpperCase()}${bad.slice(1)}: ${status[bad].why}`, true);
     config.secondBrain = Object.fromEntries(BRAIN_KEYS.map((k) => [k, k === 'root' ? r.dir : status[k].path]));
-    saveConfig(); agentStale = true; menu();
+    saveConfig(); secondBrainChanged(); agentStale = true; menu();
     const found = layoutFound(brainLayout(brain()));
     return panelNote(`Saved. I work from ${path.basename(r.dir)} from the next message on.${found.length ? ` Found: ${found.join(', ')}.` : ''}`);
   }
@@ -2337,7 +2348,7 @@ function onSecondBrain(m) {
     const r = createBrain(form, HOME);
     if (!r.ok) return panelNote(r.why, true);
     config.secondBrain = r.locations;
-    saveConfig(); agentStale = true; menu();
+    saveConfig(); secondBrainChanged(); agentStale = true; menu();
     reply({ op: 'created' });
     return panelNote(`Made ${path.basename(r.locations.root)}: ${r.made.length} new${r.kept.length ? `, ${r.kept.length} kept as they were` : ''}. I work from it from now on.`);
   }
@@ -2737,7 +2748,7 @@ async function onMenu(id, via) {
     say(syncInfo.error ? `I couldn't sync there: ${syncInfo.error}` : 'Syncing. Set up the same folder on your other computer and your reminders and memory follow you.', syncInfo.error ? 'concerned' : 'happy');
   }
   // The second brain (its own page): Clear stops using it; choosing, saving and making one come as 'secondbrain' messages.
-  else if (id === 'secondbrainclear') { config.secondBrain = null; saveConfig(); agentStale = true; menu(); }
+  else if (id === 'secondbrainclear') { config.secondBrain = null; saveConfig(); secondBrainChanged(); agentStale = true; menu(); }
   else if (id === 'syncallow') { syncAllowOnce = true; await syncPass().catch(() => {}); }
   else if (id === 'syncstop') { config.syncDir = ''; syncKey = null; syncAllowOnce = false; if (config.syncKeySaved) { await secrets.delete(SYNC_KEY).catch(() => {}); config.syncKeySaved = false; } saveConfig(); syncInfo = { at: null, error: null }; menu(); say('Stopped syncing. Everything stays on this computer, and the folder copy is left as it was.', 'happy'); }
   else if (id === 'gamemode' && HANDS_OK) { config.gameSidebar = config.gameSidebar === false; saveConfig(); menu(); gameModeTick().catch(() => {}); }
@@ -2956,7 +2967,7 @@ function obBrain(m) {
   if (m.choice === 'desktop') {
     const r = makeDesktopBrain(HOME, BRAIN_NAME);
     if (!r.ok) return done({ ok: false, error: r.why });
-    config.secondBrain = r.locations; saveConfig(); agentStale = true; menu();
+    config.secondBrain = r.locations; saveConfig(); secondBrainChanged(); agentStale = true; menu();
     return done({ ok: true, choice: 'desktop', root: r.locations.root, made: r.made, kept: r.kept });
   }
   if (m.choice === 'existing') {
@@ -2965,7 +2976,7 @@ function obBrain(m) {
     // The saved folder again (the guide preselects it on a rerun): keep the locations picked on the Second brain page.
     const had = migrateBrain(config.secondBrain), hadDir = had && checkSecondBrain(had.root, HOME);
     if (hadDir?.ok && hadDir.dir === r.dir) return done({ ok: true, choice: 'existing', root: r.dir });
-    config.secondBrain = Object.fromEntries(BRAIN_KEYS.map((k) => [k, k === 'root' ? r.dir : ''])); saveConfig(); agentStale = true; menu();
+    config.secondBrain = Object.fromEntries(BRAIN_KEYS.map((k) => [k, k === 'root' ? r.dir : ''])); saveConfig(); secondBrainChanged(); agentStale = true; menu();
     return done({ ok: true, choice: 'existing', root: r.dir });
   }
 }
@@ -3293,6 +3304,7 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
     process.exit(1);
   });
 }
+void refreshBrainSnapshot();
 // Windows 11: the tray icon is shown next to the clock once (wintray.mjs); after that, hiding it again is up to them.
 // Explorer adds its entry a moment after the icon appears, so it's looked for a few times.
 if (process.platform === 'win32' && appEnv('EXE') && !config.trayShown) {

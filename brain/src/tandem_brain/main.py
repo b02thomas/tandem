@@ -64,7 +64,7 @@ def main() -> None:
     hub = Hub(senses.auth_events) if senses else Hub()
     store.subscribe(lambda e: hub.publish("changed", e))
     commands = {**store_commands(store), **(relay_commands(senses) if senses else {})}
-    app = create_app(config, commands=commands, events=hub.stream)
+    app = create_app(config, commands=commands, events=hub.stream, publish_event=hub.publish)
     log.info("start port=%s home=%s", config.brain_port, config.home)
     # 127.0.0.1 only (CONTRACTS §1); uvicorn's own access log stays off so no request line is written twice.
     uvicorn.run(app, host="127.0.0.1", port=config.brain_port, log_config=None, access_log=False)

@@ -63,6 +63,49 @@ export const KEYS = LOCATIONS.map((l) => l.key);
 export const SUBS = KEYS.slice(1);
 const LOC = Object.fromEntries(LOCATIONS.map((l) => [l.key, l]));
 
+/** Cache the brain's imported locations while keeping senses' current config usable offline. */
+export function createBrainLocationCache(client, fallback, { retryMs = 5000 } = {}) {
+  let locations = null, ready = false, pending = null, retryTimer = null, generation = 0;
+  const get = () => ready ? locations : fallback();
+  const cancelRetry = () => {
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+  };
+  const refresh = () => {
+    if (!client) return Promise.resolve(get());
+    if (pending) return pending;
+    cancelRetry();
+    const requestGeneration = generation;
+    pending = (async () => {
+      try {
+        const snapshot = await client.workspaceSnapshot();
+        if (requestGeneration === generation) {
+          locations = snapshot?.second_brain ?? null;
+          ready = true;
+        }
+      } catch {
+        if (requestGeneration === generation) {
+          ready = false;
+          retryTimer = setTimeout(() => { retryTimer = null; void refresh(); }, retryMs);
+          retryTimer.unref?.();
+        }
+      } finally {
+        pending = null;
+      }
+      return get();
+    })();
+    return pending;
+  };
+  const invalidate = () => {
+    generation++;
+    ready = false;
+    cancelRetry();
+    return pending ? pending.then(refresh) : refresh();
+  };
+  const close = () => cancelRetry();
+  return { get, refresh, invalidate, close };
+}
+
 // A typed path, made full: quotes and a trailing slash dropped, ~ is the home folder. null when it isn't a full path.
 function fullPath(raw, home) {
   let d = String(raw ?? '').trim().replace(/^["']|["']$/g, '');

@@ -20,7 +20,7 @@ uv run python -c "import inspect, deepagents; print(deepagents.__version__); pri
     - Exactly one `changed` event per apply.
     - An invalid change is rejected and nothing is written.
 
-- [ ] **T5.2 Workspace**
+- [x] **T5.2 Workspace**
   - Do: `load(root) -> Snapshot`, `watch(root, cb)` (300 ms debounce) and `scope(agent) -> Scope` per CONTRACTS §6–§8.
     - Parse frontmatter with a real YAML parser (`yaml.safe_load`); `AGENT.md` has nested keys (`scope:`). `senses/skills.mjs` `parseSkillFile` is **not** a template: it reads only flat `key: value` lines and validates nothing. Existing `Skills/<slug>/SKILL.md` files must still load.
     - Validation errors become `error` entries in the snapshot.

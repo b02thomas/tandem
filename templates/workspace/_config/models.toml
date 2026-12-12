@@ -1,0 +1,5 @@
+[roles]
+chat = "deepagents"
+background = "deepagents"
+cheap = "deepagents"
+local = "deepagents"

@@ -1,0 +1,4 @@
+name = "Deep Agents"
+adapter = "deepagents"
+protocol = "in-process"
+mcp = false

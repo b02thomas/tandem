@@ -28,6 +28,7 @@ from tandem_brain.config import Config
 from tandem_brain.errors import CommandError  # re-exported: commands raise it, _answer turns it into a reply
 from tandem_brain.server.mcp import create_mcp
 from tandem_brain.server.run_tokens import RunTokens
+from tandem_brain.workspace import load as load_workspace, watch as watch_workspace
 
 log = logging.getLogger("tandem_brain.server")
 
@@ -77,6 +78,7 @@ def create_app(
     commands: Mapping[str, Handler] | None = None,
     run_tokens: RunTokens | None = None,
     events: EventSource | None = None,
+    publish_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> ASGIApp:
     """`events`, when given, is read for the app's lifetime; each event it yields goes to every signed-in socket."""
     run_tokens = run_tokens if run_tokens is not None else RunTokens()
@@ -108,8 +110,7 @@ def create_app(
         return JSONResponse({"ok": True, "version": __version__})
 
     async def workspace_snapshot(_request: Request) -> JSONResponse:
-        # CONTRACTS §4, §6: empty until the Workspace module reads ~/Tandem (M5).
-        return JSONResponse({"agents": [], "harnesses": []})
+        return JSONResponse(load_workspace(config.home).as_dict())
 
     async def bridge(ws: WebSocket) -> None:
         await ws.accept()
@@ -154,10 +155,21 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app):
         pump = asyncio.create_task(broadcast(events)) if events else None
+        watcher = None
+        if publish_event:
+            loop = asyncio.get_running_loop()
+            watcher = watch_workspace(
+                config.home,
+                lambda snapshot: loop.call_soon_threadsafe(
+                    publish_event, "workspace", {"agents": snapshot.agents, "harnesses": snapshot.harnesses}
+                ),
+            )
         try:
             async with mcp.session_manager.run():
                 yield
         finally:
+            if watcher:
+                watcher.stop()
             if pump:
                 pump.cancel()
                 await asyncio.gather(pump, return_exceptions=True)

@@ -1,0 +1,5 @@
+name = "Claude Code"
+adapter = "claude-code"
+command = "claude"
+protocol = "jsonl"
+mcp = true

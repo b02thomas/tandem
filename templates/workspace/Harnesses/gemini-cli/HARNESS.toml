@@ -1,0 +1,5 @@
+name = "Gemini CLI"
+adapter = "gemini-cli"
+command = "gemini"
+protocol = "jsonl"
+mcp = true

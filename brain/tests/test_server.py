@@ -124,10 +124,46 @@ def test_a_command_error_answers_with_its_code(client):
 
 
 def test_workspace_snapshot_is_empty_until_the_workspace_module_exists(client):
-    # CONTRACTS §4, §6: the shape Node code reads; agents and harnesses arrive with M5.
+    # A caller that does not configure the workspace gets the empty shape used by unit fakes.
     r = client.get("/workspace/snapshot", headers={"Authorization": f"Bearer {TOKEN}"})
     assert r.status_code == 200
-    assert r.json() == {"agents": [], "harnesses": []}
+    assert r.json() == {"agents": [], "harnesses": [], "second_brain": None}
+
+
+def test_workspace_snapshot_returns_real_agents_and_harnesses(tmp_path):
+    root = tmp_path
+    (root / "Agents" / "main").mkdir(parents=True)
+    (root / "Agents" / "main" / "AGENT.md").write_text(
+        "---\nname: Main\nharness: deepagents\nscope:\n  read: [.]\n---\nMain.\n"
+    )
+    (root / "Harnesses" / "deepagents").mkdir(parents=True)
+    (root / "Harnesses" / "deepagents" / "HARNESS.toml").write_text('name = "Deep Agents"\nadapter = "deepagents"\n')
+    config = Config(token=TOKEN, home=tmp_path, brain_port=0, senses_port=0)
+    with TestClient(create_app(config)) as c:
+        r = c.get("/workspace/snapshot", headers={"Authorization": f"Bearer {TOKEN}"})
+
+    assert r.status_code == 200
+    assert r.json()["agents"][0]["name"] == "Main"
+    assert r.json()["harnesses"][0]["id"] == "deepagents"
+    assert r.json()["second_brain"] is None
+
+
+def test_workspace_changes_are_broadcast_as_workspace_events(tmp_path):
+    from tandem_brain.events import Hub
+
+    (tmp_path / "Agents").mkdir()
+    hub = Hub()
+    config = Config(token=TOKEN, home=tmp_path, brain_port=0, senses_port=0)
+    with TestClient(create_app(config, events=hub.stream, publish_event=hub.publish)) as c:
+        with c.websocket_connect("/bridge") as ws:
+            ws.send_json({"token": TOKEN})
+            agent = tmp_path / "Agents" / "x"
+            agent.mkdir()
+            (agent / "AGENT.md").write_text("---\nname: X\nharness: deepagents\n---\n")
+            event = ws.receive_json()
+
+    assert event["event"] == "workspace"
+    assert any(item["id"] == "x" for item in event["data"]["agents"])
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}])

@@ -1,0 +1,5 @@
+name = "Codex"
+adapter = "codex"
+command = "codex"
+protocol = "jsonl"
+mcp = true
