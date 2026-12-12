@@ -15,6 +15,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from tandem_brain.errors import CommandError
 from tandem_brain import workspace
+from tandem_brain.server.run_tokens import RunTokens
 
 
 class Run:
@@ -67,6 +68,7 @@ class Run:
         finally:
             if self.state != "waiting":
                 await self._queue.put(None)
+                self.manager._revoke_token(self.id)
 
     async def events(self) -> AsyncIterator[dict[str, Any]]:
         while True:
@@ -101,20 +103,23 @@ class Run:
             await self._queue.put({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}})
             await self._queue.put(None)
         await self.manager._write_event({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}})
+        self.manager._revoke_token(self.id)
 
 
 class Harness:
     """The brain's harness factory. `adapter_factories` is injectable for tests and future CLI adapters."""
 
-    def __init__(self, root: str | Path, *, models: Any, tools: Sequence[Callable[..., Any]] = (), allowed_tools: Iterable[str] | None = None, default_model: str | Callable[[dict[str, Any]], str | None] | None = None, adapter_factories: Mapping[str, Callable[..., Any]] | None = None, on_event: Callable[[dict[str, Any]], Any] | None = None):
+    def __init__(self, root: str | Path, *, models: Any, tools: Sequence[Callable[..., Any]] = (), allowed_tools: Iterable[str] | None = None, default_model: str | Callable[[dict[str, Any]], str | None] | None = None, adapter_factories: Mapping[str, Callable[..., Any]] | None = None, on_event: Callable[[dict[str, Any]], Any] | None = None, run_tokens: RunTokens | None = None, mcp_url: str | None = None, probes: Mapping[str, Any] | None = None):
         self.root = Path(root).expanduser().resolve()
         self.state_path = self.root / "Data" / "agent-state.db"
         self.models, self.tools, self.allowed_tools, self.default_model = models, tuple(tools), None if allowed_tools is None else frozenset(allowed_tools), default_model
         self.adapter_factories = dict(adapter_factories or {})
         self.on_event = on_event or (lambda _event: None)
+        self.run_tokens, self.mcp_url, self.probes = run_tokens or RunTokens(), mcp_url, dict(probes or {})
         self.checkpointer: AsyncSqliteSaver | None = None
         self._saver_context = None
         self.runs: dict[str, Run] = {}
+        self._run_tokens: dict[str, str] = {}
 
     async def open(self) -> Harness:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -138,7 +143,7 @@ class Harness:
     def _model_id(self, agent: dict[str, Any]) -> str:
         configured = self.default_model(agent) if callable(self.default_model) else self.default_model
         model = agent.get("model") or configured
-        if not isinstance(model, str) or not model.strip():
+        if not isinstance(model, str) or ":" not in model or not model.strip():
             raise CommandError("model_required", f"Agent {agent['id']} needs a configured provider:model")
         return model
 
@@ -151,6 +156,10 @@ class Harness:
             from tandem_brain.harness.adapters.deepagents import DeepAgentsAdapter
 
             factory = DeepAgentsAdapter
+        if factory is None and name in {"claude-code", "codex", "gemini-cli", "cli"}:
+            from tandem_brain.harness.adapters.cli import CliAdapter
+
+            factory = CliAdapter
         if factory is None:
             raise CommandError("unknown_harness", f"No adapter is installed for {name}")
         scoped = workspace.scope(self.root, agent, second_brain.get("root") if second_brain else None)
@@ -163,10 +172,31 @@ class Harness:
         if self.allowed_tools is not None:
             names = names & self.allowed_tools
         tools = tuple(available[name] for name in sorted(names))
-        return factory(
-            agent=agent, run_id=run_id, run_dir=folder, model=model, tools=tools,
-            checkpointer=self.checkpointer, scope=scoped, approved_tools=approval_tools(self.root),
-        )
+        tool_names = tuple(getattr(tool, "name", getattr(tool, "__name__", "")) for tool in tools)
+        cli = name in {"claude-code", "codex", "gemini-cli", "cli"}
+        run_token = None
+        if cli and harness.get("mcp", True):
+            if not self.mcp_url:
+                raise CommandError("harness_unavailable", f"{name} needs a brain MCP URL")
+            run_token = self.run_tokens.mint(tool_names)
+            self._run_tokens[run_id] = run_token
+        try:
+            options = {
+                "agent": agent, "run_id": run_id, "run_dir": folder, "model": model, "tools": tools,
+                "checkpointer": self.checkpointer, "scope": scoped, "approved_tools": approval_tools(self.root),
+            }
+            if cli:
+                options.update(harness=harness, tool_names=tool_names, mcp_url=self.mcp_url, run_token=run_token, probe=self.probes.get(agent.get("harness")))
+            adapter = factory(**options)
+        except Exception:
+            self._revoke_token(run_id)
+            raise
+        return adapter
+
+    def _revoke_token(self, run_id: str) -> None:
+        token = self._run_tokens.pop(run_id, None)
+        if token:
+            self.run_tokens.revoke(token)
 
     def _prepare_worktree(self, agent: dict[str, Any], run_dir: Path) -> Path:
         spec = agent.get("scope") or {}

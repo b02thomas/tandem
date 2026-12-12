@@ -8,6 +8,7 @@ import sys
 import pytest
 
 from tandem_brain.harness import Harness, Run, approval_tools
+from tandem_brain.server.run_tokens import RunTokens
 
 
 class Models:
@@ -32,6 +33,17 @@ class ScriptedAdapter:
             yield {"kind": "result", "data": {"text": "sent"}}
         else:
             yield {"kind": "result", "data": {"text": "cancelled by user"}}
+
+
+class TokenCliAdapter:
+    def __init__(self, *, tool_names, mcp_url, run_token, **_kwargs):
+        self.tool_names, self.mcp_url, self.run_token = tuple(tool_names), mcp_url, run_token
+
+    async def events(self, task, thread_id, *, resume=None):
+        if resume is None:
+            yield {"kind": "ask", "data": {"askId": "cli-ask", "tool": "sample_tool", "args": {}, "question": "Approve?"}}
+            return
+        yield {"kind": "result", "data": {"text": "done"}}
 
 
 def workspace(tmp_path: Path) -> Path:
@@ -228,6 +240,115 @@ def test_approval_list_reads_exact_bullet_tool_names(tmp_path):
     assert approval_tools(root) == {"send_email", "delete_file"}
 
 
+def test_jsonl_event_matcher_accepts_and_rejects_expected_conditions():
+    from tandem_brain.harness.adapters.cli import _matches
+
+    assert _matches({"type": "tool"}, "$.type == 'tool'")[0]
+    assert not _matches({"type": "final"}, "$.type == 'tool'")[0]
+    assert _matches({"progress": "working"}, "$.progress") == (True, "working")
+    assert _matches({"progress": ""}, "$.progress") == (False, "")
+
+
+@pytest.mark.asyncio
+async def test_cli_maps_jsonl_and_removes_tandem_environment(tmp_path):
+    from tandem_brain.harness.adapters import cli
+
+    run_dir = tmp_path / "run"
+    (run_dir / "work").mkdir(parents=True)
+    script = (
+        "import json,os; "
+        "print(json.dumps({'type':'tool','name':'inspect'})); "
+        "print(json.dumps({'progress':'working'})); "
+        "print(json.dumps({'type':'final','result':{'text':'done','tandem':sorted(k for k in os.environ if k.startswith('TANDEM_'))}}))"
+    )
+    harness = {
+        "name": "Fake CLI", "command": sys.executable, "protocol": "jsonl", "mcp": False,
+        "args": ["-c", script],
+        "events": {"step": "$.type == 'tool'", "progress": "$.progress", "result": "$.type == 'final'"},
+    }
+    events = [event async for event in cli.run(
+        harness, run_dir=run_dir, task="local synthetic prompt",
+        base_env={"PATH": os.environ.get("PATH", ""), "TANDEM_TOKEN": "must-not-pass", "TANDEM_BRAIN_PORT": "1"},
+    )]
+    assert [event["kind"] for event in events] == ["step", "progress", "result"]
+    assert events[1]["data"]["text"] == "working"
+    assert events[2]["data"] == {"type": "final", "result": {"text": "done", "tandem": []}}
+
+
+@pytest.mark.asyncio
+async def test_cli_secret_mcp_config_is_private_and_cleaned(tmp_path):
+    import stat
+
+    from tandem_brain.harness.adapters import cli
+
+    run_dir = tmp_path / "run"
+    (run_dir / "work").mkdir(parents=True)
+    script = (
+        "import json,os,stat,sys; p=sys.argv[1]; c=json.load(open(p)); "
+        "print(json.dumps({'type':'final','result':{'private':stat.S_IMODE(os.stat(p).st_mode)==0o600,"
+        "'token_matches':c['mcpServers']['tandem']['headers']['Authorization']=='Bearer test-run-token',"
+        "'tandem':sorted(k for k in os.environ if k.startswith('TANDEM_')),'path':p}}))"
+    )
+    harness = {
+        "name": "Fake CLI", "command": sys.executable, "protocol": "jsonl", "mcp": True,
+        "args": ["-c", script, "{mcp_config}"], "events": {"result": "$.type == 'final'"},
+    }
+    events = [event async for event in cli.run(
+        harness, run_dir=run_dir, task="local synthetic prompt", mcp_url="http://127.0.0.1:4100/mcp",
+        run_token="test-run-token", base_env={"PATH": os.environ.get("PATH", ""), "TANDEM_TOKEN": "launch-secret"},
+    )]
+    data = events[-1]["data"]["result"]
+    assert data["private"] and data["token_matches"] and data["tandem"] == []
+    assert not Path(data["path"]).exists()
+
+
+@pytest.mark.asyncio
+async def test_cli_error_discards_stderr_and_reports_only_exit_status(tmp_path):
+    from tandem_brain.harness.adapters import cli
+
+    run_dir = tmp_path / "run"
+    (run_dir / "work").mkdir(parents=True)
+    harness = {"name": "Fake CLI", "command": sys.executable, "args": ["-c", "import sys; print('secret output', file=sys.stderr); sys.exit(7)"]}
+    with pytest.raises(cli.CliError, match="status 7") as error:
+        [event async for event in cli.run(harness, run_dir=run_dir, task="synthetic")]
+    assert "secret output" not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_cli_run_token_is_scoped_while_parked_and_revoked_when_done(tmp_path):
+    root = workspace(tmp_path)
+    (root / "Harnesses" / "scripted" / "HARNESS.toml").write_text(
+        'name = "Token CLI"\nadapter = "cli"\nmcp = true\n', encoding="utf-8"
+    )
+    (root / "Agents" / "main" / "AGENT.md").write_text(
+        '---\nname: Main\nharness: scripted\ntools: [sample_tool]\n---\nTest agent.\n', encoding="utf-8"
+    )
+    def sample_tool(value: str) -> str:
+        """Return a value."""
+        return value
+    def other_tool(value: str) -> str:
+        """Return a second value."""
+        return value
+
+    tokens = RunTokens()
+    harness = Harness(
+        root, models=Models(), tools=(sample_tool, other_tool), adapter_factories={"cli": TokenCliAdapter},
+        run_tokens=tokens, mcp_url="http://127.0.0.1:4100/mcp",
+    )
+    async with harness:
+        run = await harness.start("main", "do it")
+        event = await run.events().__anext__()
+        token = run.adapter.run_token
+        assert event["kind"] == "ask"
+        assert run.adapter.tool_names == ("sample_tool",)
+        assert run.adapter.mcp_url == "http://127.0.0.1:4100/mcp"
+        assert tokens.tools_for(token) == {"sample_tool"}
+        await run.answer("cli-ask", "yes")
+        events = [event async for event in run.events()]
+        assert events[-1]["kind"] == "result"
+        assert tokens.tools_for(token) is None
+
+
 @pytest.mark.asyncio
 async def test_deepagents_runs_with_factory_bound_scope_and_tools(tmp_path):
     from langchain_core.language_models.fake_chat_models import FakeListChatModel
@@ -237,7 +358,7 @@ async def test_deepagents_runs_with_factory_bound_scope_and_tools(tmp_path):
     root = workspace(tmp_path)
     agent_file = root / "Agents" / "main" / "AGENT.md"
     agent_file.write_text(
-        '---\nname: Main\nharness: scripted\nmodel: test:model\nscope:\n  read: [Notes]\n  write: [Output]\n---\nTest agent.\n',
+        '---\nname: Main\nharness: scripted\nmodel: test:model\ntools: [sample_tool, other_tool]\nscope:\n  read: [Notes]\n  write: [Output]\n---\nTest agent.\n',
         encoding="utf-8",
     )
     (root / "Harnesses" / "scripted" / "HARNESS.toml").write_text(
@@ -263,8 +384,12 @@ async def test_deepagents_runs_with_factory_bound_scope_and_tools(tmp_path):
         """Return the provided value."""
         return value
 
+    def other_tool(value: str) -> str:
+        """Return another value."""
+        return value
+
     models = DeepModels()
-    async with Harness(root, models=models, tools=(sample_tool,)) as harness:
+    async with Harness(root, models=models, tools=(sample_tool, other_tool), allowed_tools={"sample_tool"}) as harness:
         run = await harness.start("main", "Say ready")
         events = [event async for event in run.events()]
         assert events[-1]["kind"] == "result"

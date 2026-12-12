@@ -1,5 +1,11 @@
 name = "Claude Code"
 adapter = "claude-code"
 command = "claude"
+args = ["-p", "--output-format", "stream-json", "--verbose", "--mcp-config", "{mcp_config}", "--strict-mcp-config", "--tools", "", "--allowedTools", "{allowed_tools}", "--permission-mode", "dontAsk", "--no-session-persistence"]
 protocol = "jsonl"
 mcp = true
+
+[events]
+step = "$.type == 'assistant'"
+progress = "$.message.content"
+result = "$.type == 'result'"

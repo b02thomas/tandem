@@ -1,5 +1,11 @@
 name = "Codex"
 adapter = "codex"
 command = "codex"
+args = ["exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--sandbox", "read-only", "--ephemeral", "-C", "{scope}", "-c", 'approval_policy="never"', "-c", 'features.shell_tool=false', "-c", 'features.unified_exec=false', "-c", 'features.view_image=false', "-"]
 protocol = "jsonl"
 mcp = true
+
+[events]
+step = "$.item.type"
+progress = "$.item.text"
+result = "$.type == 'turn.completed'"

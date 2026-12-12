@@ -1,5 +1,11 @@
 name = "Gemini CLI"
 adapter = "gemini-cli"
 command = "gemini"
+args = ["-p", "Tandem run prompt is on stdin.", "--output-format", "stream-json", "--approval-mode", "default", "--allowed-mcp-server-names", "tandem"]
 protocol = "jsonl"
 mcp = true
+
+[events]
+step = "$.type == 'tool_use'"
+progress = "$.content"
+result = "$.type == 'result'"
