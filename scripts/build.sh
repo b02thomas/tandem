@@ -12,6 +12,13 @@ for f in ui/overlay/*; do
 done
 cp -R ui/overlay/panel dist/panel
 cp -R ui/onboarding-legacy dist/onboarding
+# The workspace window: ui/index.html and its modules (dist/workspace/); tests and packages stay out.
+mkdir -p dist/workspace
+for f in ui/*; do
+  case "${f##*/}" in overlay|onboarding-legacy|test|test-results|node_modules|package.json|package-lock.json|playwright.config.mjs) ;; *) cp -R "$f" dist/workspace/ ;; esac
+done
+# Release builds ship no fake brain (T4.5): main.js then sends every command to the brain.
+[ "${1:-}" = dev ] || rm -f dist/workspace/adapters/fake*.js
 senses/bundle.sh
 # Ship a Node.js runtime with the app, for the target being built (--target <triple>, else this machine).
 TARGET=""; prev=""; for a in "$@"; do [ "$prev" = "--target" ] && TARGET="$a"; prev="$a"; done

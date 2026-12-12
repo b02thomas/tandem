@@ -12,6 +12,7 @@ mod supervisor;
 mod snapshot;
 mod tap;
 mod voice;
+mod workspace;
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -35,6 +36,10 @@ static GENERATION: AtomicUsize = AtomicUsize::new(0);
 static SIDEKICK_OVERLAY: Mutex<Option<String>> = Mutex::new(None);
 /// The setup guide is open: voice events go to it (for the "try it" test) instead of the agent.
 static ONBOARDING: AtomicBool = AtomicBool::new(false);
+
+fn onboarding_open() -> bool {
+    ONBOARDING.load(Ordering::Relaxed)
+}
 const ONBOARDING_LABEL: &str = "onboarding";
 const PANEL_LABEL: &str = "panel";
 /// When the panel last hid because it lost focus: a click on the icon that caused it mustn't reopen it.
@@ -589,6 +594,16 @@ fn bridge_info(window: tauri::WebviewWindow) -> Result<Value, String> {
     supervisor::bridge_info_for(window.label())
 }
 
+/// The workspace page's own close button: hides the window, as closing it does. Only the workspace may call it.
+#[tauri::command]
+fn workspace_hide(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != supervisor::WORKSPACE_LABEL {
+        return Err("workspace_hide is only for the workspace window".into());
+    }
+    workspace::hide(window.app_handle());
+    Ok(())
+}
+
 /// Screen Recording only takes effect after a relaunch. The guide reopens on the same step after.
 #[tauri::command]
 fn relaunch(app: AppHandle) {
@@ -941,7 +956,7 @@ fn open_onboarding(app: &AppHandle, mode: Option<&str>) {
                 if let tauri::WindowEvent::Destroyed = e {
                     ONBOARDING.store(false, Ordering::Relaxed);
                     stop_perm_guide(&app2);
-                    set_dock(&app2, false);
+                    set_dock(&app2, workspace::visible(&app2));
                     to_sidecar(&app2, &json!({ "type": "ob_closed" }));
                 }
             });
@@ -1975,7 +1990,7 @@ fn main() {
         .manage(HighlightChord(Mutex::new(vec!["control".into(), "command".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info])
+        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide])
         .on_menu_event(|app, e| match e.id.as_ref() {
             "quit" => app.exit(0),
             "restart" => spawn_sidecar(app),
@@ -2018,6 +2033,9 @@ fn main() {
             }
             if let Err(e) = set_hotkey(1, "Control+Alt+KeyA") {
                 eprintln!("could not register the area shortcut: {e}");
+            }
+            if let Err(e) = set_hotkey(3, workspace::SHORTCUT) {
+                eprintln!("could not register the workspace shortcut: {e}");
             }
             #[cfg(target_os = "macos")]
             refresh_screen_notches();

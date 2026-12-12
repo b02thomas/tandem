@@ -1,0 +1,182 @@
+// The fake bridge adapter (CONTRACTS §2): the prototype's sample data and in-memory behaviour, behind the same
+// request/on interface as the real brain. Every answer is a copy, so the UI can only change data through a command.
+// Not shipped in release builds (T8.17).
+import { DATA, SETTINGS } from './fake-data.js';
+import { modelsHandlers } from './fake-models.js';
+
+const SETTINGS_KEY = 'tandem_fake_settings';
+const clone = (v) => (v === undefined ? v : structuredClone(v));
+const fail = (code, message) => { throw { code, message }; };
+
+// The prototype's canned agent replies.
+function reply(a, t) {
+  const l = t.toLowerCase();
+  if (a.id === 'coach') return /lauf|run|long/.test(l) ? { text: 'Saturday Long Run: 16 km at Zone 2, pace 5:50–6:10 /km, start 09:00. Readiness forecast is fine. Added to Calendar as planned.', steps: ['Read Health · readiness', 'Read Calendar · Sat', 'Updated Fitness plan'] } : { text: 'Logged. I keep the numbers in code. Want me to adjust this week’s goals?', steps: ['Updated Fitness'] };
+  if (a.id === 'verein') return { text: 'Ich habe nur im Ordner Verein/ nachgesehen. Dazu steht in _context/satzung.md nichts Konkretes. Soll ich eine Notiz in _research/ anlegen?', steps: ['Searched Verein/_context'] };
+  if (a.id === 'jarvis') return /heute|today|termin|tag/.test(l) ? { text: 'Heute noch: 19:00 Vorstandssitzung (Prep fertig). Ein Entwurf wartet auf dich im Inbox.', steps: ['Checked Calendar', 'Checked Inbox'] } : { text: 'Erledigt. Ich habe den aktuellen App-Kontext mitgenutzt und nichts ohne deine Freigabe gesendet.', steps: ['Read in-app context'] };
+  return { text: `I work as “${a.role}”. I can only reach: ${a.scopes.join(', ')}. Tell me what to do.`, steps: ['Loaded role + scopes'] };
+}
+
+export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, undo = 5000 } = {}) {
+  const db = clone(DATA);
+  const listeners = new Map();
+  let saved = {};
+  try { saved = JSON.parse(storage?.getItem(SETTINGS_KEY) || '{}'); } catch { saved = {}; }
+
+  const emit = (event, data) => { for (const fn of listeners.get(event) || []) fn(clone(data)); };
+  const table = (entity) => db[entity] || fail('not_found', `No entity ${entity}`);
+  const uid = () => Math.random().toString(36).slice(2, 8);
+  const changed = (entity, id, by = 'you') => emit('changed', { entity, id, by });
+  const now = () => new Date().toTimeString().slice(0, 5);
+  const handoffs = new Map(); // run id -> agent that posts the result when the run is done
+
+  // Runs and notifications are listed newest first (as the brain's queries order them); everything else in order.
+  const NEWEST_FIRST = new Set(['run', 'notification', 'invoice', 'automation', 'automation_run', 'workout_template']);
+  function insert(entity, data, by) {
+    const row = { id: data.id || uid(), ...data };
+    if (NEWEST_FIRST.has(entity)) table(entity).unshift(row);
+    else table(entity).push(row);
+    changed(entity, row.id, by);
+    return row;
+  }
+
+  const handlers = {
+    'store.read': ({ entity }) => table(entity),
+    'store.apply': ({ entity, op, id, data = {} }) => {
+      const rows = table(entity);
+      if (op === 'insert') return { entity, id: insert(entity, data, 'you').id, by: 'you' };
+      const i = rows.findIndex((r) => r.id === id);
+      if (i < 0) fail('not_found', `No ${entity} ${id}`);
+      if (op === 'update') rows[i] = { ...rows[i], ...data, id };
+      else if (op === 'delete') rows.splice(i, 1);
+      else fail('bad_change', `Unknown op ${op}`);
+      changed(entity, id);
+      return { entity, id, by: 'you' };
+    },
+    'settings.get': () => ({ ...SETTINGS, ...saved }),
+    'settings.set': ({ values }) => {
+      saved = { ...saved, ...values };
+      try { storage?.setItem(SETTINGS_KEY, JSON.stringify(saved)); } catch { /* private mode: keep it in memory */ }
+      changed('setting', Object.keys(values).join(','));
+      return { ...SETTINGS, ...saved };
+    },
+    'agents.create': ({ name, role, model, av, color, scopes, sandbox }) => {
+      if (!(name || '').trim()) fail('bad_args', 'An agent needs a name');
+      const a = insert('agent', { name, role, model, av, color, scopes, sandbox }, 'you');
+      insert('message', { agent: a.id, day: 'Today' }, 'you');
+      insert('message', { agent: a.id, who: a.id, t: now(), text: `Hi, I’m ${name}. Role: ${role}. I can reach ${scopes.join(', ')} and nothing else.`, steps: ['Sandbox created', 'Role loaded'] }, 'you');
+      return a;
+    },
+    // Your message is stored at once; the agent answers a moment later (canned replies, or a handoff to the agent
+    // named with @). The brain streams the same rows as `changed` events.
+    'chat.send': ({ agent, text }) => {
+      const a = table('agent').find((x) => x.id === agent) || fail('not_found', `No agent ${agent}`);
+      const t = now();
+      const msg = insert('message', { agent, who: 'me', t, text }, 'you');
+      const target = table('agent').find((x) => x.id !== agent && text.includes('@' + x.name));
+      setTimeout(() => {
+        if (target) {
+          const task = text.replace('@' + target.name, '').trim();
+          const run = insert('run', { name: `${target.name} · Handoff`, agent: target.name, status: 'running', pct: 4, note: task.slice(0, 60) || 'Working on your request', sandbox: 'Strands Box', done: `${target.name} finished: result posted in its DM`, speed: 0.5 }, 'agent');
+          handoffs.set(run.id, target.id);
+          insert('message', { agent, who: agent, t, text: `Handed off to ${target.name} as a Parallel Subagent. It works in its own sandbox and reports back here.`, card: { agent: target.id, lane: run.id, title: task || 'Task', go: 'chat' } }, 'agent');
+        } else insert('message', { agent, who: agent, t, ...reply(a, text) }, 'agent');
+      }, 1100);
+      return { id: msg.id };
+    },
+    // A background run: progress ticks in the fake; the brain sends the same `changed` and `run` events.
+    'runs.start': ({ name, agent, note, sandbox = 'Strands Box', done, go, speed }) => {
+      const row = insert('run', { name, agent, status: 'running', pct: 4, note, sandbox, done, go, speed }, 'you');
+      return { runId: row.id };
+    },
+    // Prepared cards (CONTRACTS §9). Send parks the card as `pending` for the undo window, then the parked run
+    // "resumes": the card's own effects are applied (the brain's connectors do this) and it ends `done`.
+    'cards.decide': ({ id, decision, draft }) => {
+      const c = card(id, ['open']);
+      if (decision === 'dismiss') return setCard(c, { status: 'dismissed' });
+      if (decision !== 'send') fail('bad_args', `Unknown decision ${decision}`);
+      pending.set(id, setTimeout(() => finish(id), undo));
+      return setCard(c, { status: 'pending', sent_draft: draft ?? c.draft ?? null });
+    },
+    'cards.undo': ({ id }) => {
+      const c = card(id, ['pending', 'dismissed']);
+      clearTimeout(pending.get(id));
+      pending.delete(id);
+      return setCard(c, { status: 'open' });
+    },
+    'cards.note': ({ id, reason }) => setCard(card(id), { reason }),
+    'cards.snooze': ({ id, until }) => setCard(card(id, ['open']), { status: 'snoozed', snooze_until: until }),
+    'cards.reopen': ({ id }) => setCard(card(id, ['snoozed']), { status: 'open', snooze_until: null }),
+    ...modelsHandlers({ emit, fail }),
+  };
+
+  const pending = new Map(); // card id -> undo timer
+  function card(id, states) {
+    const c = table('card').find((x) => x.id === id) || fail('not_found', `No card ${id}`);
+    if (states && !states.includes(c.status)) fail('bad_state', `Card ${id} is ${c.status}`);
+    return c;
+  }
+  function setCard(c, data, by = 'you') {
+    Object.assign(c, data);
+    changed('card', c.id, by);
+    if (data.status) emit('card', { id: c.id, status: c.status });
+    return { id: c.id, status: c.status };
+  }
+  const update = (entity, id, data) => {
+    const r = table(entity).find((x) => x.id === id);
+    if (r) { Object.assign(r, data); changed(entity, id, 'agent'); }
+  };
+  function finish(id) {
+    pending.delete(id);
+    const c = card(id);
+    const edited = c.sent_draft && c.draft && c.sent_draft !== c.draft;
+    if (c.thread && c.draft) update('thread', c.thread, { sent: now(), ...(edited ? { edit: c.sent_draft } : {}) });
+    if (c.thread && c.change) update('thread', c.thread, { cal: null });
+    if (c.invoice) update('invoice', c.invoice, { status: 'filed' });
+    if (c.suggestion) update('automation_suggestion', c.suggestion, { gone: true });
+    const styleNote = edited ? `${c.sent_draft.length < c.draft.length ? 'Shorter replies' : 'More detail'} for ${c.to}` : undefined;
+    setCard(c, { status: 'done', ...(styleNote ? { styleNote } : {}) }, 'agent');
+  }
+
+  // tick 0 turns the simulated background work off (unit tests).
+  if (tick) setInterval(() => {
+    const runs = db.run;
+    for (const l of runs) {
+      if (l.status === 'queued' && !runs.some((x) => x.status === 'running' && x !== l) && Math.random() < 0.3) {
+        l.status = 'running';
+        changed('run', l.id, 'agent');
+      }
+      if (l.status !== 'running') continue;
+      l.pct = Math.min(100, l.pct + (l.speed || 1) * (6 + Math.random() * 10));
+      if (l.pct >= 100) {
+        l.status = 'done';
+        if (handoffs.has(l.id)) {
+          const to = handoffs.get(l.id);
+          handoffs.delete(l.id);
+          insert('message', { agent: to, who: to, t: now(), text: 'Done. Here is what I found, grounded in my scoped folders only.', steps: ['Read scoped context', 'Posted result'] }, 'agent');
+          const a = table('agent').find((x) => x.id === to);
+          if (a) { a.unread = (a.unread || 0) + 1; changed('agent', to, 'agent'); }
+        }
+        const n = { kind: 'subagent', title: `Parallel Subagent done · ${l.name}`, body: l.done || l.note, go: l.go };
+        insert('notification', { time: new Date().toTimeString().slice(0, 5), read: false, ...n }, 'agent');
+        emit('notify', n);
+        emit('run', { runId: l.id, agent: l.agent, kind: 'result', data: { status: 'done' } });
+      }
+      changed('run', l.id, 'agent');
+    }
+  }, tick);
+
+  return {
+    commands: Object.keys(handlers),
+    async request(cmd, args = {}) {
+      const h = handlers[cmd];
+      if (!h) fail('unknown_command', `The fake brain has no command ${cmd}`);
+      return clone(await h(clone(args)));
+    },
+    on(event, fn) {
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event).add(fn);
+      return () => listeners.get(event).delete(fn);
+    },
+  };
+}

@@ -1,0 +1,19 @@
+/* Design tokens: colours, accents and themes (from design/app/app.css). */
+:root {
+  --sans: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
+  --mono: "Martian Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --bg:#000; --surface:#0A0A0A; --card:#111; --card2:#161616; --hover:#1A1A1A; --text:#EDEDED; --sub:#A1A1A1; --muted:#71717A;
+  --line:rgba(255,255,255,.10); --line2:rgba(255,255,255,.17); --cta-bg:#fff; --cta-fg:#000; --shadow:0 24px 70px rgba(0,0,0,.55);
+  --accent:#0070F3; --accent-soft:rgba(0,112,243,.16);
+  --green:#10B981; --amber:#F59E0B; --red:#EF4444; --pink:#EC4899; --indigo:#818CF8; --teal:#14B8A6;
+  --r:8px;
+}
+html[data-theme="light"] {
+  --bg:#FAFAFA; --surface:#FFFFFF; --card:#F4F4F5; --card2:#EFEFF1; --hover:#EDEDEE; --text:#171717; --sub:#5F5F66; --muted:#8A8A92;
+  --line:rgba(0,0,0,.08); --line2:rgba(0,0,0,.15); --cta-bg:#000; --cta-fg:#fff; --shadow:0 24px 70px rgba(0,0,0,.16);
+}
+html[data-accent="amber"] { --accent:#F59E0B; --accent-soft:rgba(245,158,11,.16); }
+html[data-accent="emerald"] { --accent:#10B981; --accent-soft:rgba(16,185,129,.16); }
+html[data-accent="crimson"] { --accent:#E11D48; --accent-soft:rgba(225,29,72,.15); }
+html[data-accent="violet"] { --accent:#8B5CF6; --accent-soft:rgba(139,92,246,.16); }
+html[data-accent="mono"] { --accent:#A1A1AA; --accent-soft:rgba(161,161,170,.16); }

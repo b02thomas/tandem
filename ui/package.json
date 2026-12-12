@@ -1,0 +1,12 @@
+{
+  "name": "tandem-workspace-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test/contract.test.mjs && node test/mux.test.mjs && playwright test",
+    "serve": "node test/serve.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}

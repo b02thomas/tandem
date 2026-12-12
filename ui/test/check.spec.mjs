@@ -1,0 +1,46 @@
+import { test, expect } from '@playwright/test';
+import { watchErrors } from './helpers.mjs';
+
+// Ported from design/tests/check.mjs (T4.4).
+test('interaction smoke across every page', async ({ page }) => {
+  test.setTimeout(150000);
+  const p = page;
+  const errs = watchErrors(page);
+  await p.goto('/?page=home');
+  await test.step('click sidebar inbox', () => page.click('.si[data-go="inbox"][data-src="all"]'));
+  await test.step('select thread t3', async () => { await page.click('[data-act="ib-tab"][data-v="reply"]'); await page.click('.th[data-t="t3"]'); });
+  await test.step('approve calendar', () => page.click('[data-act="ib-cal"]'));
+  await test.step('confirm', () => page.click('[data-act="dlg-ok"]'));
+  await test.step('select t1', () => page.click('[data-act="ib-tab"][data-v="priority"]'));
+  await test.step('send', async () => { await page.click('.th[data-t="t1"]'); await page.fill('textarea[data-in="draft"]', 'Hallo Markus, 36 € bis 31.03. Gruß'); await page.click('[data-act="ib-send"]'); await page.waitForTimeout(900); });
+  await test.step('calendar open event', async () => { await page.click('.rail .ib[data-go="calendar"]'); await page.click('.ev[data-e="e7"]'); });
+  await test.step('shift +30 with attendees', async () => { await page.click('[data-act="cal-shift"][data-m="30"]'); await page.click('[data-act="dlg-ok"]'); });
+  await test.step('next free', async () => { await page.click('[data-act="cal-shift"][data-m="free"]'); await page.click('[data-act="dlg-ok"]'); });
+  await test.step('add event dialog', async () => { await page.click('.page-h [data-dlg="event"]'); await page.fill('#dlg [data-k="title"]', 'Test'); await page.click('[data-act="dlg-ok"]'); });
+  await test.step('fitness', () => page.click('.rail .ib[data-go="fitness"]'));
+  await test.step('fitness select', () => page.click('.day[data-w="w2"]'));
+  await test.step('fitness done toggle', () => page.click('.chk[data-w="w4"]'));
+  await test.step('workout dialog run', async () => { await page.click('.page-h [data-dlg="workout"]'); await page.click('#dlg [data-type="seg"] button[data-v="run"]'); await page.fill('#dlg [data-k="km"]', '10'); await page.click('[data-act="dlg-ok"]'); });
+  await test.step('nutrition', async () => { await page.click('[data-act="fit-tab"][data-v="nutrition"]'); await page.fill('[data-f="age"]', '30'); await page.selectOption('[data-f="goal"]', 'bulk'); });
+  await test.step('meal dialog', async () => { await page.click('.page-h [data-dlg="meal"]'); await page.fill('#dlg [data-k="text"]', '250g Hähnchen, 120g Reis'); await page.click('[data-act="dlg-ok"]'); });
+  await test.step('plans', () => page.click('[data-act="fit-tab"][data-v="plans"]'));
+  await test.step('health', async () => { await page.click('.si[data-go="health"]'); await page.click('[data-act="h-water"][data-v="1"]'); await page.click('[data-act="h-mode"][data-v="0"]'); });
+  await test.step('weight dialog', async () => { await page.click('.page-h [data-dlg="weight"]'); await page.click('[data-act="dlg-ok"]'); });
+  await test.step('finance file', async () => { await page.click('.si[data-go="finance"]'); await page.click('[data-act="fn-file"][data-i="i1"]'); await page.waitForTimeout(800); });
+  await test.step('finance tabs', async () => { await page.click('[data-act="fn-tab"][data-v="subs"]'); await page.click('[data-act="fn-tab"][data-v="month"]'); });
+  await test.step('projects', async () => { await page.click('.si[data-nav="projects"]'); await page.click('.tn[data-file="_context/satzung.md"]'); await page.click('.blk[data-i="2"]'); await page.keyboard.type(' (test)'); await page.keyboard.press('Escape'); });
+  await test.step('projects graph + switch', async () => { await page.click('[data-act="p-view"][data-v="graph"]'); await page.click('.si[data-act="proj"][data-p="fin"]'); });
+  await test.step('new note skill', async () => { await page.click('.page-h [data-dlg="note"]'); await page.click('#dlg [data-type="seg"] button[data-v="skill"]'); await page.fill('#dlg [data-k="n"]', 'mahnung'); await page.click('[data-act="dlg-ok"]'); });
+  await test.step('automations', async () => { await page.click('.si[data-go="automations"]'); await page.click('[data-act="sugg-ok"][data-s="s1"]'); await page.waitForTimeout(500); await page.click('[data-act="auto-run"]'); });
+  await test.step('apps connect', async () => { await page.click('.si[data-go="apps"]'); await page.click('.page-h [data-dlg="connect"]'); await page.click('[data-act="conn-pick"][data-a="telegram"]'); await page.click('[data-act="dlg-ok"]'); await page.waitForTimeout(3400); });
+  await test.step('chat', async () => { await page.click('.si[data-go="chat"][data-agent="jarvis"]'); await page.fill('#ask-in', '@Fitness Coach plan Saturday'); await page.press('#ask-in', 'Enter'); await page.waitForTimeout(1500); });
+  await test.step('new agent', async () => { await page.click('.page-h [data-dlg="agent"]'); await page.fill('#dlg [data-k="name"]', 'Inbox Butler'); await page.click('[data-act="dlg-ok"]'); });
+  await test.step('settings tabs', async () => { await page.click('.side-f .ib[data-go="settings"]'); for (const t of ['profile', 'appearance', 'sources', 'chat', 'orb', 'notifications', 'tools', 'safety', 'devices']) await page.click(`[data-act="set-tab"][data-v="${t}"]`); });
+  await test.step('theme light', async () => { await page.click('[data-act="set-tab"][data-v="appearance"]'); await page.click('[data-act="set-theme"][data-v="light"]'); await page.click('[data-act="set-theme"][data-v="dark"]'); });
+  await test.step('palette', async () => { await page.keyboard.press('Meta+k'); await page.keyboard.type('fit'); await page.keyboard.press('Enter'); });
+  await test.step('notif', async () => { await page.click('[data-act="notif"]'); await page.click('[data-act="notif-demo"]'); });
+  await test.step('toggle sidebar + right', async () => { await page.click('.rail-logo'); await page.click('.rail-logo'); await page.click('.top [data-act="toggle-right"]'); await page.click('.top [data-act="toggle-right"]'); });
+  await test.step('close window', async () => { await page.click('.lights .r'); await page.mouse.move(700, 400); await page.waitForTimeout(800); });
+  await test.step('reopen', async () => { await page.mouse.dblclick(...await page.evaluate(() => { const r = document.getElementById('orb').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })); await page.waitForTimeout(800); });
+  expect(errs).toEqual([]);
+});

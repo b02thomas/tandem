@@ -12,6 +12,8 @@ desktop/gen/
 
 # Dependencies
 node_modules/
+ui/test-results/
+ui/playwright-report/
 .venv/
 __pycache__/
 .pytest_cache/
