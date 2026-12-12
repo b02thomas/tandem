@@ -46,7 +46,7 @@ pub(crate) fn start_voice(app: &AppHandle) {
     }
     // Debug builds: TANDEM_TEST_AUDIO=<wav> stands in for the microphone, to test talking with no mic (CI, Docker).
     #[cfg(debug_assertions)]
-    if let Some(wav) = crate::sidecar::app_env("TEST_AUDIO") {
+    if let Some(wav) = crate::supervisor::app_env("TEST_AUDIO") {
         cmd.arg("--test-audio").arg(wav);
     }
     let mut child = match hide_console(&mut cmd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log_stdio("sidekick-voice.log")).spawn() {

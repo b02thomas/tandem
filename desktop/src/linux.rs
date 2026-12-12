@@ -56,7 +56,7 @@ pub(crate) fn init() {
 
 fn trace() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::sidecar::app_env("TRACE").is_some())
+    *ON.get_or_init(|| crate::supervisor::app_env("TRACE").is_some())
 }
 
 // ---------- click-through by region ----------
@@ -115,7 +115,7 @@ pub(crate) fn unmanaged_overlay() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let env = |k: &str| std::env::var(k).ok();
-        unmanaged_for(env("XDG_CURRENT_DESKTOP").as_deref(), crate::sidecar::app_env("UNMANAGED").and_then(|v| v.into_string().ok()).as_deref())
+        unmanaged_for(env("XDG_CURRENT_DESKTOP").as_deref(), crate::supervisor::app_env("UNMANAGED").and_then(|v| v.into_string().ok()).as_deref())
     })
 }
 

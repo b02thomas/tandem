@@ -1,0 +1,173 @@
+"""The brain's HTTP and WebSocket server (CONTRACTS §1, §2).
+
+HTTP: every request carries `Authorization: Bearer <token>`, else 401. `/mcp` takes a per-run token instead
+(CONTRACTS §4): the launch token is not accepted there.
+WebSocket `/bridge`: the first message is `{"token": ...}`; anything else closes the socket with 4401. After that,
+`{id, cmd, args}` frames are answered with `{id, ok, result}` or `{id, ok: false, error: {code, message}}`, and
+`{"event": ..., "data": ...}` frames from `events` go to every signed-in socket.
+"""
+
+import asyncio
+import hmac
+import inspect
+import json
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
+from typing import Any
+
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route, WebSocketRoute
+from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from tandem_brain import __version__, tools
+from tandem_brain.config import Config
+from tandem_brain.server.mcp import create_mcp
+from tandem_brain.server.run_tokens import RunTokens
+
+log = logging.getLogger("tandem_brain.server")
+
+Handler = Callable[[dict[str, Any]], Any | Awaitable[Any]]
+EventSource = Callable[[], AsyncIterator[dict[str, Any]]]
+UNAUTHORIZED = 4401
+FIRST_MESSAGE_WAIT = 5.0  # seconds a new socket has to send the token before it is closed
+
+
+class CommandError(Exception):
+    """Raised by a command to answer `{ok: false, error: {code, message}}`."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def bearer_ok(header: str | None, token: str) -> bool:
+    if not header or not header.startswith("Bearer "):
+        return False
+    return hmac.compare_digest(header[7:].encode(), token.encode())
+
+
+MCP_PATHS = ("/mcp", "/mcp/")
+
+
+class BearerAuth:
+    """ASGI middleware: HTTP requests without the launch token get 401, and /mcp without a known run token. WebSockets
+    check the launch token themselves (first message)."""
+
+    def __init__(self, app: ASGIApp, token: str, run_tokens: RunTokens):
+        self.app, self.token, self.run_tokens = app, token, run_tokens
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            headers = dict(scope["headers"])
+            auth = headers.get(b"authorization", b"").decode("latin-1") or None
+            if scope["path"] in MCP_PATHS:
+                ok = auth is not None and auth.startswith("Bearer ") and self.run_tokens.tools_for(auth[7:]) is not None
+            else:
+                ok = bearer_ok(auth, self.token)
+            if not ok:
+                await JSONResponse({"error": "unauthorized"}, status_code=401)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+async def _run(handler: Handler, args: dict[str, Any]) -> Any:
+    result = handler(args)
+    return await result if inspect.isawaitable(result) else result
+
+
+def create_app(
+    config: Config,
+    commands: Mapping[str, Handler] | None = None,
+    run_tokens: RunTokens | None = None,
+    events: EventSource | None = None,
+) -> ASGIApp:
+    """`events`, when given, is read for the app's lifetime; each event it yields goes to every signed-in socket."""
+    run_tokens = run_tokens if run_tokens is not None else RunTokens()
+    mcp = create_mcp(run_tokens, tools.ALL)
+    mcp_routes = mcp.streamable_http_app(streamable_http_path="/mcp").routes
+    table: dict[str, Handler] = dict(commands or {})
+    table["hello"] = lambda _args: {"version": __version__, "commands": sorted(table)}
+    # Signed-in sockets, each with a lock so an event and a command's answer are never written at the same time.
+    sockets: dict[WebSocket, asyncio.Lock] = {}
+
+    async def send(ws: WebSocket, frame: dict[str, Any]) -> None:
+        async with sockets[ws]:
+            await ws.send_json(frame)
+
+    async def broadcast(source: EventSource) -> None:
+        try:
+            async for event in source():
+                for ws in list(sockets):
+                    try:
+                        await send(ws, event)
+                    except Exception:  # a socket that closed meanwhile; its own loop removes it
+                        log.debug("event not delivered to a closing socket")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("events: the event source stopped")
+
+    async def health(_request: Request) -> JSONResponse:
+        return JSONResponse({"ok": True, "version": __version__})
+
+    async def workspace_snapshot(_request: Request) -> JSONResponse:
+        # CONTRACTS §4, §6: empty until the Workspace module reads ~/Tandem (M5).
+        return JSONResponse({"agents": [], "harnesses": []})
+
+    async def bridge(ws: WebSocket) -> None:
+        await ws.accept()
+        try:
+            try:
+                first = await asyncio.wait_for(ws.receive_text(), FIRST_MESSAGE_WAIT)
+                given = json.loads(first).get("token", "")
+            except (TimeoutError, ValueError, AttributeError, KeyError):  # silent, not text, not JSON, not an object
+                given = ""
+            if not isinstance(given, str) or not hmac.compare_digest(given.encode(), config.token.encode()):
+                await ws.close(code=UNAUTHORIZED)
+                return
+            sockets[ws] = asyncio.Lock()
+            while True:
+                try:
+                    frame = json.loads(await ws.receive_text())
+                except ValueError:
+                    frame = None
+                await send(ws, await _answer(frame))
+        except WebSocketDisconnect:
+            return
+        finally:
+            sockets.pop(ws, None)
+
+    async def _answer(frame: Any) -> dict[str, Any]:
+        # A frame that isn't {id, cmd, args} with args an object gets an error reply; the socket stays open.
+        if not isinstance(frame, dict) or not isinstance(frame.get("args", {}), dict | None):
+            rid = frame.get("id") if isinstance(frame, dict) else None
+            return {"id": rid, "ok": False, "error": {"code": "bad_frame", "message": "A frame is {id, cmd, args} with args an object"}}
+        rid, cmd, args = frame.get("id"), frame.get("cmd"), frame.get("args") or {}
+        handler = table.get(cmd) if isinstance(cmd, str) else None
+        if handler is None:
+            return {"id": rid, "ok": False, "error": {"code": "unknown_command", "message": f"No command {cmd}"}}
+        try:
+            return {"id": rid, "ok": True, "result": await _run(handler, args)}
+        except CommandError as e:
+            return {"id": rid, "ok": False, "error": {"code": e.code, "message": str(e)}}
+        except Exception as e:  # a command's bug is the caller's error reply, not a dropped connection
+            log.exception("command %s failed", cmd)
+            return {"id": rid, "ok": False, "error": {"code": "internal", "message": str(e)}}
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        pump = asyncio.create_task(broadcast(events)) if events else None
+        try:
+            async with mcp.session_manager.run():
+                yield
+        finally:
+            if pump:
+                pump.cancel()
+                await asyncio.gather(pump, return_exceptions=True)
+
+    routes = [Route("/health", health), Route("/workspace/snapshot", workspace_snapshot), WebSocketRoute("/bridge", bridge), *mcp_routes]
+    return BearerAuth(Starlette(routes=routes, lifespan=lifespan), config.token, run_tokens)

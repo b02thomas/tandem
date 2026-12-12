@@ -7,7 +7,7 @@
 mod fullscreen;
 #[cfg(target_os = "linux")]
 mod linux;
-mod sidecar;
+mod supervisor;
 #[cfg(target_os = "macos")]
 mod snapshot;
 mod tap;
@@ -27,7 +27,7 @@ use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem,
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 
-use sidecar::spawn_sidecar;
+use supervisor::spawn_sidecar;
 use voice::{init_hotkeys, set_esc, set_hotkey, start_voice, stop_voice, to_voice, voice_binary};
 
 static GENERATION: AtomicUsize = AtomicUsize::new(0);
@@ -581,6 +581,12 @@ fn guide_aside(app: AppHandle, on: bool) {
 #[tauri::command]
 fn drag_window(window: WebviewWindow) {
     let _ = window.start_dragging();
+}
+
+/// The brain's port and the launch token, for the workspace window's Bridge (CONTRACTS §1); other windows get an error.
+#[tauri::command]
+fn bridge_info(window: tauri::WebviewWindow) -> Result<Value, String> {
+    supervisor::bridge_info_for(window.label())
 }
 
 /// Screen Recording only takes effect after a relaunch. The guide reopens on the same step after.
@@ -1393,7 +1399,7 @@ fn overlays_stale(built: &[Screen], now: &[Screen], have: usize, roster: usize) 
 fn watch_screens(app: AppHandle) {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_secs(3));
-        if sidecar::QUITTING.load(Ordering::SeqCst) {
+        if supervisor::QUITTING.load(Ordering::SeqCst) {
             return;
         }
         let app2 = app.clone();
@@ -1587,7 +1593,7 @@ pub(crate) fn data_base() -> Option<PathBuf> {
 }
 
 fn test_data_dir() -> Option<std::ffi::OsString> {
-    crate::sidecar::app_env("DATA_DIR").filter(|v| !v.is_empty())
+    crate::supervisor::app_env("DATA_DIR").filter(|v| !v.is_empty())
 }
 
 /// Where the old layout (sidekick/ and sidekick.json) is: ~/.gg, or the TANDEM_DATA_DIR folder itself (datadir.mjs
@@ -1962,13 +1968,14 @@ fn main() {
         // The updater plugin isn't registered: updates are off (UPDATES_ENABLED) and there is no signing key or feed.
         .plugin(tauri_plugin_dialog::init())
         .manage(Sidecar(Mutex::new(None)))
+        .manage(supervisor::Brain(Mutex::new(None)))
         .manage(Roster(Mutex::new(vec!["sidekick".into()])))
         .manage(Voice(Mutex::new(None), AtomicUsize::new(0)))
         .manage(TalkChord(Mutex::new(vec!["control".into(), "option".into()])))
         .manage(HighlightChord(Mutex::new(vec!["control".into(), "command".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window])
+        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info])
         .on_menu_event(|app, e| match e.id.as_ref() {
             "quit" => app.exit(0),
             "restart" => spawn_sidecar(app),
@@ -2022,13 +2029,15 @@ fn main() {
             #[cfg(target_os = "macos")]
             fullscreen::watch(app.handle().clone());
             spawn_sidecar(app.handle());
+            supervisor::spawn_brain(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("failed to run Tandem")
-        .run(|_, e| {
+        .run(|app, e| {
             if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
-                sidecar::QUITTING.store(true, Ordering::SeqCst);
+                supervisor::QUITTING.store(true, Ordering::SeqCst);
+                supervisor::stop_brain(app);
             }
         });
 }

@@ -14,12 +14,13 @@ import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from 
 import { agentEvents, stallWatch } from './agentstream.mjs';
 import { CATALOG_PROVIDERS, createCatalogs } from './catalogs.mjs';
 import {
-  AUTH_PROVIDERS, AuthStorage, OPENAI_CHATGPT_KEY, apiKeyStorageKeys, claudeCodeEnv, dualAuthProvider, ensureClaudeCodeBinary, getAuthStorageKeys, getContextWindow, getDefaultModel, getModel,
+  AUTH_PROVIDERS, AuthStorage, CLAUDE_CODE_MANIFEST, OPENAI_CHATGPT_KEY, apiKeyStorageKeys, claudeCodeAuthStatus, claudeCodeEnv, dualAuthProvider, ensureClaudeCodeBinary, getAuthStorageKeys, getContextWindow, getDefaultModel, getModel,
   getModelsForProvider, getSupportedThinkingLevels, loginChatGPT, ollamaServedContext, parseLocalModelId, pointScale, registerRuntimeModels, resolveClaudeCodeBinary, revokeChatGPTSignIn, signInWithClaudeCode,
   signOutOfClaudeCode, storageKeyProvider,
 } from '@kenkaiiii/gg-core';
 import { execFile, execFileSync, fork } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { EventEmitter } from 'node:events';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -60,7 +61,12 @@ import { createSecrets, migrateSecrets, moveOutcome, retryLoad, runInput } from 
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, highlightChord, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
-import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
+import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, modelList, seesImages, signInCards } from './providers.mjs';
+import { startServer, takeToken } from './server.mjs';
+import { stream as ggStream } from '@kenkaiiii/gg-ai';
+import { chatRoute } from './gateway.mjs';
+import { harnessProbes, probeRoute } from './harness.mjs';
+import { authRoutes } from './authapi.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
 import { detailsText, explain } from './errors.mjs';
@@ -73,6 +79,10 @@ import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skill
 import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
 import { z } from 'zod';
+
+// The launch token (CONTRACTS §1) leaves process.env before anything else runs, so no process started from here
+// (agents, Claude Code, helpers) inherits it.
+const LAUNCH_TOKEN = takeToken();
 
 console.log = console.info = (...a) => console.error(...a);
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
@@ -433,6 +443,8 @@ const LAUNCH = appEnv('LAUNCH') || 'tandem';
 const BIND = Object.fromEntries(['summon', 'talk', 'ask', 'list', 'panel'].map((k) => [k, `${LAUNCH} --${k}`]));
 
 const auth = openAuth();
+// Tests only (like TANDEM_FAKE_AGENT in agentrun.mjs): a module whose `oauth(auth)` returns stand-ins for OAUTH's sign-ins.
+if (appEnv('FAKE_LOGINS')) Object.assign(OAUTH, (await import(pathToFileURL(appEnv('FAKE_LOGINS')).href)).oauth(auth));
 // OpenRouter's and OpenCode's full model lists (gg-core ships only a few of each), cached next to the sessions.
 const catalogs = createCatalogs({ auth, dir: STORE_DIR });
 // Reads the stale lists of connected providers (or just `only`, right after its key is saved) and updates the menu.
@@ -1727,6 +1739,8 @@ function showAsk(opts, signal) {
 // One sign-in at a time; starting another (or cancelling from the guide) supersedes the current one and stops it
 // for real (its signal: ChatGPT's frees the callback port at once). The guide names each attempt.
 let loggingIn = null, loginStatus = '', loginSeq = 0, loginRun = null;
+// Every sign-in's progress, for senses' /events (CONTRACTS §3): {provider, id, phase: browser|status|code|done|error}.
+const authEvents = new EventEmitter();
 function cancelLogin(id) {
   if (!loginRun || (id != null && loginRun.id !== id)) return;
   loginRun.controller.abort();
@@ -1737,20 +1751,33 @@ async function oauthLogin(provider, id = `l${++loginSeq}`) {
   const run = { id, provider, controller: new AbortController() };
   loginRun = run; loggingIn = provider; loginStatus = ''; menu();
   const live = () => loginRun === run;
-  const tell = (msg) => { if (live() && onboarding) ob({ kind: 'login', provider, id, ...msg }); };
+  const tell = (msg) => {
+    if (!live()) return;
+    authEvents.emit('auth', { provider, id, ...msg });
+    if (onboarding) ob({ kind: 'login', provider, id, ...msg });
+  };
   try {
     const creds = await OAUTH[provider]({
       onOpenUrl: (url) => {
         if (!live()) return;
         openUrl(url);
-        if (onboarding) tell({ phase: 'browser' });
-        else say(`Opening ${PROVIDER_LABELS[provider]} in your browser. Sign in there!`, 'happy');
+        tell({ phase: 'browser' });
+        if (!onboarding) say(`Opening ${PROVIDER_LABELS[provider]} in your browser. Sign in there!`, 'happy');
       },
       onPromptCode: async (message, signal) => {
         // ChatGPT's browser comes back to this computer by itself; pasting is only for a browser on another machine.
         // Refusing here leaves gg-core waiting on the browser alone, and this error is what shows if that fails.
         if (provider === 'openai') throw new Error("ChatGPT sign-in didn't come back from the browser. Try again.");
-        const text = await ask({ prompt: 'Paste the code from the browser here.', placeholder: 'code#state' }, signal ? AbortSignal.any([signal, run.controller.signal]) : run.controller.signal);
+        // Pasted in the overlay's bubble or sent by the brain (POST /auth/code), whichever comes first.
+        const asked = new AbortController();
+        const fromApi = new Promise((resolve) => { run.giveCode = resolve; });
+        // Only for the brain: the old setup guide reads any phase it doesn't know as an error (onboarding.js onLogin).
+        if (live()) authEvents.emit('auth', { provider, id, phase: 'code' });
+        const text = await Promise.race([
+          ask({ prompt: 'Paste the code from the browser here.', placeholder: 'code#state' }, AbortSignal.any([asked.signal, run.controller.signal, ...(signal ? [signal] : [])])),
+          fromApi,
+        ]);
+        run.giveCode = null; asked.abort();
         if (signal?.aborted) return '';
         if (text == null) throw new Error('Sign-in cancelled.');
         return text;
@@ -1768,7 +1795,8 @@ async function oauthLogin(provider, id = `l${++loginSeq}`) {
     await refreshAuth();
     if (!config.provider || !signedIn.get(config.provider)) { config.provider = null; ensureModel(); }
     agent = null;
-    if (onboarding) { tell({ phase: 'done' }); obState(); }
+    tell({ phase: 'done' });
+    if (onboarding) obState();
     else {
       say(`Signed in to ${PROVIDER_LABELS[provider]}. Let's go!`, 'happy');
       ui({ kind: 'agent', e: { type: 'emote', action: 'hype' } });
@@ -1779,8 +1807,8 @@ async function oauthLogin(provider, id = `l${++loginSeq}`) {
     // What OpenAI said when it refused the one-time code, so a report of it can be answered.
     if (err?.name === 'ChatGPTSignInError') logLine('signin_refused', { provider, reason: String(err.reason ?? ''), status: err.status ?? null, detail: redact(String(err.detail ?? '')).slice(0, 300), registration: err.returning ? 'returning' : 'new', retried: !!err.retried, callbackToExchangeMs: err.callbackToExchangeMs ?? null });
     const p = problem('sign-in', err, { who: SIGNIN_NAMES[provider] ?? PROVIDER_LABELS[provider] });
-    if (onboarding) tell({ phase: 'error', error: p.text, ...linked(p) });
-    else say(p.text, 'concerned');
+    tell({ phase: 'error', error: p.text, ...linked(p) });
+    if (!onboarding) say(p.text, 'concerned');
   } finally {
     if (live()) { loginRun = null; loggingIn = null; loginStatus = ''; menu(); }
   }
@@ -1790,11 +1818,11 @@ async function oauthLogin(provider, id = `l${++loginSeq}`) {
 async function apiKeyLogin(id, given) {
   const provider = storageKeyProvider(id);
   const meta = AUTH_PROVIDERS.find((p) => p.value === provider);
-  if (!meta?.methods?.includes('apikey')) return;
+  if (!meta?.methods?.includes('apikey')) return false;
   const variant = meta.apiKeyVariants?.find((v) => v.key === id) ?? (id === provider ? meta.apiKeyVariants?.[0] : null);
-  if (variant === null) return;
+  if (variant === null) return false;
   const key = given ?? (await ask({ prompt: `Paste your ${PROVIDER_LABELS[provider] ?? provider} API key`, placeholder: 'API key', mask: true }));
-  if (!key?.trim()) return;
+  if (!key?.trim()) return false;
   const baseUrl = variant?.baseUrl ?? meta.apiKeyBaseUrl;
   await auth.setCredentials(variant?.key ?? provider, { accessToken: key.trim(), refreshToken: '', expiresAt: Date.now() + 100 * 365 * 864e5, ...(baseUrl ? { baseUrl } : {}) });
   await refreshAuth(); ensureModel(); agent = null;
@@ -1804,6 +1832,7 @@ async function apiKeyLogin(id, given) {
   menu();
   if (onboarding) { ob({ kind: 'login', provider: id, phase: 'done' }); obState(); }
   else say(`Got it. ${PROVIDER_LABELS[provider]} is connected.`, 'happy');
+  return true;
 }
 
 // Removes a provider from Jarvis: its sign-in and every kind of key it has saved (or Ollama's connection).
@@ -2313,6 +2342,23 @@ function onSecondBrain(m) {
     return panelNote(`Made ${path.basename(r.locations.root)}: ${r.made.length} new${r.kept.length ? `, ${r.kept.length} kept as they were` : ''}. I work from it from now on.`);
   }
 }
+// The Model page's provider rows; also /auth/state's.
+function providerRows() {
+  return MENU_PROVIDERS.map((p) => {
+    const meta = AUTH_PROVIDERS.find((x) => x.value === p);
+    const on = !!signedIn.get(p);
+    return {
+      id: p, label: PROVIDER_LABELS[p] ?? p, on,
+      method: p === 'local' ? 'local' : OAUTH[p] && (!meta || meta.methods.includes('oauth')) ? 'oauth' : meta?.methods?.includes('apikey') ? 'key' : null,
+      key: !!meta?.methods?.includes('apikey'), // also takes an API key (Claude and ChatGPT next to their sign-in)
+      // How it's connected, for the Change key and Remove links: signed in, and/or a key saved.
+      signedIn: !!oauthOn.get(p), keySaved: !!meta && apiKeyStorageKeys(p).some((k) => storedKeys.has(k)),
+      // Kimi and Xiaomi: which kind of key is being added (plan or pay-per-token).
+      kinds: meta && keyKinds(meta).length > 1 ? keyKinds(meta).map(([id, label, billing]) => ({ id, label, billing })) : null,
+      models: on ? runnable(p).map((mm) => ({ id: mm.id, name: mm.name, levels: mm.supportsThinking ? levelsOf(p, mm.id) : [] })) : [],
+    };
+  });
+}
 function panelState() {
   const current = getModel(config.model);
   const doing = activity.doing();
@@ -2334,20 +2380,7 @@ function panelState() {
     writeKeys: HOTKEYS_OK ? { value: keys().write ? sortMods(keys().write).join('+') : 'off',
       pairs: writeChords(process.platform).filter((c) => !samePair(c, keys().talk)).map((c) => [sortMods(c).join('+'), pairWords(c)]) } : null,
     model: current ? { provider: config.provider, id: config.model, name: current.name, providerLabel: PROVIDER_LABELS[config.provider] ?? config.provider } : null,
-    providers: MENU_PROVIDERS.map((p) => {
-      const meta = AUTH_PROVIDERS.find((x) => x.value === p);
-      const on = !!signedIn.get(p);
-      return {
-        id: p, label: PROVIDER_LABELS[p] ?? p, on,
-        method: p === 'local' ? 'local' : OAUTH[p] && (!meta || meta.methods.includes('oauth')) ? 'oauth' : meta?.methods?.includes('apikey') ? 'key' : null,
-        key: !!meta?.methods?.includes('apikey'), // also takes an API key (Claude and ChatGPT next to their sign-in)
-        // How it's connected, for the Change key and Remove links: signed in, and/or a key saved.
-        signedIn: !!oauthOn.get(p), keySaved: !!meta && apiKeyStorageKeys(p).some((k) => storedKeys.has(k)),
-        // Kimi and Xiaomi: which kind of key is being added (plan or pay-per-token).
-        kinds: meta && keyKinds(meta).length > 1 ? keyKinds(meta).map(([id, label, billing]) => ({ id, label, billing })) : null,
-        models: on ? runnable(p).map((mm) => ({ id: mm.id, name: mm.name, levels: mm.supportsThinking ? levelsOf(p, mm.id) : [] })) : [],
-      };
-    }),
+    providers: providerRows(),
     // The Model page's local rows: each server, connected or not, and why its models aren't in the menu.
     localServers: servers().map((x) => {
       const on = storedKeys.has(`local:${x.id}`), r = local.status.get(x.id);
@@ -2877,6 +2910,11 @@ async function introAnswer(text) {
 }
 
 // ---------- setup guide ----------
+// The guide's sign-in cards; also /auth/state's.
+const signInState = () => ({
+  oauth: signInCards(Object.keys(OAUTH), (id) => oauthOn.get(id), PROVIDER_LABELS),
+  apikey: keyCards(AUTH_PROVIDERS, (id) => keyOn.get(id)),
+});
 function obState() {
   const current = getModel(config.model);
   ob({
@@ -2887,8 +2925,7 @@ function obState() {
     snap: SNAP_OK, circle: CIRCLE_OK, session: SESSION, bind: HOTKEYS_OK ? null : BIND, sizes: SIZES,
     step: config.onboardStep ?? 0,
     voiceMode: voiceModeOf(config), // the step-2 pick: Classic (any brain) or Live (a Gemini Live call, needs a Gemini key)
-    oauth: signInCards(Object.keys(OAUTH), (id) => oauthOn.get(id), PROVIDER_LABELS),
-    apikey: keyCards(AUTH_PROVIDERS, (id) => keyOn.get(id)),
+    ...signInState(),
     connected: current && signedIn.get(config.provider) ? { provider: PROVIDER_LABELS[config.provider] ?? config.provider, model: current.name } : null,
     keys: keys(),
     actions: config.allowActions,
@@ -3212,6 +3249,50 @@ sendKeys();
 send({ type: 'login_item' });
 if (MAC) send({ type: 'notch_screen' });
 logLine('start', { version: VERSION, platform: process.platform, ...(LINUX ? { session: SESSION } : {}), model: config.model });
+// The brain's way in (CONTRACTS §3) starts only when the app started senses with a token (taken at the top) and a port.
+// Anthropic signed in with the subscription runs only inside Claude Code ('claude', harness-only); with a key it's
+// also served by the gateway ('anthropic'). Every other provider is reached as itself.
+const reachedAs = (p) => (p !== 'anthropic' ? [p] : [oauthOn.get(p) && 'claude', keyOn.get(p) && 'anthropic'].filter(Boolean));
+const modelsNow = async () => {
+  await refreshAuth({ cached: true });
+  return modelList({ providers: MENU_PROVIDERS, runnable, routes: reachedAs });
+};
+if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
+  startServer({
+    token: LAUNCH_TOKEN, port: process.env.TANDEM_SENSES_PORT, log: logLine,
+    routes: {
+      'GET /health': () => ({ ok: true, version: VERSION }),
+      'GET /v1/models': async () => ({ object: 'list', data: await modelsNow() }),
+      'POST /v1/chat/completions': chatRoute({ models: modelsNow, credentials: credsFor, stream: ggStream, log: logLine }),
+      ...authRoutes({
+        state: async () => { await refreshAuth({ cached: true }); return { providers: providerRows(), ...signInState() }; },
+        oauthProviders: () => Object.keys(OAUTH),
+        login: (provider) => { const id = `l${++loginSeq}`; oauthLogin(provider, id); return id; },
+        cancel: (id) => cancelLogin(id ?? undefined),
+        code: (text) => { if (!loginRun?.giveCode) return false; loginRun.giveCode(text); return true; },
+        logout: async (provider) => { if (!MENU_PROVIDERS.includes(provider)) return false; await signOut(provider); return true; },
+        providerKey: {
+          owns: (id) => AUTH_PROVIDERS.some((m) => m.methods?.includes('apikey') && keyKinds(m).some(([k]) => k === id)),
+          set: (id, value) => apiKeyLogin(id, value),
+          delete: async (id) => { await auth.clearCredentials(id); await refreshAuth(); ensureModel(); agent = null; menu(); },
+        },
+        secrets, // waits for the old keys' move, like every other key read and write
+        events: authEvents,
+      }),
+      'GET /harness/probe': probeRoute(harnessProbes({
+        claudeCode: {
+          binary: () => resolveClaudeCodeBinary(), version: CLAUDE_CODE_MANIFEST.claudeCodeVersion,
+          authStatus: () => claudeCodeAuthStatus(), env: () => claudeCodeEnv(undefined, {}),
+        },
+      })),
+    },
+  }).then(({ port }) => logLine('server', { port }), (e) => {
+    // Without its API senses is no use to the brain: exit, so the app's supervisor restarts it (or says it can't).
+    logLine('server', { error: e.message });
+    console.error(`senses: the API could not start: ${e.message}`);
+    process.exit(1);
+  });
+}
 // Windows 11: the tray icon is shown next to the clock once (wintray.mjs); after that, hiding it again is up to them.
 // Explorer adds its entry a moment after the icon appears, so it's looked for a few times.
 if (process.platform === 'win32' && appEnv('EXE') && !config.trayShown) {

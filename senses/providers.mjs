@@ -51,3 +51,16 @@ export const keyKinds = (meta) => (meta.apiKeyVariants?.length > 1
 export const keyCards = (authProviders, on) =>
   authProviders.filter((p) => p.methods?.includes('apikey'))
     .flatMap((p) => keyKinds(p).map(([id, name, billing]) => ({ id, name, billing, connected: !!on(id), link: KEY_LINKS[id] ?? null })));
+
+/** A subscription whose models run only inside that harness (CONTRACTS §3): Claude Code runs its own agent loop and
+ * calls Tandem's tools over MCP, so the gateway never serves `claude:*` itself. Data, not a branch. */
+export const HARNESS_ONLY = { claude: 'claude-code' };
+
+/** The models usable now, for GET /v1/models: `routes(provider)` names how each provider is reached ('claude' for
+ * Anthropic signed in with the subscription, 'anthropic' with a key, else the provider itself), `runnable(provider)`
+ * lists its models that can run. Ids are `<route>:<model id>`. */
+export const modelList = ({ providers, runnable, routes }) =>
+  providers.flatMap((p) => routes(p).flatMap((route) => runnable(p).map((m) => ({
+    id: `${route}:${m.id}`, name: m.name ?? m.id, provider: route, vision: !!m.supportsImages, tools: true,
+    contextWindow: m.contextWindow ?? null, ...(HARNESS_ONLY[route] ? { harnessOnly: HARNESS_ONLY[route] } : {}),
+  }))));

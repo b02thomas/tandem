@@ -12,6 +12,9 @@ desktop/gen/
 
 # Dependencies
 node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
 
 # OS / editor / logs
 .DS_Store

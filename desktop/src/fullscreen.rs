@@ -43,7 +43,7 @@ pub(crate) fn watch(app: AppHandle) {
         let mut n: u32 = 0;
         loop {
             thread::sleep(Duration::from_millis(500));
-            if crate::sidecar::QUITTING.load(Ordering::SeqCst) {
+            if crate::supervisor::QUITTING.load(Ordering::SeqCst) {
                 return;
             }
             n = n.wrapping_add(1);
