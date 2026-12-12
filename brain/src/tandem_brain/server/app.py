@@ -25,6 +25,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from tandem_brain import __version__, tools
 from tandem_brain.config import Config
+from tandem_brain.errors import CommandError  # re-exported: commands raise it, _answer turns it into a reply
 from tandem_brain.server.mcp import create_mcp
 from tandem_brain.server.run_tokens import RunTokens
 
@@ -34,14 +35,6 @@ Handler = Callable[[dict[str, Any]], Any | Awaitable[Any]]
 EventSource = Callable[[], AsyncIterator[dict[str, Any]]]
 UNAUTHORIZED = 4401
 FIRST_MESSAGE_WAIT = 5.0  # seconds a new socket has to send the token before it is closed
-
-
-class CommandError(Exception):
-    """Raised by a command to answer `{ok: false, error: {code, message}}`."""
-
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
 
 
 def bearer_ok(header: str | None, token: str) -> bool:

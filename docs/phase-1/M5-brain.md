@@ -8,7 +8,7 @@ Before using deepagents, print the installed API and code against it, not agains
 uv run python -c "import inspect, deepagents; print(deepagents.__version__); print(inspect.signature(deepagents.create_deep_agent))"
 ```
 
-- [ ] **T5.1 Store**
+- [x] **T5.1 Store**
   - Do:
     - `store/` owns `Data/tandem.db` (SQLite, WAL, FTS5), with `migrations/001_init.sql` and up.
     - Derive the tables from the **shapes in `ui/adapters/fake.js`** (accounts, inbox threads, events, workouts, meals, health entries, invoices, subscriptions, projects, automations, notifications, settings), plus `cards`, `agents`, `runs`, `outcomes`, `memory_index` and one FTS table.

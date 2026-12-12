@@ -10,8 +10,11 @@ import uvicorn
 
 from tandem_brain import config as config_mod
 from tandem_brain import harness, logs
+from tandem_brain.events import Hub
 from tandem_brain.senses import Senses, relay_commands
 from tandem_brain.server.app import create_app
+from tandem_brain.store import Store
+from tandem_brain.store.commands import store_commands
 
 
 def exit_when_parent_goes() -> None:
@@ -35,13 +38,33 @@ def exit_when_parent_goes() -> None:
     threading.Thread(target=watch, name="parent-watch", daemon=True).start()
 
 
+def seed_demo() -> None:
+    """`tandem-brain --seed demo`: the fake adapter's sample data into an empty Store (T5.1), then exit."""
+    from tandem_brain.store.seed import demo_data, seed
+
+    home = config_mod.home_from_env()
+    (home / "Data").mkdir(parents=True, exist_ok=True)
+    store = Store(home / "Data" / "tandem.db")
+    try:
+        n = seed(store, *demo_data())
+    finally:
+        store.close()
+    print(f"seeded {n} rows into {home / 'Data' / 'tandem.db'}")
+
+
 def main() -> None:
+    if sys.argv[1:] == ["--seed", "demo"]:
+        return seed_demo()
     config = config_mod.from_env()
     log = logs.setup(config.log_file, [config.token])
     exit_when_parent_goes()
+    store = Store(config.home / "Data" / "tandem.db")
     # Without a senses port (the brain started on its own) there is no one to relay sign-ins and keys to.
     senses = Senses(config) if config.senses_port else None
-    app = create_app(config, commands=relay_commands(senses) if senses else None, events=senses.auth_events if senses else None)
+    hub = Hub(senses.auth_events) if senses else Hub()
+    store.subscribe(lambda e: hub.publish("changed", e))
+    commands = {**store_commands(store), **(relay_commands(senses) if senses else {})}
+    app = create_app(config, commands=commands, events=hub.stream)
     log.info("start port=%s home=%s", config.brain_port, config.home)
     # 127.0.0.1 only (CONTRACTS §1); uvicorn's own access log stays off so no request line is written twice.
     uvicorn.run(app, host="127.0.0.1", port=config.brain_port, log_config=None, access_log=False)
