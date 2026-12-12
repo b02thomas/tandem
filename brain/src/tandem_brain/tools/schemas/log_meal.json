@@ -1,0 +1,21 @@
+{
+  "name": "log_meal",
+  "title": "Log meal",
+  "description": "Log meal. Prototype dialog: meal. log_meal(meal, items:[{food, grams}])",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "meal": {
+        "type": "string"
+      },
+      "items": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "meal",
+      "items"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -12,7 +12,7 @@ import hmac
 import inspect
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -23,7 +23,7 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from tandem_brain import __version__, tools
+from tandem_brain import __version__
 from tandem_brain.config import Config
 from tandem_brain.errors import CommandError  # re-exported: commands raise it, _answer turns it into a reply
 from tandem_brain.server.mcp import create_mcp
@@ -79,12 +79,14 @@ def create_app(
     run_tokens: RunTokens | None = None,
     events: EventSource | None = None,
     publish_event: Callable[[str, dict[str, Any]], None] | None = None,
+    tool_functions: Iterable[Callable[..., Any]] | None = None,
 ) -> ASGIApp:
     """`events`, when given, is read for the app's lifetime; each event it yields goes to every signed-in socket."""
     run_tokens = run_tokens if run_tokens is not None else RunTokens()
-    mcp = create_mcp(run_tokens, tools.ALL)
+    mcp = create_mcp(run_tokens, tool_functions or ())
     mcp_routes = mcp.streamable_http_app(streamable_http_path="/mcp").routes
     table: dict[str, Handler] = dict(commands or {})
+    table["agents.list"] = lambda _args: {"agents": load_workspace(config.home).agents}
     table["hello"] = lambda _args: {"version": __version__, "commands": sorted(table)}
     # Signed-in sockets, each with a lock so an event and a command's answer are never written at the same time.
     sockets: dict[WebSocket, asyncio.Lock] = {}

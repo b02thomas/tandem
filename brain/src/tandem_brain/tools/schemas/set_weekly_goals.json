@@ -1,0 +1,33 @@
+{
+  "name": "set_weekly_goals",
+  "title": "Weekly goals",
+  "description": "Weekly goals. Prototype dialog: goals. set_weekly_goals(sessions, distance_km, volume_kg, active_min, protein_g)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "sessions": {
+        "type": "number"
+      },
+      "distance_km": {
+        "type": "number"
+      },
+      "volume_kg": {
+        "type": "number"
+      },
+      "active_min": {
+        "type": "number"
+      },
+      "protein_g": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "sessions",
+      "distance_km",
+      "volume_kg",
+      "active_min",
+      "protein_g"
+    ],
+    "additionalProperties": false
+  }
+}

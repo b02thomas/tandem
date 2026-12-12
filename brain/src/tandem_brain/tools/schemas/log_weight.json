@@ -1,0 +1,21 @@
+{
+  "name": "log_weight",
+  "title": "Log weight",
+  "description": "Log weight. Prototype dialog: weight. log_weight(kg, date)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "kg": {
+        "type": "number"
+      },
+      "date": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "kg",
+      "date"
+    ],
+    "additionalProperties": false
+  }
+}

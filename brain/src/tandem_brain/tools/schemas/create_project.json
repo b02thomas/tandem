@@ -1,0 +1,28 @@
+{
+  "name": "create_project",
+  "title": "New project",
+  "description": "New project. Prototype dialog: project. create_project(name, path, keywords[])",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "keywords": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "name",
+      "path",
+      "keywords"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "create_automation",
+  "title": "New automation",
+  "description": "New automation. Prototype dialog: automation. create_automation(name, trigger, action, approval, sandbox_policy)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "trigger": {
+        "type": "string"
+      },
+      "action": {
+        "type": "string"
+      },
+      "approval": {
+        "type": "string"
+      },
+      "sandbox_policy": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "trigger",
+      "action",
+      "approval",
+      "sandbox_policy"
+    ],
+    "additionalProperties": false
+  }
+}

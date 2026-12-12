@@ -1,0 +1,42 @@
+{
+  "name": "create_event",
+  "title": "New event",
+  "description": "New event. Prototype dialog: event. create_event(title, day, start, duration_min, category, hop_in?, hop_to?, attendees?)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string"
+      },
+      "day": {
+        "type": "integer"
+      },
+      "start": {
+        "type": "string"
+      },
+      "duration_min": {
+        "type": "number"
+      },
+      "category": {
+        "type": "string"
+      },
+      "hop_in": {
+        "type": "string"
+      },
+      "hop_to": {
+        "type": "string"
+      },
+      "attendees": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "title",
+      "day",
+      "start",
+      "duration_min",
+      "category"
+    ],
+    "additionalProperties": false
+  }
+}

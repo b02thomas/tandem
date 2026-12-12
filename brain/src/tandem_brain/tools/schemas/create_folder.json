@@ -1,0 +1,25 @@
+{
+  "name": "create_folder",
+  "title": "New folder",
+  "description": "New folder. Prototype dialog: folder. create_folder(project, path, kind)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "project": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "path",
+      "kind"
+    ],
+    "additionalProperties": false
+  }
+}

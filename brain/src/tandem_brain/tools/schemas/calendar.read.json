@@ -1,0 +1,14 @@
+{
+  "name": "calendar.read",
+  "title": "Read calendar",
+  "description": "Read calendar events from the local Store for an optional day range.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "start_day": { "type": "string" },
+      "end_day": { "type": "string" }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}

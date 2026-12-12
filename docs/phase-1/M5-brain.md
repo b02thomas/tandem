@@ -34,7 +34,7 @@ uv run python -c "import inspect, deepagents; print(deepagents.__version__); pri
     - `_templates/` and `runs/` are never agents.
     - A scope for `Projekte/Verein` cannot read `Projekte/Studium`, and a write to `_raw/` fails.
 
-- [ ] **T5.3 Tools**
+- [x] **T5.3 Tools**
   - Do:
     - `tools/` holds one JSON schema plus one function per tool.
     - Generate the dialog tools from the prototype's `J.DLG` (26 tools; see CONTRACTS §4 for which dialogs are skipped). 10 dialogs define `fields` as a function, so read `J.DLG` from the **running prototype** with Playwright and call `fields({})` where needed. Commit the generated schemas, together with the generator script.

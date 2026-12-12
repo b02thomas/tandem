@@ -1,0 +1,32 @@
+{
+  "name": "draft_message",
+  "title": "Compose",
+  "description": "Compose. Prototype dialog: compose. draft_message(channel, to, subject, body, project?)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "channel": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      },
+      "subject": {
+        "type": "string"
+      },
+      "body": {
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "channel",
+      "to",
+      "subject",
+      "body"
+    ],
+    "additionalProperties": false
+  }
+}

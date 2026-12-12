@@ -1,0 +1,28 @@
+{
+  "name": "create_file",
+  "title": "New note, skill or code file",
+  "description": "New note, skill or code file. Prototype dialog: note. create_file(project, path, type, content?)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "project": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "content": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "path",
+      "type"
+    ],
+    "additionalProperties": false
+  }
+}

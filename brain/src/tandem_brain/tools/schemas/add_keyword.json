@@ -1,0 +1,25 @@
+{
+  "name": "add_keyword",
+  "title": "Add triage keyword",
+  "description": "Add triage keyword. Prototype dialog: kw. add_keyword(project, keyword, weight)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "project": {
+        "type": "string"
+      },
+      "keyword": {
+        "type": "string"
+      },
+      "weight": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "keyword",
+      "weight"
+    ],
+    "additionalProperties": false
+  }
+}

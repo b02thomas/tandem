@@ -1,0 +1,33 @@
+{
+  "name": "add_food",
+  "title": "Add food",
+  "description": "Add food. Prototype dialog: food. add_food(name, kcal, protein, carbs, fat)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "kcal": {
+        "type": "number"
+      },
+      "protein": {
+        "type": "number"
+      },
+      "carbs": {
+        "type": "number"
+      },
+      "fat": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "name",
+      "kcal",
+      "protein",
+      "carbs",
+      "fat"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "add_account",
+  "title": "Add a Gmail account",
+  "description": "Add a Gmail account. Prototype dialog: account. add_account(app_id, label) → oauth",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "app_id": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "app_id",
+      "label"
+    ],
+    "additionalProperties": false
+  }
+}

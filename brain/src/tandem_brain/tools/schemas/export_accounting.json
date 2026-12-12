@@ -1,0 +1,21 @@
+{
+  "name": "export_accounting",
+  "title": "Export for accounting",
+  "description": "Export for accounting. Prototype dialog: fexport. export_accounting(period, format)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "period": {
+        "type": "string"
+      },
+      "format": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "period",
+      "format"
+    ],
+    "additionalProperties": false
+  }
+}

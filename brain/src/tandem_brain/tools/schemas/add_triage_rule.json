@@ -1,0 +1,29 @@
+{
+  "name": "add_triage_rule",
+  "title": "Triage rules",
+  "description": "Triage rules. Prototype dialog: rules. add_triage_rule(keyword, where, weight, route)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "keyword": {
+        "type": "string"
+      },
+      "where": {
+        "type": "string"
+      },
+      "weight": {
+        "type": "string"
+      },
+      "route": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "keyword",
+      "where",
+      "weight",
+      "route"
+    ],
+    "additionalProperties": false
+  }
+}

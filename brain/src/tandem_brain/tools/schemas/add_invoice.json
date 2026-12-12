@@ -1,0 +1,40 @@
+{
+  "name": "add_invoice",
+  "title": "Add invoice or receipt",
+  "description": "Add invoice or receipt. Prototype dialog: invoice. add_invoice(vendor, amount, date, due?, category, tax_deductible, file)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "vendor": {
+        "type": "string"
+      },
+      "amount": {
+        "type": "number"
+      },
+      "date": {
+        "type": "string"
+      },
+      "due": {
+        "type": "string"
+      },
+      "category": {
+        "type": "string"
+      },
+      "tax_deductible": {
+        "type": "boolean"
+      },
+      "file": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "vendor",
+      "amount",
+      "date",
+      "category",
+      "tax_deductible",
+      "file"
+    ],
+    "additionalProperties": false
+  }
+}

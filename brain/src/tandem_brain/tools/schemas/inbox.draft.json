@@ -1,0 +1,15 @@
+{
+  "name": "inbox.draft",
+  "title": "Save an inbox draft",
+  "description": "Save a draft on an existing inbox thread without sending it.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "thread_id": { "type": "string" },
+      "body": { "type": "string" },
+      "subject": { "type": "string" }
+    },
+    "required": ["thread_id", "body"],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "add_supplement",
+  "title": "Add supplement",
+  "description": "Add supplement. Prototype dialog: supp. add_supplement(name, dose, time)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "dose": {
+        "type": "string"
+      },
+      "time": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "dose",
+      "time"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "connect_app",
+  "title": "Connect an app",
+  "description": "Connect an app. Prototype dialog: connect. connect_app(app_id) → oauth",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "app_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "app_id"
+    ],
+    "additionalProperties": false
+  }
+}

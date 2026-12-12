@@ -15,6 +15,7 @@ from tandem_brain.senses import Senses, relay_commands
 from tandem_brain.server.app import create_app
 from tandem_brain.store import Store
 from tandem_brain.store.commands import store_commands
+from tandem_brain.tools.registry import create_registry
 
 
 def exit_when_parent_goes() -> None:
@@ -59,12 +60,13 @@ def main() -> None:
     log = logs.setup(config.log_file, [config.token])
     exit_when_parent_goes()
     store = Store(config.home / "Data" / "tandem.db")
+    tool_registry = create_registry(store)
     # Without a senses port (the brain started on its own) there is no one to relay sign-ins and keys to.
     senses = Senses(config) if config.senses_port else None
     hub = Hub(senses.auth_events) if senses else Hub()
     store.subscribe(lambda e: hub.publish("changed", e))
     commands = {**store_commands(store), **(relay_commands(senses) if senses else {})}
-    app = create_app(config, commands=commands, events=hub.stream, publish_event=hub.publish)
+    app = create_app(config, commands=commands, events=hub.stream, publish_event=hub.publish, tool_functions=tool_registry.functions)
     log.info("start port=%s home=%s", config.brain_port, config.home)
     # 127.0.0.1 only (CONTRACTS §1); uvicorn's own access log stays off so no request line is written twice.
     uvicorn.run(app, host="127.0.0.1", port=config.brain_port, log_config=None, access_log=False)

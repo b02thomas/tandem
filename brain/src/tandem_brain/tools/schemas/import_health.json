@@ -1,0 +1,28 @@
+{
+  "name": "import_health",
+  "title": "Import health data",
+  "description": "Import health data. Prototype dialog: himport. import_health(file, format, mapping)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "file": {
+        "type": "string"
+      },
+      "format": {
+        "type": "string"
+      },
+      "mapping": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "file",
+      "format",
+      "mapping"
+    ],
+    "additionalProperties": false
+  }
+}

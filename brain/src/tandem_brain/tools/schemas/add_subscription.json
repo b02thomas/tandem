@@ -1,0 +1,29 @@
+{
+  "name": "add_subscription",
+  "title": "Add subscription",
+  "description": "Add subscription. Prototype dialog: sub. add_subscription(name, price, cycle, next_renewal)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "price": {
+        "type": "number"
+      },
+      "cycle": {
+        "type": "string"
+      },
+      "next_renewal": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "price",
+      "cycle",
+      "next_renewal"
+    ],
+    "additionalProperties": false
+  }
+}

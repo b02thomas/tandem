@@ -1,0 +1,29 @@
+{
+  "name": "add_guardrail",
+  "title": "New recovery guardrail",
+  "description": "New recovery guardrail. Prototype dialog: guard. add_guardrail(metric, operator, value, action)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "metric": {
+        "type": "string"
+      },
+      "operator": {
+        "type": "string"
+      },
+      "value": {
+        "type": "string"
+      },
+      "action": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "metric",
+      "operator",
+      "value",
+      "action"
+    ],
+    "additionalProperties": false
+  }
+}

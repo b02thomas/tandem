@@ -1,0 +1,45 @@
+{
+  "name": "log_workout",
+  "title": "Add workout",
+  "description": "Add workout. Prototype dialog: workout. log_workout(day, sport, title, duration_min, exercises[] | distance_km, rpe?, done?)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "day": {
+        "type": "integer"
+      },
+      "sport": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "duration_min": {
+        "type": "number"
+      },
+      "exercises": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "distance_km": {
+        "type": "number"
+      },
+      "rpe": {
+        "type": "number"
+      },
+      "done": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "day",
+      "sport",
+      "title",
+      "duration_min"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "log_vitals",
+  "title": "Log vitals",
+  "description": "Log vitals. Prototype dialog: hvital. log_vitals(hrv_ms?, resting_hr?, steps?)",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "hrv_ms": {
+        "type": "number"
+      },
+      "resting_hr": {
+        "type": "number"
+      },
+      "steps": {
+        "type": "number"
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}

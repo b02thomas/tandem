@@ -58,7 +58,22 @@ def test_hello_lists_the_commands(client):
         reply = ws.receive_json()
     assert reply["id"] == 7 and reply["ok"] is True
     assert reply["result"]["version"]
-    assert reply["result"]["commands"] == ["cards.get", "echo.say", "hello"]
+    assert reply["result"]["commands"] == ["agents.list", "cards.get", "echo.say", "hello"]
+
+
+def test_agents_list_reads_the_workspace_snapshot(tmp_path):
+    harness = tmp_path / "Harnesses" / "deepagents"
+    harness.mkdir(parents=True)
+    (harness / "HARNESS.toml").write_text('name = "Deepagents"\ncommand = "python"\nargs = []\n')
+    agent = tmp_path / "Agents" / "helper"
+    agent.mkdir(parents=True)
+    (agent / "AGENT.md").write_text("---\nname: Helper\nharness: deepagents\n---\nRead only.\n")
+    config = Config(token=TOKEN, home=tmp_path, brain_port=0, senses_port=0)
+    with TestClient(create_app(config)) as c, c.websocket_connect("/bridge") as ws:
+        ws.send_json({"token": TOKEN})
+        ws.send_json({"id": 1, "cmd": "agents.list", "args": {}})
+        reply = ws.receive_json()
+    assert reply == {"id": 1, "ok": True, "result": {"agents": [{"id": "helper", "path": str(agent / "AGENT.md"), "warnings": [], "name": "Helper", "harness": "deepagents", "instructions": "Read only."}]}}
 
 
 def test_commands_answer_with_their_id_and_unknown_ones_fail(client):

@@ -1,0 +1,20 @@
+{
+  "name": "save_week_template",
+  "title": "Save week as template",
+  "description": "Save week as template. Prototype dialog: template. save_week_template(name, week=\"2026-W50\")",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "week": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  }
+}

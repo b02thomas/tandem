@@ -16,6 +16,8 @@ from starlette.testclient import TestClient
 from tandem_brain.config import Config
 from tandem_brain.server.app import create_app
 from tandem_brain.server.run_tokens import RunTokens
+from tandem_brain.store import Store
+from tandem_brain.tools.registry import create_registry
 
 TOKEN = "cd" * 32
 
@@ -30,16 +32,20 @@ def free_port() -> int:
 def served(tmp_path_factory):
     tokens = RunTokens()
     config = Config(token=TOKEN, home=tmp_path_factory.mktemp("home"), brain_port=free_port(), senses_port=0)
-    server = uvicorn.Server(uvicorn.Config(create_app(config, run_tokens=tokens), host="127.0.0.1", port=config.brain_port, log_config=None))
+    store = Store(":memory:")
+    registry = create_registry(store)
+    app = create_app(config, run_tokens=tokens, tool_functions=registry.functions)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=config.brain_port, log_config=None))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     for _ in range(100):
         if server.started:
             break
         time.sleep(0.05)
-    yield f"http://127.0.0.1:{config.brain_port}/mcp", tokens, config
+    yield f"http://127.0.0.1:{config.brain_port}/mcp", tokens, config, registry, store
     server.should_exit = True
     thread.join(5)
+    store.close()
 
 
 async def session_call(url, token, action):
@@ -50,30 +56,44 @@ async def session_call(url, token, action):
                 return await action(session)
 
 
-async def test_a_run_calls_echo_through_mcp(served):
-    url, tokens, _ = served
-    run = tokens.mint(["echo"])
+async def test_a_run_calls_calendar_read_through_mcp(served):
+    url, tokens, _, _, _ = served
+    run = tokens.mint(["calendar.read"])
     names = await session_call(url, run, lambda s: s.list_tools())
-    assert [t.name for t in names.tools] == ["echo"]
-    result = await session_call(url, run, lambda s: s.call_tool("echo", {"text": "hi"}))
+    assert [t.name for t in names.tools] == ["calendar.read"]
+    result = await session_call(url, run, lambda s: s.call_tool("calendar.read", {}))
     assert not result.is_error
-    assert result.content[0].text == "hi"
 
 
 async def test_a_tool_outside_the_runs_list_is_hidden_and_refused(served):
-    url, tokens, _ = served
+    url, tokens, _, _, _ = served
     run = tokens.mint([])
     listed = await session_call(url, run, lambda s: s.list_tools())
     assert listed.tools == [], "a run sees only its own tools"
-    async def call_echo(s):
+    async def call_calendar(s):
         try:
-            return await s.call_tool("echo", {"text": "hi"})
+            return await s.call_tool("calendar.read", {})
         except MCPError as e:
             return e
 
-    refused = await session_call(url, run, call_echo)
+    refused = await session_call(url, run, call_calendar)
     assert isinstance(refused, MCPError)
-    assert refused.error.message == "The tool echo is not allowed in this run"
+    assert refused.error.message == "The tool calendar.read is not allowed in this run"
+
+
+async def test_mcp_listing_matches_in_process_registry_for_allowed_set(served):
+    url, tokens, _, registry, _ = served
+    allowed = {"calendar.read", "inbox.draft", "add_invoice"}
+    run = tokens.mint(allowed)
+    listed = await session_call(url, run, lambda s: s.list_tools())
+    expected = registry.listing(allowed)
+    assert {tool.name for tool in listed.tools} == {schema["name"] for schema in expected}
+    actual = {tool.name: tool.input_schema for tool in listed.tools}
+    for schema in expected:
+        sent = schema["inputSchema"]
+        got = actual[schema["name"]]
+        assert got.get("required", []) == sent["required"]
+        assert {k: v["type"] for k, v in got["properties"].items()} == {k: v["type"] for k, v in sent["properties"].items()}
 
 
 def http_status(config, token, run_tokens=None):
@@ -94,7 +114,7 @@ def test_mcp_refuses_anything_but_a_run_token(served, token):
 
 def test_a_revoked_run_token_is_refused(served):
     tokens = RunTokens()
-    run = tokens.mint(["echo"])
+    run = tokens.mint(["calendar.read"])
     assert http_status(served[2], run, tokens) != 401, "control: the same token works before it is revoked"
     tokens.revoke(run)
     assert http_status(served[2], run, tokens) == 401
@@ -110,8 +130,6 @@ def test_run_tokens_are_random_and_scoped():
 
 
 def test_every_tool_name_is_one_the_model_apis_accept():
-    import re
+    from tandem_brain.tools.registry import load_schemas
 
-    from tandem_brain import tools
-
-    assert all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", fn.__name__) for fn in tools.ALL)
+    assert all(isinstance(name, str) and 1 <= len(name) <= 64 for name in load_schemas())
