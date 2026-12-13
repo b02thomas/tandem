@@ -28,6 +28,13 @@ def doctor():
         sys.exit("Cannot establish exclusive use of Tandem. Quit any running copy.")
     if output("osascript", "-e", 'tell application "System Events" to get UI elements enabled') != "true":
         sys.exit("Accessibility unavailable")
+    if sys.argv[1:] != ["doctor"] and output("swift", "-e", """
+import Foundation
+import CoreGraphics
+let session: NSDictionary? = CGSessionCopyCurrentDictionary()
+print(session?["CGSSessionScreenIsLocked"] as? Bool == true)
+""") == "true":
+        sys.exit("Native drive blocked by the locked macOS session. Unlock before capturing.")
     for path in (ROOT / "ui").rglob("*"):
         rel = path.relative_to(ROOT / "ui")
         if rel.parts[0] in ("node_modules", "test", "test-results", "overlay", "onboarding-legacy"):
@@ -46,30 +53,40 @@ def sidebar(path):
                            input=crop, stderr=sp.DEVNULL).decode().casefold()
 
 
-def drive(app, home, evidence):
+def drive(app, home, evidence, onboarding):
     deadline = time.monotonic() + 40
     while not (home / "Data/tandem.db").exists():
         if app.poll() is not None or time.monotonic() > deadline:
             raise RuntimeError("The app did not create its scratch Store")
         time.sleep(.2)
+    # The brain can create the Store before the shell registers its shortcuts.
+    time.sleep(3)
     if output("pgrep", "-ix", "tandem") != str(app.pid):
         raise RuntimeError("Unexpected Tandem process before shortcut")
-    output("osascript", "-e", 'tell application "System Events" to key code 38 using {control down, option down}')
-    time.sleep(2)
-    # A fresh workspace opens at 1440 x 900 logical points. Ignore the transparent overlay.
+    if not onboarding:
+        output("osascript", "-e", 'tell application "System Events" to key code 38 using {control down, option down}')
+    time.sleep(3)
+    # Use the workspace minimum size. macOS can resize the default frame to fit the display.
     swift = """
 import CoreGraphics
 for w in CGWindowListCopyWindowInfo(.optionOnScreenOnly,kCGNullWindowID) as! [[String:Any]]
 where w["kCGWindowOwnerPID"] as? Int == PID {
     let size = w["kCGWindowBounds"] as! [String:Any]
-    if size["Width"] as? Int == 1440 && size["Height"] as? Int == 900 {
+    if w["kCGWindowLayer"] as? Int == 0 && (size["Width"] as! Int) >= 900 && (size["Height"] as! Int) >= 600 {
         print(w["kCGWindowNumber"]!)
     }
 }
 """
     window = output("swift", "-e", swift.replace("PID {", f"{app.pid} {{"))
     if not window.isdigit():
-        raise RuntimeError("Expected one 1440x900 workspace from this launch")
+        raise RuntimeError("Expected one workspace at least 900x600 from this launch")
+    if onboarding:
+        path = evidence / "welcome.png"
+        output("screencapture", "-x", "-o", "-l", window, path)
+        text = output("tesseract", path, "stdout", "--psm", "11").casefold()
+        if "tandem" not in text or "your name" not in text:
+            raise RuntimeError(f"Expected first-run Welcome screen. Inspect {path}")
+        return {}
     agent = home / "Agents/fitness-coach"
     timings = {}
     for state in ("before", "added", "removed"):
@@ -99,25 +116,28 @@ def main():
     doctor()
     if sys.argv[1:] == ["doctor"]:
         return
-    if sys.argv[1:] != ["agents"]:
-        sys.exit("Usage: native.py doctor | agents")
+    onboarding = sys.argv[1:] == ["onboarding"]
+    if not onboarding and sys.argv[1:] != ["agents"]:
+        sys.exit("Usage: native.py doctor | agents | onboarding")
     base = ROOT / ".code-guardian-evidence/verify-tandem"
     base.mkdir(parents=True, exist_ok=True)
     evidence = Path(tempfile.mkdtemp(prefix="native-", dir=base))
     print(evidence, flush=True)
-    report = {"head": output("git", "rev-parse", "HEAD"), "dirty": bool(output("git", "status", "--porcelain")),
+    report = {"feature": sys.argv[1], "head": output("git", "rev-parse", "HEAD"), "dirty": bool(output("git", "status", "--porcelain")),
               "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "result": "FAIL"}
     try:
         with tempfile.TemporaryDirectory(prefix="tandem-proof-") as scratch:
             home = Path(scratch) / "Tandem"
             shutil.copytree(ROOT / "templates/workspace", home)
             (home / "Data").mkdir(exist_ok=True)
-            (home / "Data/settings.json").write_text('{"onboarded":true,"setupVersion":2,"voice":false}')
+            if not onboarding:
+                (home / "_config/owner.md").write_text("# Owner\nName: Tandem Proof\n")
+                (home / "Data/settings.json").write_text('{"onboarded":true,"setupVersion":2,"voice":false}')
             env = {k: v for k, v in os.environ.items() if not k.startswith("TANDEM_")}
             env["TANDEM_DATA_DIR"] = scratch
             app = sp.Popen([APP], env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
             try:
-                report["capture_ms"] = drive(app, home, evidence)
+                report["capture_ms"] = drive(app, home, evidence, onboarding)
             finally:
                 app.terminate()
                 app.wait(timeout=15)

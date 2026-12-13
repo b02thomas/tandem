@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Welcome to Tandem</title>
+<link rel="stylesheet" href="onboarding.css">
+</head>
+<body>
+
+<div class="win">
+  <aside class="stage">
+    <div class="brand"><span id="logo"></span><span class="pn">Tandem</span><small>· setup</small></div>
+    <div class="orbwrap" id="orbwrap" data-size="Default"><div class="quip" id="quip" aria-live="polite"></div><canvas id="globe" aria-hidden="true"></canvas><svg class="cursor" width="22" height="26" viewBox="0 0 22 26" aria-hidden="true"><path d="M2 2v19l5-4.6 3.3 7.6 3.4-1.4-3.2-7.4H17z" fill="#fff" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/></svg><span class="floor"></span><span class="sz-cap" id="szcap"></span></div>
+    <ol class="steps" id="steps" aria-label="Setup steps"></ol>
+    <div class="time" id="time"></div>
+  </aside>
+  <main class="panel">
+    <div class="scroll" id="scroll"><div class="body" id="body"><p class="lead" role="status">Connecting to Tandem…</p></div></div>
+    <footer class="nav">
+      <p class="error" id="onboarding-error" role="alert" hidden></p>
+      <button class="btn t" type="button" id="back">Back</button>
+      <span class="sp"></span>
+      <button class="btn t" type="button" id="skip" hidden>Skip for now</button>
+      <button class="btn p" type="button" id="next">Continue</button>
+    </footer>
+  </main>
+</div>
+<script type="module" src="onboarding.js"></script>
+</body>
+</html>

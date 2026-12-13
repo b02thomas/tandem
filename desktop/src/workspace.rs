@@ -67,6 +67,16 @@ fn save_place(p: &Place) {
     let _ = std::fs::write(path, p.to_json().to_string());
 }
 
+fn onboarding_pending(root: &std::path::Path) -> bool {
+    let owner = root.join("_config").join("owner.md");
+    match std::fs::read_to_string(owner) {
+        Ok(text) => !text.lines().any(|line| {
+            line.trim_start().strip_prefix("Name:").is_some_and(|name| !name.trim().is_empty())
+        }),
+        Err(_) => true,
+    }
+}
+
 fn screens(app: &AppHandle) -> Vec<Place> {
     app.available_monitors()
         .unwrap_or_default()
@@ -112,7 +122,12 @@ pub(crate) fn show(app: &AppHandle) {
         crate::activate_window(app, WORKSPACE_LABEL);
         return;
     }
-    let mut b = WebviewWindowBuilder::new(app, WORKSPACE_LABEL, WebviewUrl::App("workspace/index.html".into()))
+    let url = crate::data_base()
+        .map(|base| crate::data_root(&base))
+        .filter(|root| onboarding_pending(root))
+        .map(|_| "workspace/onboarding/index.html")
+        .unwrap_or("workspace/index.html");
+    let mut b = WebviewWindowBuilder::new(app, WORKSPACE_LABEL, WebviewUrl::App(url.into()))
         .title("Tandem")
         .inner_size(1440.0, 900.0)
         .min_inner_size(900.0, 600.0)
@@ -203,5 +218,19 @@ mod tests {
         let p = Place { x: -12, y: 40, w: 1440, h: 900 };
         assert_eq!(Place::from_json(&serde_json::from_str(&p.to_json().to_string()).unwrap()), Some(p));
         assert_eq!(Place::from_json(&json!({ "x": 1, "y": 2, "w": -5, "h": 3 })), None, "a broken file is ignored");
+    }
+
+    #[test]
+    fn first_run_waits_for_owner_details() {
+        let root = std::env::temp_dir().join(format!("tandem-onboarding-{}", std::process::id()));
+        let owner = root.join("_config").join("owner.md");
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(onboarding_pending(&root));
+        std::fs::create_dir_all(owner.parent().unwrap()).unwrap();
+        std::fs::write(&owner, "# Owner\n\nAdd the name and details that agents need.\n").unwrap();
+        assert!(onboarding_pending(&root), "the template placeholder is not a completed setup");
+        std::fs::write(&owner, "# Owner\n\nName: Benedikt\n").unwrap();
+        assert!(!onboarding_pending(&root));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

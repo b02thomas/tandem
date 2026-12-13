@@ -3082,7 +3082,14 @@ async function onGuide(m) {
   else if (m.type === 'ob_brain') obBrain(m);
   else if (m.type === 'ob_lite') { config.lite = !!m.on; saveConfig(); agentStale = true; menu(); obState(); }
   else if (m.type === 'ob_autolisten') { config.autoListen = !!m.on; saveConfig(); menu(); obState(); }
-  else if (m.type === 'ob_wake' && WAKE_OK) { config.wakeWord = !!m.on; saveConfig(); agentStale = true; voiceConfig(); menu(); obState(); }
+  else if (m.type === 'ob_wake' && WAKE_OK) {
+    if (typeof m.name === 'string') {
+      const wake = cleanWakeName(m.name);
+      if (!wake.ok) return panelNote(wake.why, true);
+      config.wakeName = wake.name;
+    }
+    config.wakeWord = !!m.on; saveConfig(); agentStale = true; voiceConfig(); menu(); obState();
+  }
   else if (m.type === 'ob_voice_model') getVoiceModel();
   else if (m.type === 'ob_look') setLook(m.look);
   else if (m.type === 'ob_size' && SIZES.some(([s]) => s === m.size)) { config.size = m.size; saveConfig(); ui({ kind: 'size', size: config.size }); menu(); }

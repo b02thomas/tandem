@@ -61,6 +61,9 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       changed('setting', Object.keys(values).join(','));
       return { ...SETTINGS, ...saved };
     },
+    'memory.note': () => ({ id: uid() }),
+    'workspace.create': ({ name, projects, existing }) => ({ root: existing || `~/Desktop/${name.trim().split(/\s+/)[0]}/Projekte`, projects }),
+    'onboarding.finish': () => ({ completed: true }),
     'agents.create': ({ name, role, color }) => {
       if (!name?.trim() || !role?.trim()) fail('bad_args', 'Enter an agent name and role');
       return insert('agent', { name, role, color, harness: 'deepagents' }, 'you');
@@ -102,15 +105,15 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     },
     // Prepared cards (CONTRACTS §9). Send parks the card as `pending` for the undo window, then the parked run
     // "resumes": the card's own effects are applied (the brain's connectors do this) and it ends `done`.
-    'cards.decide': ({ id, decision, draft }) => {
+    'cards.decide': ({ id, decision, draft, edits }) => {
       const c = card(id, ['open']);
       if (decision === 'dismiss') return setCard(c, { status: 'dismissed' });
       if (decision !== 'send') fail('bad_args', `Unknown decision ${decision}`);
       pending.set(id, setTimeout(() => finish(id), undo));
-      return setCard(c, { status: 'pending', sent_draft: draft ?? c.draft ?? null });
+      return setCard(c, { status: 'pending', sent_draft: edits?.draft ?? draft ?? c.draft ?? null });
     },
     'cards.undo': ({ id }) => {
-      const c = card(id, ['pending', 'dismissed']);
+      const c = card(id, ['pending']);
       clearTimeout(pending.get(id));
       pending.delete(id);
       return setCard(c, { status: 'open' });

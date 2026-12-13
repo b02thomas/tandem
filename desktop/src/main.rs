@@ -1841,6 +1841,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
                 to_onboarding(app, m);
             }
         }
+        Some("onboarding") if msg.get("mode").is_none() => workspace::show(app),
         Some("onboarding") => open_onboarding(app, msg.get("mode").and_then(Value::as_str)),
         Some("keybinds") => {
             for (slot, which) in [(0usize, "summon"), (1, "snap"), (2, "list")] {

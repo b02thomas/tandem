@@ -32,6 +32,7 @@ from tandem_brain.store import Store
 from tandem_brain.store.commands import store_commands
 from tandem_brain.tools.registry import create_registry
 from tandem_brain.workspace import load as load_workspace
+from tandem_brain.workspace.onboarding import workspace_commands
 
 
 @dataclass
@@ -229,6 +230,8 @@ def main() -> None:
     commands = {**store_commands(store), **(relay_commands(senses) if senses else {}), **_model_commands(config.home, senses)}
     modules = compose_modules(config, store, hub, senses=senses)
     commands.update(detection_commands(config.home, senses, hub.publish))
+    commands.update(workspace_commands(config.home, store))
+    commands["memory.note"] = lambda args: {"id": modules.memory.note(args.get("text", ""), args.get("source", ""))}
     commands.update(modules.chat.commands())
     commands.update(_card_commands(modules.cards))
     commands.update(_run_commands(modules.harness))
