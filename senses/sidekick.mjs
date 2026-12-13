@@ -68,6 +68,7 @@ import { chatRoute } from './gateway.mjs';
 import { checkHarnessInstall, ASK as INSTALL_ASK } from './safety.mjs';
 import { harnessProbes, probeRoute } from './harness.mjs';
 import { authRoutes } from './authapi.mjs';
+import { composioRoutes } from './composio.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
 import { detailsText, explain } from './errors.mjs';
@@ -3337,6 +3338,7 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
       'GET /v1/models': async () => ({ object: 'list', data: await modelsNow() }),
       ...brainMcpRoutes({ mcp }),
       'POST /v1/chat/completions': chatRoute({ models: modelsNow, credentials: credsFor, stream: ggStream, log: logLine }),
+      ...composioRoutes(secrets),
       ...authRoutes({
         state: async () => { await refreshAuth({ cached: true }); return { providers: providerRows(), subs: modelSubscriptions(), ...signInState() }; },
         oauthProviders: () => Object.keys(OAUTH),

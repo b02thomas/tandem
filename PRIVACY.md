@@ -13,6 +13,11 @@ data Tandem handles and where it goes.
 
 ## What leaves your computer, and where it goes
 
+**Gmail inbox previews** use Composio when you choose Sync to Inbox for a linked account.
+Composio holds the Google authorization and processes the mailbox data. Tandem sends a random installation ID,
+the connected account ID and inbox query to Composio. It stores sender, subject, snippet, time, unread status
+and identifiers locally. Hiding Gmail in Inbox does not clear saved previews. This connector cannot send mail.
+
 **The AI provider you sign in to** (Anthropic via Claude Code, OpenAI/ChatGPT, or a provider you add with an API
 key) receives:
 

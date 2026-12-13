@@ -119,6 +119,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       return setCard(c, { status: 'open' });
     },
     'cards.note': ({ id, reason }) => setCard(card(id), { reason }),
+    'gmail.sync': () => fail('not_connected', 'Gmail requires a linked account'),
     'cards.snooze': ({ id, until }) => setCard(card(id, ['open']), { status: 'snoozed', snooze_until: until }),
     'cards.reopen': ({ id }) => setCard(card(id, ['snoozed']), { status: 'open', snooze_until: null }),
     ...modelsHandlers({ emit, fail }),

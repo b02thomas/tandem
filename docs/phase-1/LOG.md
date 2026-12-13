@@ -145,3 +145,10 @@ M1–4 review · Kept the migration checks and legal attribution. M3 tests cover
 - T8.16–19 · ./scripts/build.sh produced desktop/target/release/bundle/macos/Tandem.app (288.84 MiB) and desktop/target/release/bundle/dmg/Tandem_0.2.12_aarch64.dmg (96.62 MiB). DMG SHA-256 9a531982e9806b7a1b3ded55f0f94f6d76d7fd8a70d250ea50fddf76c7ec495a.
 - hdiutil verify passed. Mounted read-only, copied with ditto to scratch, detached and verified the ad hoc signature using codesign --verify --deep --strict. The main executable matched the build. With PATH=/usr/bin:/bin, release.py confirmed a main agent, migrated Store and listening bundled Python in 6306 ms from the build and 7112 ms from the DMG copy.
 - From ui, node test/live.mjs --bundled passed without pre-copying workspace templates. The packaged brain supplied the main agent and built-in harnesses before AI setup. The development brain also passed npm run test:live on empty and seeded stores. These browser checks use simulated Tauri and Senses.
+
+## Gmail · T8.13 · 2026-12-13
+
+- BLOCKED: needs Composio API key and Google account authorization for a live test. No account was connected and no mail was sent. The running 0.2.12 app predates these source changes.
+- FACT CHANGED: the [execute tool endpoint](https://docs.composio.dev/reference/api-reference/tools/postToolsExecuteByToolSlug) is v3.1. The [Gmail toolkit](https://docs.composio.dev/toolkits/gmail) was pinned to 20261208_00. Only GMAIL_FETCH_EMAILS is allowed.
+- Read-only preview sync uses INBOX pages and a per-account message ID watermark. Local tests use synthetic responses. The initial fetch records the newest preview per thread. It does not mirror later label changes, deletes, attachments or full bodies. The live response shape and account lifecycle still need verification.
+- Native Connected Apps guards the prototype sign-in. Test with node test/live.mjs --fresh from ui for the synthetic enabled account, real brain, Store and Inbox. OAuth linking, disconnect, approval grants and live delivery remain open.

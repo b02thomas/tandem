@@ -17,6 +17,7 @@ import uvicorn
 
 from tandem_brain import config as config_mod
 from tandem_brain import harness, logs
+from tandem_brain.connectors.composio import gmail_commands
 from tandem_brain.events import Hub
 from tandem_brain.harness.detection import detection_commands
 from tandem_brain.models import Models
@@ -232,6 +233,8 @@ def main() -> None:
     store.subscribe(lambda e: hub.publish("changed", e))
     commands = {**store_commands(store), **(relay_commands(senses) if senses else {}), **_model_commands(config.home, senses)}
     modules = compose_modules(config, store, hub, senses=senses)
+    if senses:
+        commands.update(gmail_commands(store, senses))
     commands.update(detection_commands(config.home, senses, hub.publish))
     commands.update(workspace_commands(config.home, store))
     commands["memory.note"] = lambda args: {"id": modules.memory.note(args.get("text", ""), args.get("source", ""))}

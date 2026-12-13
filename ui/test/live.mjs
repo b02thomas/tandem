@@ -35,6 +35,7 @@ try {
       return;
     }
     const replies = {
+      '/composio/execute': { messages: [{ messageId: 'm1', threadId: 't1', subject: 'Proof agenda', sender: 'Pat', snippet: 'Monday meeting', labelIds: ['UNREAD'] }] },
       '/auth/state': { subs: [] }, '/keys/list': [], '/models/local': [],
       '/v1/models': { data: [{ id: 'proof:local' }] },
       '/harness/probe?name=codex': { installed: false },
@@ -94,6 +95,24 @@ try {
       assert.deepEqual(errors, [], route);
     }
     console.log('PASS all 12 routes on an empty Store');
+    if (!bundled) {
+      await page.goto(url + 'apps');
+      await page.click('.page-h [data-dlg="connect"]');
+      await expect(page.locator('#dlg')).toContainText('Gmail sign-in is unavailable');
+      await page.click('[data-act="dlg-ok"]');
+      await page.evaluate(async () => {
+        const { apply } = await import('/brain.js');
+        await apply({ entity: 'connection', op: 'insert', data: { id: 'gmail', access: 'read',
+          accts: [{ n: 'Work', d: 'Fixture', on: true, connectedAccountId: 'ca_work' }] } });
+      });
+      await page.reload();
+      await page.click('[data-act="gmail-sync"]');
+      await expect(page.getByText('Gmail synced', { exact: true })).toBeVisible();
+      await page.goto(url + 'inbox');
+      await page.click('[data-act="ib-tab"][data-v="all"]');
+      await expect(page.locator('.ilist-b')).toContainText('Proof agenda');
+      console.log('PASS read-only Gmail fixture via Connected Apps, Store and Inbox');
+    }
     await page.goto(url + 'health');
     await page.click('#stage [data-dlg="weight"]');
     await page.fill('#dlg [data-k="kg"]', '71');

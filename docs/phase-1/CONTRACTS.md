@@ -46,7 +46,8 @@ Wire format: JSON text frames.
 ← {"event": "changed", "data": {"entity": "card", "id": "c1", "by": "you"}}
 ```
 
-- **Commands** are namespaced by module: `store.*`, `chat.*`, `cards.*`, `agents.*`, `runs.*`, `memory.*`, `models.*`, `auth.*`, `keys.*`, `harness.*`, `settings.*`, `workspace.*`, `onboarding.*`.
+- **Commands** are namespaced by module: `store.*`, `chat.*`, `cards.*`, `agents.*`, `runs.*`, `memory.*`, `models.*`, `auth.*`, `keys.*`, `harness.*`, `settings.*`, `workspace.*`, `onboarding.*`, `gmail.*`.
+  - `gmail.sync {account}` accepts an enabled Gmail connection's `connectedAccountId`. It returns `{changed}` and updates the thread index. Google authorization and sending remain separate.
   - The full list is whatever the UI calls. Every `request()` in `ui/` must exist in both adapters; `ui/test/contract.test.mjs` checks this by scanning `ui/` for `request('`.
   - The brain forwards `models.*`, `auth.*` and `keys.*` to senses (§3).
 - **Events:**
