@@ -19,10 +19,11 @@ const line = (vals) => { const w = 460, h = 120, mn = Math.min(...vals) - .2, mx
 const bedPlot = (vals) => { const w = 460, h = 110, lo = 22.5, hi = 25.5, y = (v) => (v - lo) / (hi - lo) * h; return `<svg viewBox="0 0 ${w} ${h + 18}" style="width:100%;height:auto"><rect x="0" y="${y(22.75)}" width="${w}" height="${y(23.75) - y(22.75)}" fill="var(--green)" opacity=".12"/><text x="4" y="${y(22.75) + 11}" font-size="9.5" fill="var(--green)">target 23:15 ± 30 min</text>${vals.map((v, i) => { const x = i / (vals.length - 1) * (w - 40) + 20, ok = v >= 22.75 && v <= 23.75; return `<circle cx="${x}" cy="${y(v)}" r="6" fill="${ok ? 'var(--green)' : 'var(--amber)'}"/><text x="${x}" y="${h + 14}" text-anchor="middle" font-size="10" fill="var(--muted)">${J.health.sleepDays[i]}</text>`; }).join('')}</svg>`; };
 J.page('health', {
   title: 'Health & Sleep', icon: 'heart', sub: () => J.health.watch ? 'Apple Watch via Apple Health · synced 14:02 · stored locally' : 'No watch connected · manual entry and file import',
-  badge: () => ({ v: '84%' }),
-  actions: () => `<div class="seg sm"><button class="${J.health.watch ? 'on' : ''}" data-act="h-mode" data-v="1">${ic('activity', 12)}Watch</button><button class="${J.health.watch ? '' : 'on'}" data-act="h-mode" data-v="0">${ic('pencil', 12)}Manual</button></div><button class="btn sm" data-dlg="himport">${ic('upload', 13)}Import</button><button class="btn sm p" data-dlg="weight">${ic('scale', 13)}Log weight</button>`,
+  badge: () => J.health.sleep7?.length ? ({ v: '84%' }) : null,
+  actions: () => !J.health.sleep7?.length ? '' : `<div class="seg sm"><button class="${J.health.watch ? 'on' : ''}" data-act="h-mode" data-v="1">${ic('activity', 12)}Watch</button><button class="${J.health.watch ? '' : 'on'}" data-act="h-mode" data-v="0">${ic('pencil', 12)}Manual</button></div><button class="btn sm" data-dlg="himport">${ic('upload', 13)}Import</button><button class="btn sm p" data-dlg="weight">${ic('scale', 13)}Log weight</button>`,
   askPh: 'e.g. “how did I sleep this week?” or “log 2 glasses of water”',
   render() {
+    if (!J.health.sleep7?.length) return `<div class="card"><h3>Health log</h3><p class="small sub">${J.health.weight?.length ? 'Latest weight · ' + J.num(J.health.weight.at(-1), 1) + ' kg' : 'No measurements yet'}</p><button class="btn p" data-dlg="weight">Log weight</button></div>`;
     const H = J.health, man = !H.watch, last = H.sleep7[6];
     J.setCtx({ activeView: 'health', selection: null, readiness: 84, sleepH: last, weight7d: +H.avg7().toFixed(1) });
     const streak = (() => { let s = 0; for (let i = H.bed7.length - 1; i >= 0 && H.bed7[i] >= 22.75 && H.bed7[i] <= 23.75; i--) s++; return s; })();
@@ -64,7 +65,25 @@ J.act['h-water'] = async (el) => { await health({ water: Math.max(0, Math.min(J.
 J.act['h-supp'] = async (el) => { const s = read('supplement')[+el.dataset.i]; await apply({ entity: 'supplement', op: 'update', id: s.id, data: { on: !s.on } }); J.refresh(); };
 J.act['h-mood'] = async (el) => { await health({ mood: +el.dataset.v }); J.refresh(); };
 J.act['h-guard'] = async (el) => { const g = J.health.guards[+el.dataset.i]; await apply({ entity: 'guardrail', op: 'update', id: g.id, data: { on: !g.on } }); J.refresh(); };
-J.dlg('weight', { page: 'health', title: 'Log weight', sub: 'Morning weight works best. The 7-day average updates your calorie target.', tool: 'log_weight(kg, date)', fields: [{ type: 'row', items: [{ k: 'kg', label: 'kg', type: 'number', step: '0.1', val: 78.2 }, { k: 'date', label: 'Date', type: 'date', val: '2026-12-09' }] }], live: (v) => { const a = [...J.health.weight.slice(-6), +v.kg || 0]; const avg = a.reduce((x, y) => x + y, 0) / 7; return `New 7-day average <b>${J.num(avg, 2)} kg</b> → target ${J.num(Math.round((10 * avg + 6.25 * J.fit.profile.h - 5 * J.fit.profile.age + 5) * J.fit.profile.act - 400))} kcal <span class="det">${ic('check', 10, 2.6)}code</span>`; }, async ok(v) { await health({ weight: [...J.health.weight.slice(1), +v.kg] }); J.refresh(); J.toast({ kind: 'ok', title: 'Weight logged', body: `${v.kg} kg · 7-day avg ${J.num(J.health.avg7(), 1)} kg` }); } });
+J.dlg('weight', {
+  page: 'health', title: 'Log weight', sub: 'Your latest seven entries determine the average.', tool: 'log_weight(kg, date)',
+  fields: () => [{ k: 'kg', label: 'kg', type: 'number', step: '0.1', val: J.health.weight?.at(-1) ?? '' }],
+  live: (v) => {
+    if (!(+v.kg > 0)) return 'Enter a weight in kilograms.';
+    const entries = [...(J.health.weight || []).slice(-6), +v.kg];
+    return `New average <b>${J.num(entries.reduce((x, y) => x + y, 0) / entries.length, 2)} kg</b>`;
+  },
+  async ok(v) {
+    if (!(+v.kg > 0)) return false;
+    if (J.health.weight) await health({ weight: [...J.health.weight.slice(-6), +v.kg] });
+    else await apply({ entity: 'health', op: 'insert', data: {
+      id: 'today', watch: false, sleep7: [], sleepDays: [], stages: [], bed7: [],
+      weight: [+v.kg], water: 0, waterGoal: 0, steps: 0, mood: 0,
+    } });
+    J.refresh();
+    J.toast({ kind: 'ok', title: 'Weight logged', body: `${v.kg} kg · avg ${J.num(J.health.avg7(), 1)} kg` });
+  },
+});
 J.dlg('supp', { page: 'health', title: 'Add supplement', tool: 'add_supplement(name, dose, time)', fields: [{ k: 'n', label: 'Name', ph: 'e.g. Zink' }, { type: 'row', items: [{ k: 'd', label: 'Dose', ph: '25 mg' }, { k: 't', label: 'Time', type: 'select', opts: ['Morning', 'Midday', 'Evening'] }] }], ok(v) { if (!v.n) return false; apply({ entity: 'supplement', op: 'insert', data: { name: `${v.n} ${v.d}`.trim(), on: false } }).then(J.refresh); } });
 J.dlg('hsleep', { page: 'health', title: 'Log sleep', tool: 'log_sleep(bedtime, wake_time, quality_1_5)', fields: [{ type: 'row', items: [{ k: 'b', label: 'Bedtime', type: 'time', val: '23:15' }, { k: 'w', label: 'Wake', type: 'time', val: '07:00' }] }, { k: 'q', label: 'Quality', type: 'seg', opts: ['1', '2', '3', '4', '5'], val: '4' }], live: (v) => { const [bh, bm] = (v.b || '0:0').split(':').map(Number), [wh, wm] = (v.w || '0:0').split(':').map(Number); let m = (wh * 60 + wm) - (bh * 60 + bm); if (m < 0) m += 1440; return `Time in bed <b>${J.mins(m)}</b>`; }, ok() { J.toast({ kind: 'ok', title: 'Sleep logged' }); } });
 J.dlg('hvital', { page: 'health', title: 'Log vitals', tool: 'log_vitals(hrv_ms?, resting_hr?, steps?)', fields: [{ type: 'row', items: [{ k: 'hrv', label: 'HRV ms', type: 'number' }, { k: 'rhr', label: 'Resting HR', type: 'number' }, { k: 'steps', label: 'Steps', type: 'number' }] }], ok() { J.toast({ kind: 'ok', title: 'Vitals logged' }); } });

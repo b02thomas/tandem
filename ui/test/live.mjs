@@ -1,18 +1,20 @@
-// Run from ui with node test/live.mjs. Only the desktop shell's bridge_info is supplied by the test.
+// Run from ui with node test/live.mjs. The shell and Senses are fixtures. The brain, WebSocket and workspace files are real.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, expect } from '@playwright/test';
+import { createServer as httpServer } from 'node:http';
+import { workspaceCommands } from './contract.test.mjs';
 import { serve } from './serve.mjs';
 
 const home = await mkdtemp(join(tmpdir(), 'tandem-live-'));
 const cli = '../brain/.venv/bin/tandem-brain';
 const errors = [];
-let brain, server, browser;
+let brain, server, browser, senses;
 try {
   await cp('../templates/workspace', home, { recursive: true });
   const socket = createServer().listen(0, '127.0.0.1');
@@ -22,46 +24,140 @@ try {
   await once(socket, 'close');
   const token = crypto.randomUUID();
   const env = { PATH: process.env.PATH, HOME: home, TANDEM_HOME: home, TANDEM_TOKEN: token, TANDEM_BRAIN_PORT: String(port) };
-  execFileSync(cli, ['--seed', 'demo'], { env });
+  // The actual brain registers provider commands only when the shell supplies a Senses port.
+  // Keep sign-ins and local model discovery isolated from the operator's accounts.
+  senses = httpServer((req, res) => {
+    if (req.url === '/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write(': ready\n\n');
+      return;
+    }
+    const replies = {
+      '/auth/state': { subs: [] }, '/keys/list': [], '/models/local': [],
+      '/v1/models': { data: [{ id: 'proof:local' }] },
+      '/harness/probe?name=codex': { installed: false },
+      '/harness/probe?name=claude-code': { installed: false },
+    };
+    res.writeHead(req.url in replies ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(replies[req.url] || {}));
+  }).listen(0, '127.0.0.1');
+  await once(senses, 'listening');
+  env.TANDEM_SENSES_PORT = String(senses.address().port);
+  const hermes = join(home, 'Harnesses/hermes');
+  await mkdir(hermes);
+  await writeFile(join(hermes, 'HARNESS.toml'), 'name = "Hermes"\n[detect]\nversion = ["node", "--version"]\n');
+  const fresh = process.argv.includes('--fresh');
+  if (!fresh) execFileSync(cli, ['--seed', 'demo'], { env });
   brain = spawn(cli, [], { env, stdio: ['ignore', 'inherit', 'inherit'] });
   server = await serve();
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1512, height: 920 } });
-  page.setDefaultTimeout(9000);
+  page.setDefaultTimeout(20000);
+  page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
+    const reply = JSON.parse(payload);
+    if (reply.ok === false) {
+      errors.push(reply.error.code);
+      console.log('Bridge failure', reply.error.message.slice(0, 130));
+    }
+  }));
   page.on('pageerror', e => errors.push(e.message));
-  await page.route('**/adapters/fake*.js', route => route.abort());
+  await page.route('**/adapters/fake*.js', route => { errors.push('Desktop requested fixture data'); return route.abort(); });
   await page.addInitScript(info => {
     globalThis.__TAURI__ = { core: { invoke: async cmd => {
+      if (cmd === 'sidecar_send') return;
       if (cmd === 'bridge_info') return info;
       throw new Error(cmd);
     } } };
   }, { port, token });
   const url = 'http://127.0.0.1:' + server.address().port + '/?page=';
-  await page.goto(url + 'chat');
-  await page.click('.page-h [data-dlg="agent"]');
-  assert.equal(await page.evaluate(async () => (await import('/brain.js')).read('card').length), 6);
-  await page.fill('#dlg [data-k="name"]', 'Inbox Butler');
-  await page.click('[data-act="dlg-ok"]');
-  await expect(page.locator('.chat-h')).toContainText('Inbox Butler');
-  assert.match(await readFile(join(home, 'Agents/inbox-butler/AGENT.md'), 'utf8'), /name: Inbox Butler/);
+  await page.goto(url + 'settings');
+  await page.click('[data-act="set-tab"][data-v="models"]');
+  await expect(page.locator('.mcard').nth(1)).toContainText('Hermes', { timeout: 12000 });
+  const commands = await page.evaluate(async () => (await (await import('/brain.js')).request('hello')).commands);
+  assert.deepEqual(workspaceCommands.filter(cmd => !commands.includes(cmd)), [], 'Missing live commands');
+  await page.selectOption('[data-in="mdl-role"][data-v="chat"]', { label: 'proof:local' });
+  await expect.poll(() => readFile(join(home, '_config/models.toml'), 'utf8')).toContain('chat = "proof:local"');
   await page.reload();
-  await expect(page.locator('.si[data-agent="inbox-butler"]')).toBeVisible();
-  console.log('PASS agent creation, file and reload');
-  for (const [route, button, entity, id, key, expected] of [
-    ['fitness', '.chk[data-w="w4"]', 'workout', 'w4', 'done', true],
-    ['health', '[data-act="h-water"][data-v="1"]', 'health', 'today', 'water', 8],
-    ['finance', '[data-act="fn-file"][data-i="i1"]', 'invoice', 'i1', 'status', 'filed'],
-  ]) {
-    await page.goto(url + route);
-    await page.click(button);
-    const value = () => page.evaluate(async ([entity, id, key]) => {
-      const { one } = await import('/brain.js');
-      return one(entity, id)?.[key];
-    }, [entity, id, key]);
-    await expect.poll(value).toBe(expected);
+  await page.click('[data-act="set-tab"][data-v="models"]');
+  await expect(page.locator('[data-in="mdl-role"][data-v="chat"]')).toHaveValue('proof:local', { timeout: 12000 });
+  console.log('PASS command coverage, custom harness and saved chat role (fixture Senses)');
+  if (fresh) {
+    for (const route of ['home', 'chat', 'ready', 'fitness', 'health', 'finance', 'projects', 'automations', 'apps', 'settings', 'calendar', 'inbox']) {
+      await page.goto(url + route);
+      await expect(page.locator('#stage')).not.toBeEmpty();
+      assert.deepEqual(errors, [], route);
+    }
+    console.log('PASS all 12 routes on an empty Store');
+    await page.goto(url + 'health');
+    await page.click('#stage [data-dlg="weight"]');
+    await page.fill('#dlg [data-k="kg"]', '71');
+    await page.click('[data-act="dlg-ok"]');
+    await expect(page.locator('#stage')).toContainText('71');
     await page.reload();
-    await expect.poll(value).toBe(expected);
-    console.log('PASS', route, key, expected, 'after reload');
+    await expect(page.locator('#stage')).toContainText('71');
+    await page.goto(url + 'fitness');
+    await page.click('#stage [data-dlg="goals"]');
+    await page.fill('#dlg [data-k="sessions"]', '3');
+    await page.click('[data-act="dlg-ok"]');
+    await expect(page.locator('#stage')).toContainText('3 left this week');
+    await page.reload();
+    await expect(page.locator('#stage')).toContainText('3 left this week');
+    console.log('PASS first weight and weekly goals after reload');
+    await page.goto(new URL('/onboarding/', url).href);
+    await page.fill('#in-name', 'Ada Proof');
+    await page.click('#next');
+    await page.click('[data-act="color"][data-v="blue"]');
+    await page.click('#next');
+    await expect(page.locator('#main-model')).toHaveValue('proof:local', { timeout: 12000 });
+    await page.click('#next');
+    await expect(page.locator('[data-act="voice"]').first()).toBeVisible();
+    await page.click('#next');
+    await expect(page.locator('#tree')).toBeVisible();
+    await page.reload();
+    await expect(page.locator('#tree')).toContainText('Studium', { timeout: 12000 });
+    await page.click('#next');
+    await expect(page.locator('#body')).toContainText('Google Drive');
+    await readFile(join(home, 'Desktop/Ada/Projekte/Studium/AGENTS.md'));
+    await page.click('#skip');
+    await expect(page.locator('[data-act="perm"]').first()).toBeVisible();
+    await page.click('#next');
+    await page.locator('[data-act="answer"]').first().click();
+    await expect.poll(() => readFile(join(home, 'Memory/buffer.md'), 'utf8')).toContain('Source: onboarding');
+    await page.click('#skip');
+    await expect(page.locator('#meter')).toBeVisible();
+    await page.click('#next');
+    await expect(page.locator('#next')).toHaveText('Open Tandem');
+    await page.click('#next');
+    await expect(page.locator('#stage')).not.toBeEmpty();
+    assert.match(await readFile(join(home, '_config/owner.md'), 'utf8'), /Name: Ada Proof/);
+    console.log('PASS onboarding step 5 reload, project files, memory note, owner and workspace');
+  } else {
+    await page.goto(url + 'chat');
+    await page.click('.page-h [data-dlg="agent"]');
+    assert.equal(await page.evaluate(async () => (await import('/brain.js')).read('card').length), 6);
+    await page.fill('#dlg [data-k="name"]', 'Inbox Butler');
+    await page.click('[data-act="dlg-ok"]');
+    await expect(page.locator('.chat-h')).toContainText('Inbox Butler');
+    assert.match(await readFile(join(home, 'Agents/inbox-butler/AGENT.md'), 'utf8'), /name: Inbox Butler/);
+    await page.reload();
+    await expect(page.locator('.si[data-agent="inbox-butler"]')).toBeVisible();
+    console.log('PASS agent creation, file and reload');
+    for (const [route, button, entity, id, key, expected] of [
+      ['fitness', '.chk[data-w="w4"]', 'workout', 'w4', 'done', true],
+      ['health', '[data-act="h-water"][data-v="1"]', 'health', 'today', 'water', 8],
+      ['finance', '[data-act="fn-file"][data-i="i1"]', 'invoice', 'i1', 'status', 'filed'],
+    ]) {
+      await page.goto(url + route);
+      await page.click(button);
+      const value = () => page.evaluate(async ([entity, id, key]) => {
+        const { one } = await import('/brain.js');
+        return one(entity, id)?.[key];
+      }, [entity, id, key]);
+      await expect.poll(value).toBe(expected);
+      await page.reload();
+      await expect.poll(value).toBe(expected);
+      console.log('PASS', route, key, expected, 'after reload');
+    }
   }
   assert.deepEqual(errors, []);
 } finally {
@@ -73,5 +169,7 @@ try {
     brain.kill();
     await exited;
   }
+  senses?.closeAllConnections();
+  senses?.close();
   await rm(home, { recursive: true, force: true });
 }

@@ -22,9 +22,6 @@ const ENTITIES = ['agent', 'run', 'notification', 'thread', 'triage_rule', 'mess
   'event', 'workout', 'fitness_goals', 'fitness_profile', 'meal_item', 'workout_template', 'food', 'health', 'supplement', 'guardrail',
   'invoice', 'subscription', 'finance_month', 'project', 'project_file', 'recent_file', 'automation', 'automation_suggestion', 'automation_run', 'connection', 'card'];
 
-// Namespaces whose pages already read the brain's shapes (T4.5 mux): M5–M8 add one when its pages are ported.
-const PORTED = ['agents', 'chat', 'cards'];
-
 // Shown instead of the UI while it cannot start: no brain yet, or the brain lacks what the pages need.
 const status = (text) => {
   let el = document.getElementById('boot-status');
@@ -32,24 +29,23 @@ const status = (text) => {
   el.textContent = text;
 };
 
-// Release builds ship no fake (scripts/build.sh), so this import fails there and every command goes to the brain.
-const fake = await import('./adapters/fake.js').then((m) => m.fakeAdapter(), () => null);
 if (globalThis.__TAURI__) {
   const tauri = globalThis.__TAURI__.core;
   document.body.classList.add('in-app'); // the real window has its own title bar and desktop (app.css)
   J.act['close-win'] = () => tauri.invoke('workspace_hide');
-  const [{ wsAdapter }, { muxAdapter }] = await Promise.all([import('./adapters/ws.js'), import('./adapters/mux.js')]);
+  const { wsAdapter } = await import('./adapters/ws.js');
   const ws = wsAdapter();
   status('Connecting to the brain…');
   const hello = await ws.ready;
-  useAdapter(muxAdapter({ ws, fake, ported: PORTED, portedStoreEntities: ['message', 'run', 'card'] }));
+  useAdapter(ws);
   J.canCreateAgents = hello.commands.includes('agents.create');
   on('reconnect', (hello) => {
     J.canCreateAgents = hello.commands.includes('agents.create');
     reloadAll(); // CONTRACTS §2: after a reconnect, re-read what the pages show
   });
 } else {
-  useAdapter(fake); // a browser tab (the test suite): the fake alone
+  const { fakeAdapter } = await import('./adapters/fake.js');
+  useAdapter(fakeAdapter());
   J.canCreateAgents = true;
 }
 let loaded = false;

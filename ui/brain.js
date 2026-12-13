@@ -3,6 +3,8 @@
 // render, and write only through request ('store.apply', 'cards.*', 'settings.set', ...). Cached rows are frozen, so
 // a page that still writes into them fails loudly instead of drifting away from the brain.
 
+import { DEFAULTS } from './preferences.js';
+
 let adapter = null;
 const rows = new Map();
 const watchers = new Set();
@@ -63,7 +65,7 @@ export async function load(entities) {
 
 export const read = (entity) => rows.get(entity) ?? [];
 export const one = (entity, id) => read(entity).find((r) => r.id === id);
-export const setting = (key) => settings[key];
+export const setting = (key) => settings[key] ?? DEFAULTS[key];
 
 // After a command of this page changed data, re-read what it changed.
 export const refresh = (...entities) => Promise.all(entities.map(reload));

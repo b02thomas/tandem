@@ -311,11 +311,5 @@ DATA.card = CARDS.map((c) => {
   return { ...c, status: 'open', file: `Prepared/2026-12-09-${slug(c.title)}.md`, ...(t?.draft && c.kind.includes('reply') ? { draft: t.draft } : {}) };
 });
 
-// Saved preferences (CONTRACTS settings.*): the keys the prototype kept in localStorage.
-export const SETTINGS = {
-  theme: 'dark', accent: 'blue', chat: 'slack', orbTheme: 'amber', orbFollow: true, orbShow: true, jarvisAv: 'orb', density: 'comfortable', presence: 'active',
-  calH0: 7, calH1: 22, workH0: 9, workH1: 18, evLen: 60, sideOff: false, rightOff: false,
-  sources: ['gmail', 'outlook', 'slack', 'whatsapp', 'github'],
-  triage: { priority: 70, reply: 40, fyi: 0 },
-  notifPrefs: { priority: true, renewal: true, guardrail: true, subagent: true, suggestion: true, quiet: true },
-};
+import { DEFAULTS } from '../preferences.js';
+export const SETTINGS = { ...DEFAULTS, sources: ['gmail', 'outlook', 'slack', 'whatsapp', 'github'] };

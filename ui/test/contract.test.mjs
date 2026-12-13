@@ -37,3 +37,5 @@ assert.deepEqual(dynamic, [], 'request() with a command that is not a string lit
 for (const cmd of used.keys()) assert.match(cmd, /^(store|chat|cards|agents|runs|memory|models|auth|keys|harness|settings|workspace|onboarding)\./, `${cmd} is outside the CONTRACTS §2 namespaces`);
 
 console.log(`contract tests: passed (${used.size} commands)`);
+
+export const workspaceCommands = [...used.keys()];

@@ -9,8 +9,10 @@ const edits = {}; // draft edits and ask-bar rewrites stay on this page until yo
 Object.defineProperty(J, 'cards', { get: () => read('card').map((c) => ({ ...c, ...edits[c.id] })) });
 const card = (id) => J.cards.find((x) => x.id === id);
 const edit = (id, data) => { edits[id] = { ...edits[id], ...data }; };
-const decided = (call) => call.then(() => refresh('card')); // re-read the card after a cards.* command
-const orig = (c) => { const t = c.thread && th(c.thread); return t ? { from: t.from, meta: `${J.APPS[t.src].name}${t.acct ? ' · ' + t.acct : ''} · ${t.time}`, text: t.body } : null; };
+const decided = async (call) => { const result = await call; await refresh('card'); return result; }; // re-read after a cards.* command
+const appName = (id) => J.APPS[id]?.name || id || 'Tandem';
+const orig = (c) => { const t = c.thread && th(c.thread); return t ? { from: t.from, meta: `${appName(t.src)}${t.acct ? ' · ' + t.acct : ''}${t.time ? ' · ' + t.time : ''}`, text: t.body } : null; };
+const actionError = (title, e) => J.toast({ kind: 'warn', title, body: e?.message || 'The brain did not confirm this action. Try again.' });
 // Snooze times are local ISO strings (cards.snooze); the labels count days from the sample data's today.
 const BASE = new Date(2026, 11, 9), pad = (n) => String(n).padStart(2, '0');
 const iso = (off, h) => { const d = new Date(BASE); d.setDate(d.getDate() + off); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(h)}:00`; };
@@ -29,32 +31,32 @@ function draftBlock(c) {
   const edited = c.edited != null && c.edited !== c.draft, updated = c.updated;
   const body = c.edited ?? c.draft;
   return `<div class="ac-blk ac-draft ${R.edit === c.id ? 'editing' : ''}">
-    <div class="ac-bh">${ic('reply', 14)}<b>Reply to ${esc(c.to)}</b><span class="tiny muted">${J.APPS[c.src].name}${c.acct ? ' · ' + c.acct : ''}</span><span class="sp"></span>${updated ? '<span class="ac-tag up">Updated</span>' : edited ? '<span class="ac-tag ed">Edited</span>' : '<span class="ac-tag">Draft</span>'}</div>
+    <div class="ac-bh">${ic('reply', 14)}<b>Reply to ${esc(c.to)}</b><span class="tiny muted">${appName(c.src)}${c.acct ? ' · ' + c.acct : ''}</span><span class="sp"></span>${updated ? '<span class="ac-tag up">Updated</span>' : edited ? '<span class="ac-tag ed">Edited</span>' : '<span class="ac-tag">Draft</span>'}</div>
     <div class="ac-to"><span class="muted">To</span>${esc(c.to)}</div>
-    ${R.edit === c.id ? `<textarea class="ac-ta" data-in="ac-edit" data-c="${c.id}" spellcheck="false">${esc(body)}</textarea><div class="tiny muted" style="margin-top:6px">${ic('brain', 11)} Your changes become a style note for the next draft · <span class="kbd">⌘↵</span> send</div>`
+    ${R.edit === c.id ? `<textarea class="ac-ta" data-in="ac-edit" data-c="${esc(c.id)}" spellcheck="false">${esc(body)}</textarea><div class="tiny muted" style="margin-top:6px">${ic('brain', 11)} Your changes become a style note for the next draft · <span class="kbd">⌘↵</span> send</div>`
       : `<div class="ac-body">${updated ? esc(body).replace(esc(updated), `<mark>${esc(updated)}</mark>`) : esc(body)}</div>`}
-    ${edited || updated ? `<button class="ac-link" data-act="ac-orig" data-c="${c.id}">${R.open[c.id + 'd'] ? 'Hide' : 'See'} original draft</button>${R.open[c.id + 'd'] ? `<div class="ac-body ac-old">${esc(c.draft)}</div>` : ''}` : ''}
+    ${edited || updated ? `<button class="ac-link" data-act="ac-orig" data-c="${esc(c.id)}">${R.open[c.id + 'd'] ? 'Hide' : 'See'} original draft</button>${R.open[c.id + 'd'] ? `<div class="ac-body ac-old">${esc(c.draft)}</div>` : ''}` : ''}
     ${c.cites ? `<div class="chips" style="margin-top:10px">${c.cites.map((f) => `<span class="chip">${ic('doc', 11)}${esc(f)}</span>`).join('')}</div>` : ''}</div>`;
 }
 const changeBlock = (c) => c.change ? `<div class="ac-blk"><div class="ac-bh">${ic('calendar', 14)}<b>${esc(c.change.what)}</b><span class="sp"></span><span class="ac-tag">Change</span></div>
   <div class="ac-diff"><span class="old">${esc(c.change.from)}</span>${ic('arrow', 14)}<span class="new">${esc(c.change.to)}</span></div><div class="tiny muted">${esc(c.change.note)}</div></div>` : '';
-const fileBlock = (c) => c.fields ? `<div class="ac-blk"><div class="ac-bh">${ic('receipt', 14)}<b>Invoice</b><span class="tiny muted">Rechnung-2026-118.pdf</span><span class="sp"></span><span class="ac-tag">Extracted</span></div>
-  <div class="ac-fields">${c.fields.map(([k, v]) => `<span class="muted">${k}</span><b>${esc(v)}</b>`).join('')}</div></div>` : '';
+const fileBlock = (c) => c.fields ? `<div class="ac-blk"><div class="ac-bh">${ic('receipt', 14)}<b>Invoice</b><span class="tiny muted">${esc(c.invoice || 'Extracted details')}</span><span class="sp"></span><span class="ac-tag">Extracted</span></div>
+  <div class="ac-fields">${(Array.isArray(c.fields) ? c.fields : Object.entries(c.fields)).map(([k, v]) => `<span class="muted">${esc(k)}</span><b>${esc(v)}</b>`).join('')}</div></div>` : '';
 const ruleBlock = (c) => c.rule ? `<div class="ac-blk"><div class="ac-bh">${ic('zap', 14)}<b>Automation</b><span class="sp"></span><span class="ac-tag">Suggestion</span></div>
   <div class="ac-fields"><span class="muted">When</span><b>${esc(c.rule.when)}</b><span class="muted">Then</span><b>${esc(c.rule.then)}</b><span class="muted">Sandbox</span><b class="mono" style="font-size:11.5px">${esc(c.rule.scope)}</b></div></div>` : '';
 
 function cardHtml(c, cls = '') {
   const o = orig(c);
-  return `<article class="acard ${cls}" data-card="${c.id}">
+  return `<article class="acard ${cls}" data-card="${esc(c.id)}">
     <header class="ac-h">${J.tile(c.src, 30)}<div class="sp" style="min-width:0"><div class="ac-goal">${esc(c.goal)}</div><h2>${esc(c.title)}</h2></div>
-      <span class="pill">${kindLbl[c.kind]}</span><button class="ib" data-act="ac-snooze" data-c="${c.id}" title="Snooze">${ic('clock', 16)}</button></header>
+      <span class="pill">${kindLbl[c.kind] || 'Action'}</span><button class="ib" data-act="ac-snooze" data-c="${esc(c.id)}" title="Snooze">${ic('clock', 16)}</button></header>
     <div class="ac-why">${J.avatar(J.agents[0], 26)}<p>${esc(c.why)}</p></div>
-    ${o ? `<div class="ac-blk ac-orig ${R.open[c.id] ? 'open' : ''}"><div class="ac-bh"><b>${esc(o.from)}</b><span class="tiny muted">${esc(o.meta)}</span><span class="sp"></span><button class="ac-link" data-act="ac-expand" data-c="${c.id}">${R.open[c.id] ? 'Collapse' : 'Expand'}</button></div><div class="ac-body">${esc(o.text)}</div></div>` : ''}
+    ${o ? `<div class="ac-blk ac-orig ${R.open[c.id] ? 'open' : ''}"><div class="ac-bh"><b>${esc(o.from)}</b><span class="tiny muted">${esc(o.meta)}</span><span class="sp"></span><button class="ac-link" data-act="ac-expand" data-c="${esc(c.id)}">${R.open[c.id] ? 'Collapse' : 'Expand'}</button></div><div class="ac-body">${esc(o.text)}</div></div>` : ''}
     ${changeBlock(c)}${fileBlock(c)}${ruleBlock(c)}${draftBlock(c)}
     <footer class="ac-f">
-      <button class="ac-x" data-act="ac-dismiss" data-c="${c.id}" title="Dismiss (⌫)">${ic('x', 16)}</button>
-      ${c.draft ? `<button class="btn ac-edit ${R.edit === c.id ? 'on' : ''}" data-act="ac-edit" data-c="${c.id}" title="Edit (E)">${ic('pencil', 14)}${R.edit === c.id ? 'Done' : 'Edit'}</button>` : ''}
-      <button class="ac-cta" data-act="ac-send" data-c="${c.id}">${J.tile(c.src, 18)}<span>${esc(c.cta)}</span><span class="kbd">⌘↵</span></button>
+      <button class="ac-x" data-act="ac-dismiss" data-c="${esc(c.id)}" title="Dismiss (⌫)">${ic('x', 16)}</button>
+      ${c.draft ? `<button class="btn ac-edit ${R.edit === c.id ? 'on' : ''}" data-act="ac-edit" data-c="${esc(c.id)}" title="Edit (E)">${ic('pencil', 14)}${R.edit === c.id ? 'Done' : 'Edit'}</button>` : ''}
+      <button class="ac-cta" data-act="ac-send" data-c="${esc(c.id)}">${J.tile(c.src, 18)}<span>${esc(c.cta)}</span><span class="kbd">⌘↵</span></button>
     </footer>
     <div class="ac-tool">${ic('shield', 11)} Runs <code>${esc(c.tool)}</code> only after you press the button · 5 s to undo<span class="sp"></span><span class="ac-file" title="Each card is a Markdown file in your workspace; the parked run waits in agent-state.db">${ic('doc', 11)}${esc(c.file)}</span></div>
   </article>`;
@@ -71,7 +73,7 @@ J.page('ready', {
     J.setCtx({ activeView: 'ready', selection: c ? { type: 'action_card', id: c.id, kind: c.kind, title: c.title, draft: c.edited ?? c.draft ?? null } : null });
     const srcs = [...new Set(J.cards.filter((x) => x.status === 'open').map((x) => x.src))];
     const bubble = (id, label, n, tileHtml) => `<button class="bub ${R.filter === id ? 'on' : ''}" data-act="ac-filter" data-v="${id}"><span class="bub-i">${tileHtml}${n ? `<i>${n}</i>` : ''}</span><span>${label}</span></button>`;
-    const row = `<div class="bubs">${bubble('all', 'All', J.cards.filter((x) => x.status === 'open').length, ic('sparkles', 18))}${srcs.map((s) => bubble(s, J.APPS[s].name, J.cards.filter((x) => x.status === 'open' && x.src === s).length, J.tile(s, 26))).join('')}${J.cards.filter((x) => x.status === 'snoozed').map((x) => `<button class="snz-pill" data-act="ac-unsnz" data-c="${x.id}" title="${esc(x.title)} · click to bring it back now">${ic('clock', 11)}Back ${esc(backLbl(x.snooze_until))}</button>`).join('')}</div>`;
+    const row = `<div class="bubs">${bubble('all', 'All', J.cards.filter((x) => x.status === 'open').length, ic('sparkles', 18))}${srcs.map((s) => bubble(s, appName(s), J.cards.filter((x) => x.status === 'open' && x.src === s).length, J.tile(s, 26))).join('')}${J.cards.filter((x) => x.status === 'snoozed').map((x) => `<button class="snz-pill" data-act="ac-unsnz" data-c="${esc(x.id)}" title="${esc(x.title)} · click to bring it back now">${ic('clock', 11)}Back ${esc(backLbl(x.snooze_until))}</button>`).join('')}</div>`;
     if (!c) return `<div class="ready">${row}<div class="ac-empty">${ic('check', 28, 2.2)}<b>All done</b><span class="sub small">Tandem prepares new cards as mail, invoices and changes come in.</span>${J.cards.some((x) => x.status === 'snoozed') ? `<button class="btn sm" data-act="ac-unsnooze">${ic('clock', 13)}Show ${J.cards.filter((x) => x.status === 'snoozed').length} snoozed</button>` : ''}</div></div>`;
     const behind = l.slice(R.i + 1, R.i + 3);
     return `<div class="ready">${row}
@@ -111,7 +113,7 @@ J.inp['ac-edit'] = (el) => { edit(el.dataset.c, { edited: el.value }); el.style.
 function undoBar(c, label, kind) {
   R.bar?.close();
   const bar = document.createElement('div'); bar.className = 'undo-bar k-' + kind; bar.dataset.src = c.src;
-  bar.innerHTML = `${J.tile(c.src, 22)}<span class="sp"><b>${esc(label)}</b>${kind === 'dismiss' ? `<span class="why">Why? <button data-r="Not now">Not now</button><button data-r="Wrong draft">Wrong draft</button><button data-r="Never for this sender">Never for this sender</button></span>` : `<span class="tiny muted">Sending in 5 s</span>`}</span><button class="undo-b">${ic('undo', 13)}Undo</button><i class="undo-p"></i>`;
+  bar.innerHTML = `${J.tile(c.src, 22)}<span class="sp"><b>${esc(label)}</b>${kind === 'dismiss' ? `<span class="why">Reason? <button data-r="Not now">Not now</button><button data-r="Wrong draft">Wrong draft</button><button data-r="Never for this sender">Never for this sender</button></span>` : `<span class="tiny muted">Sending in 5 s</span>`}</span>${kind === 'send' ? `<button class="undo-b">${ic('undo', 13)}Undo</button><i class="undo-p"></i>` : ''}`;
   document.body.appendChild(bar);
   const p = { c, close: () => { clearTimeout(p.t); if (R.bar === p) R.bar = null; bar.classList.add('out'); setTimeout(() => bar.remove(), 220); } };
   R.bar = p;
@@ -120,17 +122,25 @@ function undoBar(c, label, kind) {
     try { await decided(request('cards.undo', { id: c.id })); } catch (e) { return J.toast(e?.code === 'bad_state' ? { kind: 'warn', title: 'Too late to undo', body: 'It already left the Mac.' } : { kind: 'warn', title: 'Undo did not reach the brain', body: e?.message || 'Try again.' }); }
     R.i = Math.max(0, live().findIndex((x) => x.id === c.id)); go('in-up'); J.toast({ kind: 'ok', title: 'Undone', body: 'The card is back. Nothing was sent.' });
   };
-  bar.querySelectorAll('.why button').forEach((b) => b.onclick = () => { b.parentElement.innerHTML = `${ic('brain', 11)} Noted: “${b.dataset.r}”`; request('cards.note', { id: c.id, reason: b.dataset.r }); });
+  bar.querySelectorAll('.why button').forEach((b) => b.onclick = async () => {
+    if (b.dataset.r === 'Not now') return p.close();
+    try {
+      await decided(request('cards.note', { id: c.id, reason: b.dataset.r }));
+      b.parentElement.textContent = `Noted: “${b.dataset.r}”`;
+    } catch (e) { actionError('Could not save this note', e); }
+  });
   p.t = setTimeout(p.close, UNDO_MS);
 }
-function leave(c, dir, then) { const el = document.querySelector(`.acard[data-card="${c.id}"]`); const ms = el && J.acLeave ? J.acLeave(el, dir, c) : 0; if (el && !ms) el.classList.add(dir); setTimeout(then, ms || 280); }
+function leave(c, dir, then) { const el = [...document.querySelectorAll('.acard')].find((item) => item.dataset.card === c.id); const ms = el && J.acLeave ? J.acLeave(el, dir, c) : 0; if (el && !ms) el.classList.add(dir); setTimeout(then, ms || 280); }
 J.act['ac-send'] = (el) => {
   const c = card(el.dataset.c); if (!c || c.status !== 'open') return;
   leave(c, 'out-up', async () => {
     R.edit = null;
-    await decided(request('cards.decide', { id: c.id, decision: 'send', draft: c.edited ?? c.draft }));
-    J.refresh();
-    undoBar(c, c.kind === 'file' ? 'Filing the Huber invoice' : c.kind === 'automation' ? 'Turning on the automation' : c.kind === 'shift' ? 'Updating the calendar' : `Reply to ${c.to}`, 'send');
+    try {
+      await decided(request('cards.decide', { id: c.id, decision: 'send', edits: { draft: c.edited ?? c.draft } }));
+      J.refresh();
+      undoBar(c, c.kind === 'file' ? 'Filing the invoice' : c.kind === 'automation' ? 'Turning on the automation' : c.kind === 'shift' ? 'Updating the calendar' : `Reply to ${c.to}`, 'send');
+    } catch (e) { await refresh('card').catch(() => {}); J.refresh(); actionError('Send was not started', e); }
   });
 };
 // The brain reports the outcome once the parked run has finished (status done).
@@ -145,24 +155,28 @@ on('card', async ({ id, status }) => {
 });
 J.act['ac-dismiss'] = (el) => {
   const c = card(el.dataset.c); if (!c || c.status !== 'open') return;
-  leave(c, 'out-left', async () => { R.edit = null; await decided(request('cards.decide', { id: c.id, decision: 'dismiss' })); go('in'); undoBar(c, 'Dismissed', 'dismiss'); });
+  leave(c, 'out-left', async () => {
+    R.edit = null;
+    try { await decided(request('cards.decide', { id: c.id, decision: 'dismiss' })); go('in'); undoBar(c, 'Dismissed', 'dismiss'); }
+    catch (e) { await refresh('card').catch(() => {}); J.refresh(); actionError('Card was not dismissed', e); }
+  });
 };
 /* Snooze: three presets, or pick the day and the hour the card comes back */
 const DAYS = (() => { const N = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], out = [['0', 'Today', '']]; for (let i = 1; out.length < 5; i++) { const d = new Date(2026, 11, 9 + i); if (i === 1) out.push(['1', 'Tomorrow', N[d.getDay()]]); else if (d.getDay() !== 0) out.push([String(i), N[d.getDay()], N[d.getDay()]]); } return out; })();
 const snzHtml = (cid) => {
   const d = R.snzDay || '0', day = DAYS.find((x) => x[0] === d), nowH = new Date().getHours(), at = (t) => (day[2] ? day[2] + ' ' : '') + t;
   const pre = [['Later today', iso(0, 18)], ['Tomorrow morning', iso(1, 8)], ['Next week', iso((8 - BASE.getDay()) % 7 || 7, 8)]].map(([l, v]) => [l, backLbl(v), v]);
-  return `<div class="pop-l">Snooze until</div>${pre.map(([l, t, v]) => `<button class="pi" data-act="ac-snooze-do" data-c="${cid}" data-t="${v}">${ic('clock', 14)}<span class="sp">${l}</span><span class="tiny muted">${t}</span></button>`).join('')}
+  return `<div class="pop-l">Snooze until</div>${pre.map(([l, t, v]) => `<button class="pi" data-act="ac-snooze-do" data-c="${esc(cid)}" data-t="${v}">${ic('clock', 14)}<span class="sp">${l}</span><span class="tiny muted">${t}</span></button>`).join('')}
   <div class="pop-s"></div><div class="pop-l">Pick a day and hour</div>
-  <div class="snz-days" role="group" aria-label="Day">${DAYS.map(([k, l]) => `<button class="${k === d ? 'on' : ''}" data-act="ac-snz-day" data-c="${cid}" data-d="${k}" aria-pressed="${k === d}">${l}</button>`).join('')}</div>
-  <div class="snz-hours" role="group" aria-label="Hour">${Array.from({ length: 15 }, (_, i) => i + 7).map((h) => { const hh = String(h).padStart(2, '0'), off = d === '0' && h <= nowH; return `<button ${off ? 'disabled' : ''} data-act="ac-snooze-do" data-c="${cid}" data-t="${iso(+d, h)}" title="${off ? 'Already past' : 'Back ' + at(hh + ':00')}">${hh}</button>`; }).join('')}</div>
+  <div class="snz-days" role="group" aria-label="Day">${DAYS.map(([k, l]) => `<button class="${k === d ? 'on' : ''}" data-act="ac-snz-day" data-c="${esc(cid)}" data-d="${k}" aria-pressed="${k === d}">${l}</button>`).join('')}</div>
+  <div class="snz-hours" role="group" aria-label="Hour">${Array.from({ length: 15 }, (_, i) => i + 7).map((h) => { const hh = String(h).padStart(2, '0'), off = d === '0' && h <= nowH; return `<button ${off ? 'disabled' : ''} data-act="ac-snooze-do" data-c="${esc(cid)}" data-t="${iso(+d, h)}" title="${off ? 'Already past' : 'Back ' + at(hh + ':00')}">${hh}</button>`; }).join('')}</div>
   <div class="snz-f">${ic('doc', 11)}<span>The card waits as a file in <code>Prepared/</code> and the run stays parked until then.</span></div>`;
 };
 J.act['ac-snooze'] = (el) => { R.snzDay = '0'; J.pop(el, snzHtml(el.dataset.c)); const p = $('#pop'); if (p?.classList.contains('open')) { p.style.width = '312px'; const r = el.getBoundingClientRect(); p.style.left = Math.max(12, Math.min(r.right - 312, innerWidth - 324)) + 'px'; } };
 J.act['ac-snz-day'] = (el) => { R.snzDay = el.dataset.d; const p = $('#pop'); if (p) p.innerHTML = snzHtml(el.dataset.c); };
-J.act['ac-snooze-do'] = (el) => { const c = card(el.dataset.c); J.popClose(); leave(c, 'out-down', async () => { await decided(request('cards.snooze', { id: c.id, until: el.dataset.t })); J._snzNew = c.id; go('in'); J.toast({ kind: 'ok', title: 'Snoozed until ' + backLbl(el.dataset.t), body: `${c.title}. It comes back on its own; click the pill to bring it back now.` }); }); };
-J.act['ac-unsnz'] = async (el) => { const id = el.dataset.c; await decided(request('cards.reopen', { id })); R.filter = 'all'; R.i = Math.max(0, live().findIndex((x) => x.id === id)); go('in-up'); };
-J.act['ac-unsnooze'] = async () => { for (const c of J.cards.filter((x) => x.status === 'snoozed')) await decided(request('cards.reopen', { id: c.id })); R.i = 0; go('in'); };
+J.act['ac-snooze-do'] = (el) => { const c = card(el.dataset.c); if (!c || c.status !== 'open') return; J.popClose(); leave(c, 'out-down', async () => { try { await decided(request('cards.snooze', { id: c.id, until: el.dataset.t })); J._snzNew = c.id; go('in'); J.toast({ kind: 'ok', title: 'Snoozed until ' + backLbl(el.dataset.t), body: `${c.title}. It comes back on its own; click the pill to bring it back now.` }); } catch (e) { await refresh('card').catch(() => {}); J.refresh(); actionError('Card was not snoozed', e); } }); };
+J.act['ac-unsnz'] = async (el) => { const id = el.dataset.c; try { await decided(request('cards.reopen', { id })); R.filter = 'all'; R.i = Math.max(0, live().findIndex((x) => x.id === id)); go('in-up'); } catch (e) { actionError('Card was not reopened', e); } };
+J.act['ac-unsnooze'] = async () => { try { for (const c of J.cards.filter((x) => x.status === 'snoozed')) await decided(request('cards.reopen', { id: c.id })); R.i = 0; go('in'); } catch (e) { actionError('Some cards were not reopened', e); } };
 
 document.addEventListener('keydown', (e) => {
   if (J.S.page !== 'ready' || $('#modal').classList.contains('open') || $('#palette').classList.contains('open')) return;

@@ -17,7 +17,11 @@ class Chat:
         self._source_agents: dict[str, str] = {}
 
     def commands(self) -> dict[str, Callable[[dict[str, Any]], Any]]:
-        return {"chat.send": self.send, "chat.mention": self.mention}
+        return {"chat.send": self.send, "chat.mention": self.mention, "runs.start": self.start_lane}
+
+    async def start_lane(self, args: dict[str, Any]) -> dict[str, str]:
+        return await self._start(source=None, target=self._text(args, "agent"),
+                                 text=self._text(args, "note"), name=self._text(args, "name"))
 
     async def send(self, args: dict[str, Any]) -> dict[str, str]:
         agent = self._text(args, "agent")
@@ -70,19 +74,19 @@ class Chat:
                 self._source_agents.pop(run_id, None)
         self.publish_event("run", published)
 
-    async def _start(self, *, source: str, target: str, text: str) -> dict[str, str]:
-        task = text
-        if source != target:
+    async def _start(self, *, source: str | None, target: str, text: str, name: str | None = None) -> dict[str, str]:
+        if source and source != target:
             source_agent = next((agent for agent in workspace.load(self.harness.root).agents if agent["id"] == source and not agent.get("error")), None)
             if source_agent is None:
                 raise CommandError("invalid_agent", f"Agent {source} is missing or invalid")
-        run = await self.harness.start(target, task)
-        self._source_agents[run.id] = source
-        self._message(source, "me", task)
+        run = await self.harness.start(target, text)
+        if source:
+            self._source_agents[run.id] = source
+            self._message(source, "me", text)
         self.store.apply({
             "entity": "run", "op": "insert", "data": {
                 "id": run.id,
-                "name": task[:80],
+                "name": name or text[:80],
                 "agent": target,
                 "status": "running",
                 "pct": 0,
@@ -90,8 +94,8 @@ class Chat:
                 "sandbox": str(run.agent.get("sandbox") or "workspace scoped"),
             },
         }, by="you")
-        if source != target:
-            self._message(source, target, "", card={"agent": target, "lane": run.id, "title": task, "go": "chat"})
+        if source and source != target:
+            self._message(source, target, "", card={"agent": target, "lane": run.id, "title": text, "go": "chat"})
         return {"runId": run.id}
 
     def _message(self, agent: str, who: str, text: str, *, card: dict[str, Any] | None = None) -> None:

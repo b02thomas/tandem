@@ -161,3 +161,16 @@ async def test_harness_uses_workspace_prompt_skills_and_harness_only_model(tmp_p
             "", "## Agent instructions", "", "Main assistant.",
         ]
         [event async for event in run.events()]
+
+
+@pytest.mark.asyncio
+async def test_manual_automation_starts_a_lane_without_writing_a_dm(tmp_path, store):
+    harness = Harness(workspace(tmp_path))
+    chat = Chat(harness, store, lambda *_: None)
+    args = {"agent": "main", "name": "Daily brief", "note": "Summarize my notes"}
+    run = await chat.commands()["runs.start"](args)
+    assert harness.started == [("main", args["note"])]
+    chat.on_run_event({**run, "kind": "result", "data": {"status": "failed", "error": "offline"}})
+    lane, = store.read({"entity": "run"})
+    assert lane["name"] == "Daily brief" and lane["status"] == "failed"
+    assert not store.read({"entity": "message"})

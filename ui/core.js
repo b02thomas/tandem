@@ -189,7 +189,13 @@ Object.defineProperty(J, 'lanes', { get: () => read('run') });
 const runDone = new Map();
 J.addLane = async (name, agent, note, { done, onDone } = {}) => { const { runId } = await request('runs.start', { name, agent, note, done }); if (onDone) runDone.set(runId, onDone); await refresh('run'); renderRight(); };
 J.watchRuns = () => {
-  on('run', ({ runId, kind }) => { if (kind === 'result' && runDone.has(runId)) { const fn = runDone.get(runId); runDone.delete(runId); fn(J.lanes.find((l) => l.id === runId)); } });
+  on('run', ({ runId, kind, data }) => {
+    if (kind !== 'result' || !runDone.has(runId)) return;
+    const fn = runDone.get(runId);
+    runDone.delete(runId);
+    if (['failed', 'cancelled'].includes(data?.status)) return;
+    fn();
+  });
   on('notify', (n) => J.banner(n));
   let shown = '';
   watch((entity) => {

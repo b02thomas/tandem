@@ -51,13 +51,13 @@ function graphSvg() {
   return `<div class="graph"><svg viewBox="0 0 800 440">${e.map(([a, b]) => `<line x1="${n[a][0]}" y1="${n[a][1]}" x2="${n[b][0]}" y2="${n[b][1]}" stroke="var(--line2)"/>`).join('')}${n.map((x) => `<g ${x[5] ? `data-act="p-file" data-file="${x[5]}" style="cursor:pointer"` : ''}><circle cx="${x[0]}" cy="${x[1]}" r="${x[4]}" fill="${x[2]}" opacity=".9"/><text x="${x[0]}" y="${x[1] + x[4] + 14}" text-anchor="middle" fill="var(--sub)" font-size="11" font-family="Martian Mono, monospace">${esc(x[3])}</text></g>`).join('')}</svg><div style="position:absolute;left:18px;top:14px" class="pill">Notes · skills · code · inbox · calendar links. Click a node to open it.</div></div>`;
 }
 J.page('projects', {
-  title: 'Projects / Second Brain', icon: 'folder', flush: true, sub: () => `~/Desktop/Alex OS/Projekte/${esc(proj().name)} · real folders on disk · Obsidian + Git compatible`,
+  title: 'Projects / Second Brain', icon: 'folder', flush: true, sub: () => proj()?.name || 'Workspace projects',
   badge: () => ({ v: PL().length }),
-  onGo: (o) => { if (o.p && PL().find((x) => x.id === o.p)) { PS.proj = o.p; PS.file = firstFile(tree()); PS.edit = -1; PS.view = 'file'; } PS.hl = null; if (o.file) { if (o.line != null) PS.hl = { file: o.file, line: +o.line, scrolled: false, tag: (J.recent.find((r) => r.p === PS.proj && r.file === o.file) || {}).why }; PS.file = o.file; PS.view = 'file'; const parts = o.file.split('/'); let acc = ''; parts.slice(0, -1).forEach((x) => { acc += x + '/'; PS.open[acc] = true; }); } },
-  after: (st) => { const h = st.querySelector('.blk.hl'); if (h && PS.hl && !PS.hl.scrolled) { PS.hl.scrolled = true; h.scrollIntoView({ block: 'center', behavior: 'smooth' }); } },
-  actions: () => `<div class="seg sm"><button class="${PS.view === 'file' ? 'on' : ''}" data-act="p-view" data-v="file">${ic('doc', 12)}Note</button><button class="${PS.view === 'graph' ? 'on' : ''}" data-act="p-view" data-v="graph">${ic('share', 12)}Graph</button></div><button class="btn sm" data-dlg="agent">${ic('bot', 13)}Spawn agent</button><button class="btn sm p" data-dlg="note">${ic('plus', 13)}New</button>`,
+  onGo: (o) => { if (!proj()) PS.proj = PL()[0]?.id; if (o.p && PL().find((x) => x.id === o.p)) { PS.proj = o.p; PS.file = firstFile(tree()); PS.edit = -1; PS.view = 'file'; } PS.hl = null; if (o.file) { if (o.line != null) PS.hl = { file: o.file, line: +o.line, scrolled: false, tag: (J.recent.find((r) => r.p === PS.proj && r.file === o.file) || {}).why }; PS.file = o.file; PS.view = 'file'; const parts = o.file.split('/'); let acc = ''; parts.slice(0, -1).forEach((x) => { acc += x + '/'; PS.open[acc] = true; }); } },
+  actions: () => !proj() ? '' : `<div class="seg sm"><button class="${PS.view === 'file' ? 'on' : ''}" data-act="p-view" data-v="file">${ic('doc', 12)}Note</button><button class="${PS.view === 'graph' ? 'on' : ''}" data-act="p-view" data-v="graph">${ic('share', 12)}Graph</button></div><button class="btn sm" data-dlg="agent">${ic('bot', 13)}Spawn agent</button><button class="btn sm p" data-dlg="note">${ic('plus', 13)}New</button>`,
   askPh: 'Ask about this folder… e.g. “what’s still open for the Vereinsfest?”',
   render() {
+    if (!proj()) return '<div class="card"><h3>No projects yet</h3><button class="btn p" data-dlg="project">New project</button></div>';
     const f = find(tree(), PS.file), parts = PS.file.split('/').filter(Boolean), i = PL().findIndex((p) => p.id === PS.proj);
     J.setCtx({ activeView: 'projects', selection: { type: 'file', project: proj().name, path: PS.file, label: PS.file } });
     return `<div class="ptree"><div class="ptree-h"><span class="row" style="gap:9px">${J.projects.mono(proj(), i, 22)}<b style="font-size:13.5px">${esc(proj().name)}</b></span><span class="row" style="gap:2px"><button class="ib sm" data-dlg="folder" title="New folder">${ic('folder', 14)}</button><button class="ib sm" data-dlg="note" title="New note, skill or code file">${ic('plus', 14)}</button></span></div><div class="ptree-b" data-keep="pt">${treeHtml(tree(), '')}</div></div>
@@ -65,6 +65,11 @@ J.page('projects', {
       <div class="pane" data-keep="pp">${PS.view === 'graph' ? graphSvg() : docPane(f)}</div></div>`;
   },
   after(st) {
+    const highlighted = st.querySelector('.blk.hl');
+    if (highlighted && PS.hl && !PS.hl.scrolled) {
+      PS.hl.scrolled = true;
+      highlighted.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
     const ta = st.querySelector('.bed'); if (!ta) return;
     const f = find(tree(), PS.file); const lines = f.t.split('\n');
     const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; }; fit(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); ta.addEventListener('input', fit);
@@ -73,7 +78,7 @@ J.page('projects', {
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const i = +ta.dataset.i; commit(); const L = f.t.split('\n'); L.splice(i + 1, 0, ''); f.t = L.join('\n'); PS.edit = i + 1; save().then(() => J.renderStage(true)); } else if (e.key === 'Escape') { e.stopPropagation(); commit(); PS.edit = -1; save().then(() => J.renderStage(true)); } });
     ta.addEventListener('blur', () => { if (PS.edit === +ta.dataset.i) { commit(); PS.edit = -1; save().then(() => J.renderStage(true)); } });
   },
-  context: () => { const p = proj(); return `<div class="card"><div class="card-h" style="margin-bottom:6px"><span class="lbl">Triage keywords</span><button class="btn xs" data-dlg="kw">${ic('plus', 10)}Add</button></div><div class="chips">${p.kw.map((k) => `<span class="chip">${esc(k)}</span>`).join('')}</div><div class="tiny muted" style="margin-top:7px;line-height:1.5">Scanned by code before any AI. A match routes the message here and drafts use this folder only.</div></div>
+  context: () => { const p = proj(); if (!p) return ''; return `<div class="card"><div class="card-h" style="margin-bottom:6px"><span class="lbl">Triage keywords</span><button class="btn xs" data-dlg="kw">${ic('plus', 10)}Add</button></div><div class="chips">${p.kw.map((k) => `<span class="chip">${esc(k)}</span>`).join('')}</div><div class="tiny muted" style="margin-top:7px;line-height:1.5">Scanned by code before any AI. A match routes the message here and drafts use this folder only.</div></div>
     <div class="card"><div class="lbl" style="margin-bottom:6px">Project agent</div>${p.agent ? `<div class="row">${J.avatar(J.agents.find((a) => a.name === p.agent) || J.agents[0], 22)}<b style="font-size:12.5px" class="sp">${esc(p.agent)}</b><span class="pill g">sandboxed</span></div><div class="tiny muted" style="margin-top:6px;line-height:1.5">Reads this folder, writes only to <span class="mono">_research/</span>. Network: default deny.</div>` : `<button class="btn sm a" data-dlg="agent" style="width:100%">${ic('bot', 13)}Spawn project agent</button>`}</div>
     ${p.id === 'verein' ? `<div class="card"><div class="lbl" style="margin-bottom:6px">Recent inbox matches</div><button class="row" style="width:100%" data-go="inbox" data-thread="t1"><span class="sp small">Beitrag 2027 · Markus</span><span class="score hi">82</span></button><div class="tiny muted" style="margin-top:3px">Draft ready · waiting for your approval</div></div>` : ''}
     <div class="card"><div class="lbl" style="margin-bottom:6px">Folder rules</div><div class="col tiny sub" style="gap:4px"><span><b>_context/</b> summarized knowledge, agents read first</span><span><b>_research/</b> agent output lands here</span><span><b>_raw/</b> evidence, read-only for everyone</span><span><b>skills/</b> SKILL.md how-tos, loaded on demand</span><span><b>code/</b> scripts or a linked repo</span></div></div>`; },
