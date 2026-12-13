@@ -5,6 +5,10 @@ Also allowed: `BLOCKED: <ticket> <reason>` (list these again at the top when a m
 
 ## Blocked (for the owner)
 
+- T5.5 and T5.9 need successful provider runs. Claude CLI exited 1, Gemini CLI exited 41 without authentication in the isolated home. The four-provider chat matrix remains open.
+- T8.13–14b need the owner's Composio project key for live account checks.
+- T7.3 and T8.19 still need a fresh macOS user and the final installation walkthrough.
+
 - T1.5 (partial): say "Tandem" into the microphone in Classic mode and confirm it wakes (the recorded-speech substitute passed).
 - T3.4 (partial): one live streamed answer from a real model — needs a provider with credit (ChatGPT sign-in, Gemini credit, or an Ollama chat model).
 - Owner question (non-blocking): move provider keys from gg-core's `~/.gg/auth.json` into the Keychain? (FACT CHANGED T3.7.)
@@ -104,3 +108,9 @@ T5.4 · 2026-12-12 · (this commit) · Isolated index export: uv run --offline -
 T5.10 · 2026-12-12 · (this commit) · Bundled Node agents, subagents, jobs and secondbrain-client tests passed. Exact source roles and hints match all five templates. UI npm test → contract, mux and agent cache passed, 6 Playwright passed, onboarding skipped. Native debug workspace showed Fitness Coach after template copy and removed it after moving the folder out (.code-guardian-evidence/m5/strip.png). After fixing late startup, Chromium with bridge_info delayed 3.5 s, real brain, scratch workspace → sidebar and open @mentions added in 498/501 ms, removed in 395/397 ms. Native New Agent stays disabled until agents.create is available.
 T5.5 partial · 2026-12-12 · (this commit) · brain pytest tests/test_harness.py tests/test_claude_code.py tests/test_mcp.py -q → 28 passed. CLI JSONL mapping, child environment, temporary MCP config cleanup and scoped run token lifecycle covered. Direct synthetic CLI smoke: Codex returned the marker, Claude exited 1, Gemini not yet confirmed. Shared app wiring and live adapter checks pending.
 T5.4 follow-up · 2601786 · bundled Node test/run.mjs → exit 0 after correcting both agentrun.test.mjs expectations; Windows-only winopen skipped. Rust cargo test → 40 passed.
+
+T5.4, T5.6–8 · 2026-12-13 · 4debd52 · brain uv run --frozen pytest -q -W error::RuntimeWarning → 170 passed. Shared run tokens, fake connector send/undo, file index edits, scheduler catch-up, snooze rearming, memory import, deduplication and mid-dream writes covered. Live scratch startup initially failed on recursive card deletion. The scheduler now reads deadlines without reindexing and the CLI seed creates six Prepared files.
+T5.5 partial · Codex CLI reached the scoped MCP smoke tool once. Claude and Gemini remain open. CLI runs exclude tools requiring an approval interrupt.
+T5.9 partial · Chromium via bridge_info and real scratch brain, scripted CLI replies for chat and mention. No provider credit inferred. Workspace agent creation now writes AGENT.md, uses the configured model and grants no folder access. User MCP calls go through Senses with approval in the main agent.
+Verification · dee236b · isolated native dev run on dirty 2af61b8 · .code-guardian-evidence/verify-tandem/native-e4mkxez5/result.json → PASS. Fitness Coach visible within 1400 ms and removed within 1500 ms. Three screenshots survived teardown. Onboarding was pre-completed.
+M1–4 review · Kept the migration checks and legal attribution. M3 tests cover malformed frames and connection reuse, so the frame type is checked once. M4 waits for hello and routes owned namespaces without silent fallback. Kept the short Rust Place conversion to avoid adding a serialization dependency solely for cleanup.

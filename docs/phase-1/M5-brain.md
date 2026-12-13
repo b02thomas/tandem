@@ -42,7 +42,7 @@ uv run python -c "import inspect, deepagents; print(deepagents.__version__); pri
     - Serve the same registry in-process and over `/mcp`, replacing `echo` from T3.5.
   - Done when: pytest checks that every schema validates; each data tool changes the Store (`export_accounting` returns a file, connector tools return `not_connected` until M8); the MCP listing equals the in-process listing for the same allowed set.
 
-- [ ] **T5.4 Harness and runs**
+- [x] **T5.4 Harness and runs**
   - Do:
     - `harness.start(agent, task)` loads the snapshot, picks the adapter from `harness:` in AGENT.md, and creates `Agents/<agent>/runs/<run-id>/{inputs,work,files}`. If `scope.repo` is set, it uses a Git worktree instead.
     - Runs survive restarts: LangGraph `SqliteSaver` in `Data/agent-state.db`.
@@ -67,7 +67,7 @@ uv run python -c "import inspect, deepagents; print(deepagents.__version__); pri
     - The CLI child environment never carries `TANDEM_*` variables (token, ports): a shell-capable harness must not reach senses or the brain outside its run token.
   - Done when: pytest drives `cli.py` with a fake CLI script that prints jsonl lines, and the run events match; a pytest asserts the child environment has no `TANDEM_*` key. Live checks (logged): one run each on claude-code, codex and gemini-cli.
 
-- [ ] **T5.6 Cards**
+- [x] **T5.6 Cards**
   - Do: `prepare/list/decide/snooze/reopen_due` per CONTRACTS §9, plus the tool `cards.prepare`. `reopen_due(now)` reopens snoozed cards; the Scheduler (T5.7) calls it. The file is the truth and the Store indexes it. `decide(send)` gives 5 s of `pending` (undo), then resumes the parked run; the run's connector call is the only way anything is sent. Archive to `done/<yyyy-mm>/` with `## Outcome`.
   - Done when: pytest with a fake clock covers:
     - prepare → snooze until 09:00 → `reopen_due(08:59)` leaves it snoozed, `reopen_due(09:00)` → `open`.
@@ -75,12 +75,12 @@ uv run python -c "import inspect, deepagents; print(deepagents.__version__); pri
     - send without undo → `connectors/fake` records exactly one send, and the file is in `done/`.
     - Editing the Markdown by hand updates the index.
 
-- [ ] **T5.7 Scheduler**
+- [x] **T5.7 Scheduler**
   - Do: `at/every/on` with an injected clock. Drives `cards.reopen_due`, the hourly heartbeat (a `[quiet]` answer posts nothing), quiet hours, and dreaming at 02:00 plus when `buffer.md` exceeds a size threshold.
     - Take over `senses/jobs.mjs`: import `Data/jobs.json` once (same schedule and catch-up rule: runs missed during sleep come back as one run), then switch the Node scheduler off.
   - Done when: pytest with a fake clock checks: a heartbeat with nothing to do posts nothing; nothing fires during quiet hours; a snoozed card reopens on time.
 
-- [ ] **T5.8 Memory**
+- [x] **T5.8 Memory**
   - Do: register the tools `memory.note` and `memory.recall`. Import the existing memory once: the commitments memory and facts in `senses/store.mjs` and what the memory pass in `senses/brain.mjs` has learned. Afterwards that pass writes through `POST /memory/note`.
     - `note` appends to `Memory/buffer.md` with its source; `recall` uses FTS plus topic files; `dream()` merges the buffer into `topics/`, keeps sources, removes duplicates, never loses notes written during the dream, and writes `dreams/<date>.md` for Approve/Reject.
   - Done when: pytest checks: 3 notes, one of them a duplicate → `dream()` → one topic entry with both sources; a note added mid-dream survives.
