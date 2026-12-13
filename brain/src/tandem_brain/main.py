@@ -32,7 +32,7 @@ from tandem_brain.store import Store
 from tandem_brain.store.commands import store_commands
 from tandem_brain.tools.registry import create_registry
 from tandem_brain.workspace import load as load_workspace
-from tandem_brain.workspace.onboarding import workspace_commands
+from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates, workspace_commands
 
 
 @dataclass
@@ -222,6 +222,9 @@ def main() -> None:
     config = config_mod.from_env()
     log = logs.setup(config.log_file, [config.token])
     exit_when_parent_goes()
+    # Step 3 detects harnesses before step 5 chooses a project folder (possibly an existing vault).
+    if config.senses_port and not (config.home / "_config" / "owner.md").exists():
+        copy_missing_templates(TEMPLATE_ROOT, config.home)
     store = Store(config.home / "Data" / "tandem.db")
     # Without a senses port (the brain started on its own) there is no one to relay sign-ins and keys to.
     senses = Senses(config) if config.senses_port else None

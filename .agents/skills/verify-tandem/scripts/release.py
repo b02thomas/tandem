@@ -1,6 +1,7 @@
 """Start the macOS release on a restricted PATH and wait for its own Python listener."""
 import json
 import os
+import sqlite3
 import subprocess as sp
 import tempfile
 import time
@@ -29,7 +30,13 @@ with tempfile.TemporaryDirectory(prefix="tandem-release-") as home:
                 parent, pid, command = line.split(None, 2)
                 if parent == str(app.pid) and command == str(python):
                     if sp.run(["/usr/sbin/lsof", "-nP", "-a", "-p", pid, "-iTCP", "-sTCP:LISTEN"], stdout=sp.DEVNULL).returncode == 0:
-                        print(json.dumps({"store": True, "bundled_python_listening_ms": round(1000 * (time.monotonic() - start))}))
+                        elapsed = round(1000 * (time.monotonic() - start))
+                        if not (db.parents[1] / "Agents/main/AGENT.md").is_file():
+                            raise SystemExit("Fresh launch did not create the main agent")
+                        with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as store:
+                            store.execute("SELECT snooze_until FROM card LIMIT 0")
+                        store.close()
+                        print(json.dumps({"store": True, "main_agent": True, "bundled_python_listening_ms": elapsed}))
                         raise SystemExit(0)
         raise SystemExit(f"Release failed to start its bundled brain, Store present = {db.is_file()}, exit = {app.poll()}")
     finally:

@@ -55,6 +55,7 @@ def test_prepare_snooze_and_reopen_due_at_the_exact_time(setup):
     frontmatter = yaml.safe_load(path.read_text().split("---\n", 2)[1])
     assert frontmatter["status"] == "open"
     cards.snooze(card_id, "2026-12-12T09:00")
+    assert store.read({"entity": "card", "id": card_id})[0]["snooze_until"] == "2026-12-12T09:00"
     assert cards.reopen_due("2026-12-12T08:59") == []
     assert cards.list({"status": "snoozed"})[0]["id"] == card_id
     assert cards.reopen_due("2026-12-12T09:00") == [card_id]

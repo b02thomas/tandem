@@ -22,7 +22,7 @@ STORE_FIELDS = {
     "id": "id", "kind": "kind", "app": "src", "account": "acct", "goal": "goal", "thread": "thread",
     "title": "title", "why": "why", "to": "to", "cites": "cites", "cta": "cta", "tool": "tool",
     "status": "status", "file": "file", "draft": "draft", "change": "change", "invoice": "invoice",
-    "fields": "fields", "suggestion": "suggestion", "rule": "rule",
+    "fields": "fields", "suggestion": "suggestion", "rule": "rule", "snooze_until": "snooze_until",
 }
 TOOL_SCHEMA = {
     "name": "cards.prepare",

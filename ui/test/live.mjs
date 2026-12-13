@@ -18,7 +18,7 @@ const routes = ['home', 'chat', 'ready', 'fitness', 'health', 'finance', 'projec
 const errors = [];
 let brain, server, browser, senses;
 try {
-  await cp('../templates/workspace', home, { recursive: true });
+  if (!bundled) await cp('../templates/workspace', home, { recursive: true });
   const socket = createServer().listen(0, '127.0.0.1');
   await once(socket, 'listening');
   const port = socket.address().port;
@@ -46,7 +46,7 @@ try {
   await once(senses, 'listening');
   env.TANDEM_SENSES_PORT = String(senses.address().port);
   const hermes = join(home, 'Harnesses/hermes');
-  await mkdir(hermes);
+  await mkdir(hermes, { recursive: true });
   await writeFile(join(hermes, 'HARNESS.toml'), 'name = "Hermes"\n[detect]\nversion = ["/bin/echo", "Hermes 1.0"]\n');
   const fresh = bundled || process.argv.includes('--fresh');
   if (!fresh) execFileSync(cli, ['--seed', 'demo'], { env });
@@ -75,6 +75,10 @@ try {
   await page.goto(url + 'settings');
   await page.click('[data-act="set-tab"][data-v="models"]');
   await expect(page.locator('.mcard').nth(1)).toContainText('Hermes', { timeout: 12000 });
+  if (bundled) {
+    await readFile(join(home, 'Harnesses/codex/HARNESS.toml'));
+    await readFile(join(home, 'Agents/main/AGENT.md'));
+  }
   const commands = await page.evaluate(async () => (await (await import('/brain.js')).request('hello')).commands);
   assert.deepEqual(workspaceCommands.filter(cmd => !commands.includes(cmd)), [], 'Missing live commands');
   await page.selectOption('[data-in="mdl-role"][data-v="chat"]', { label: 'proof:local' });
@@ -120,6 +124,7 @@ try {
     await page.click('#next');
     await expect(page.locator('#body')).toContainText('Google Drive');
     await readFile(join(home, 'Desktop/Ada/Projekte/Studium/AGENTS.md'));
+    await readFile(join(home, 'Agents/main/AGENT.md'));
     await page.click('#skip');
     await expect(page.locator('[data-act="perm"]').first()).toBeVisible();
     await page.click('#next');
@@ -165,6 +170,20 @@ try {
     await page.reload();
     await expect(page.locator('.si[data-agent="inbox-butler"]')).toBeVisible();
     console.log('PASS agent creation, file and reload');
+    await page.goto(url + 'ready');
+    await page.click('.acard [data-act="ac-snooze"]');
+    await page.click('.snz-days button[data-d="1"]');
+    const hour = page.locator('.snz-hours').getByText('09', { exact: true });
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(9, 0, 0, 0);
+    assert.equal(Date.parse(await hour.getAttribute('data-t')), tomorrow.getTime());
+    await hour.click();
+    await expect(page.locator('.snz-pill')).toContainText('09:00');
+    await page.reload();
+    await page.click('.snz-pill');
+    await expect(page.locator('.snz-pill')).toHaveCount(0);
+    console.log('PASS snooze tomorrow, reload and reopen');
     for (const [route, button, entity, id, key, expected] of [
       ['fitness', '.chk[data-w="w4"]', 'workout', 'w4', 'done', true],
       ['health', '[data-act="h-water"][data-v="1"]', 'health', 'today', 'water', 8],

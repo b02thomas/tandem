@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../desktop"
 stage=dist/brain-runtime
 venv="$PWD/target/brain-env"
-UV_PROJECT_ENVIRONMENT="$venv" uv sync --project ../brain --python 3.13 --managed-python --frozen --no-dev --no-editable
+UV_PROJECT_ENVIRONMENT="$venv" uv sync --project ../brain --python 3.13 --managed-python --frozen --no-dev --no-editable --reinstall-package tandem-brain
 base=$("$venv/bin/python" -I -c 'import sys; print(sys.base_prefix)')
 mkdir -p "$stage/bin" "$stage/lib" "$stage/lib/templates"
 cp "$base/bin/python3.13" "$stage/bin/"

@@ -36,7 +36,7 @@ def count(store, entity):
 # --- migrations -----------------------------------------------------------------------------------------------------
 
 def test_migrations_run_on_an_empty_database(store):
-    assert store.version == 1
+    assert store.version == 2
     tables = {r[0] for r in store.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"thread", "card", "agent", "run", "outcome", "memory_index", "setting", "store_column", "search"} <= tables
     assert len(store.columns) == 29  # the 27 entities the UI reads, plus outcome and memory_index
@@ -51,15 +51,10 @@ def test_migrations_run_on_a_database_at_the_previous_version(tmp_path):
     old.apply({"entity": "thread", "op": "insert", "data": THREAD})
     assert old.version == 1
     old.close()
-    (folder / "002_note.sql").write_text(
-        "-- a later migration\nALTER TABLE thread ADD COLUMN \"note\" TEXT;\n"
-        "INSERT INTO store_column (\"entity\", \"name\", \"kind\", \"required\", \"pos\") VALUES ('thread', 'note', 'text', 0, 99);\n"
-    )
-    new = Store(db_path, folder)
+    new = Store(db_path)
     assert new.version == 2
     assert new.read({"entity": "thread", "id": "t-new"})[0]["subj"] == "Mitgliedsbeitrag"  # the old row survived
-    new.apply({"entity": "thread", "op": "update", "id": "t-new", "data": {"note": "follow up"}})
-    assert new.read({"entity": "thread", "id": "t-new"})[0]["note"] == "follow up"
+    assert ("snooze_until", "text", False) in new.columns["card"]
     new.close()
 
 

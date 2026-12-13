@@ -64,7 +64,7 @@ def create_workspace(
         folder_name = _folder_name(name)
         desktop = Path(desktop_root).expanduser().resolve() if desktop_root else Path.home() / "Desktop"
         root = (desktop / folder_name / "Projekte").resolve()
-        _copy_missing(Path(template_root).expanduser().resolve(), home_path)
+        copy_missing_templates(Path(template_root).expanduser().resolve(), home_path)
         root.mkdir(parents=True, exist_ok=True)
         for project in projects:
             project_root = root / project
@@ -111,7 +111,7 @@ def _folder_name(name: str) -> str:
     return first
 
 
-def _copy_missing(source: Path, destination: Path) -> None:
+def copy_missing_templates(source: Path, destination: Path) -> None:
     if not source.is_dir():
         raise CommandError("not_ready", "Workspace templates are unavailable")
     destination.mkdir(parents=True, exist_ok=True)

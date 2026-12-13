@@ -13,10 +13,13 @@ const decided = async (call) => { const result = await call; await refresh('card
 const appName = (id) => J.APPS[id]?.name || id || 'Tandem';
 const orig = (c) => { const t = c.thread && th(c.thread); return t ? { from: t.from, meta: `${appName(t.src)}${t.acct ? ' · ' + t.acct : ''}${t.time ? ' · ' + t.time : ''}`, text: t.body } : null; };
 const actionError = (title, e) => J.toast({ kind: 'warn', title, body: e?.message || 'The brain did not confirm this action. Try again.' });
-// Snooze times are local ISO strings (cards.snooze); the labels count days from the sample data's today.
-const BASE = new Date(2026, 11, 9), pad = (n) => String(n).padStart(2, '0');
-const iso = (off, h) => { const d = new Date(BASE); d.setDate(d.getDate() + off); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(h)}:00`; };
-const backLbl = (s) => { if (!s) return ''; const d = new Date(s), days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - BASE) / 864e5); return (days ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ' : '') + s.slice(11, 16); };
+// Use the local calendar at picker time, including after the window stays open overnight.
+const weekday = (date) => date.toLocaleDateString('en-US', { weekday: 'short' });
+const backLbl = (s) => {
+  if (!s) return '';
+  const date = new Date(s);
+  return (date.toDateString() === new Date().toDateString() ? '' : weekday(date) + ' ') + s.slice(11, 16);
+};
 
 /* ---------- data: every card is a parked agent run (prepare_action) ---------- */
 
@@ -162,10 +165,22 @@ J.act['ac-dismiss'] = (el) => {
   });
 };
 /* Snooze: three presets, or pick the day and the hour the card comes back */
-const DAYS = (() => { const N = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], out = [['0', 'Today', '']]; for (let i = 1; out.length < 5; i++) { const d = new Date(2026, 11, 9 + i); if (i === 1) out.push(['1', 'Tomorrow', N[d.getDay()]]); else if (d.getDay() !== 0) out.push([String(i), N[d.getDay()], N[d.getDay()]]); } return out; })();
 const snzHtml = (cid) => {
-  const d = R.snzDay || '0', day = DAYS.find((x) => x[0] === d), nowH = new Date().getHours(), at = (t) => (day[2] ? day[2] + ' ' : '') + t;
-  const pre = [['Later today', iso(0, 18)], ['Tomorrow morning', iso(1, 8)], ['Next week', iso((8 - BASE.getDay()) % 7 || 7, 8)]].map(([l, v]) => [l, backLbl(v), v]);
+  const now = new Date(), nowH = now.getHours(), d = R.snzDay || '0';
+  const iso = (offset, hour) => {
+    const date = new Date(now);
+    date.setDate(now.getDate() + offset);
+    return date.toLocaleDateString('sv-SE') + 'T' + String(hour).padStart(2, '0') + ':00';
+  };
+  const DAYS = [['0', 'Today', '']];
+  for (let i = 1; DAYS.length < 5; i++) {
+    const date = new Date(iso(i, 12));
+    if (i === 1 || date.getDay() !== 0) DAYS.push([String(i), i === 1 ? 'Tomorrow' : weekday(date), weekday(date)]);
+  }
+  const day = DAYS.find(x => x[0] === d), at = t => day?.[2] ? day[2] + ' ' + t : t;
+  const presets = [['Tomorrow morning', iso(1, 8)], ['Next week', iso(8 - (now.getDay() || 7), 8)]];
+  if (nowH < 18) presets.unshift(['Later today', iso(0, 18)]);
+  const pre = presets.map(([l, v]) => [l, backLbl(v), v]);
   return `<div class="pop-l">Snooze until</div>${pre.map(([l, t, v]) => `<button class="pi" data-act="ac-snooze-do" data-c="${esc(cid)}" data-t="${v}">${ic('clock', 14)}<span class="sp">${l}</span><span class="tiny muted">${t}</span></button>`).join('')}
   <div class="pop-s"></div><div class="pop-l">Pick a day and hour</div>
   <div class="snz-days" role="group" aria-label="Day">${DAYS.map(([k, l]) => `<button class="${k === d ? 'on' : ''}" data-act="ac-snz-day" data-c="${esc(cid)}" data-d="${k}" aria-pressed="${k === d}">${l}</button>`).join('')}</div>
