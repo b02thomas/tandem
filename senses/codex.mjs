@@ -73,9 +73,10 @@ export async function probeCodex({ bin, args = [] } = resolveCodex()) {
   const v = await run(bin, [...args, '--version']);
   if (v.error?.code === 'ENOENT' || (v.error && !v.stdout)) return { ok: false, reason: NOT_FOUND };
   const s = await run(bin, [...args, 'login', 'status']);
-  if (s.error) return { ok: false, reason: SIGNED_OUT };
+  const version = v.stdout.match(/\d+\.\d+\.\d+\S*/)?.[0] ?? v.stdout.trim();
+  if (s.error) return { ok: false, reason: SIGNED_OUT, version };
   const models = catalog(await run(bin, [...args, 'debug', 'models'], 20_000));
-  return { ok: true, version: v.stdout.match(/\d+\.\d+\.\d+\S*/)?.[0] ?? v.stdout.trim(), ...(models.length ? { models } : {}) };
+  return { ok: true, version, ...(models.length ? { models } : {}) };
 }
 // `codex debug models`: the account's model catalog (refreshed from the server), the ones it lists, in its order.
 function catalog({ error, stdout }) {

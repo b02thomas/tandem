@@ -130,7 +130,7 @@ if (process.platform !== 'win32') {
 // The engine's availability on the Subagents page: missing, signed out, ready.
 assert.deepEqual(await probeCodex({ bin: path.join(tmp, 'no-codex-here') }), { ok: false, reason: 'Codex CLI not found. Install it: npm i -g @openai/codex' });
 process.env.FAKE_CODEX_SIGNED_OUT = '1';
-assert.deepEqual(await probeCodex({ bin: process.execPath, args: [fake] }), { ok: false, reason: 'Codex is signed out. Run codex login in a terminal.' });
+assert.deepEqual(await probeCodex({ bin: process.execPath, args: [fake] }), { ok: false, version: '0.155.1', reason: 'Codex is signed out. Run codex login in a terminal.' });
 delete process.env.FAKE_CODEX_SIGNED_OUT;
 // Ready: the models offered are the ones this account's catalog lists (codex debug models, visibility "list"), in
 // its order; hidden ones aren't offered.

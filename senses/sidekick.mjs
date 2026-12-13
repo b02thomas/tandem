@@ -62,9 +62,10 @@ import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, highlightChord, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, modelList, seesImages, signInCards } from './providers.mjs';
-import { startServer, takeToken } from './server.mjs';
+import { HttpError, startServer, takeToken } from './server.mjs';
 import { stream as ggStream } from '@kenkaiiii/gg-ai';
 import { chatRoute } from './gateway.mjs';
+import { checkHarnessInstall, ASK as INSTALL_ASK } from './safety.mjs';
 import { harnessProbes, probeRoute } from './harness.mjs';
 import { authRoutes } from './authapi.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
@@ -473,7 +474,7 @@ function refreshCatalogs(only) {
 const signedIn = new Map();
 // Per method, for the guide's cards: Claude and ChatGPT can be signed in, have a key, or both. keyOn is per kind
 // of key (keyCards' ids): Kimi and Xiaomi each take a plan key and a pay-per-token key, saved apart.
-const oauthOn = new Map(), keyOn = new Map(), storedKeys = new Set();
+const oauthOn = new Map(), keyOn = new Map(), storedKeys = new Set(), keyLast4 = new Map(), signInDetails = new Map();
 // The credential checks all run at once. { cached: true } (a request's own check) reuses the last run when it started
 // under 2 s ago; every other caller (sign-in, saving a key, a server) always runs it fresh.
 let authRun = null, authAt = 0;
@@ -488,12 +489,33 @@ async function refreshAuthNow() {
   const jobs = [];
   for (const p of MENU_PROVIDERS) jobs.push(auth.hasProviderAuth(p).catch(() => false).then(set(signedIn, p)));
   for (const p of Object.keys(OAUTH)) {
-    const check = p === 'anthropic' ? auth.hasClaudeCodeLogin() : auth.hasCredentials(dualAuthProvider(p)?.oauthKey ?? p);
-    jobs.push(check.catch(() => false).then(set(oauthOn, p)));
+    const check = p === 'anthropic'
+      ? Promise.all([auth.hasClaudeCodeLogin(), claudeCodeAuthStatus()]).then(([saved, status]) => {
+        const detail = {};
+        if (saved && status?.loggedIn === true && typeof status.email === 'string') detail.account = status.email;
+        if (saved && status?.loggedIn === true && typeof status.subscriptionType === 'string') detail.plan = status.subscriptionType;
+        signInDetails.set(p, detail);
+        return saved;
+      })
+      : auth.getCredentials(dualAuthProvider(p)?.oauthKey ?? p).then((credentials) => {
+        const detail = {};
+        if (typeof credentials?.email === 'string') detail.account = credentials.email;
+        if (typeof credentials?.plan === 'string') detail.plan = credentials.plan;
+        signInDetails.set(p, detail);
+        return !!credentials;
+      });
+    jobs.push(check.catch(() => { signInDetails.set(p, {}); return false; }).then(set(oauthOn, p)));
   }
   for (const meta of AUTH_PROVIDERS.filter((x) => x.methods?.includes('apikey'))) {
     const kinds = keyKinds(meta);
-    for (const [id] of kinds) jobs.push((kinds.length > 1 ? auth.hasCredentials(id) : auth.hasApiKey(id)).catch(() => false).then(set(keyOn, id)));
+    for (const [id] of kinds) {
+      jobs.push((kinds.length > 1 ? auth.hasCredentials(id) : auth.hasApiKey(id)).catch(() => false).then(set(keyOn, id)));
+      jobs.push(auth.getCredentials(id).then((credentials) => {
+        const key = credentials?.accessToken;
+        if (typeof key === 'string' && key) keyLast4.set(id, key.slice(-4));
+        else keyLast4.delete(id);
+      }).catch(() => keyLast4.delete(id)));
+    }
     for (const k of apiKeyStorageKeys(meta.value)) jobs.push(auth.hasCredentials(k).catch(() => false).then((ok) => { if (ok) storedKeys.add(k); else storedKeys.delete(k); }));
   }
   for (const k of servers().map((x) => `local:${x.id}`)) jobs.push(auth.hasCredentials(k).catch(() => false).then((ok) => { if (ok) storedKeys.add(k); else storedKeys.delete(k); }));
@@ -504,6 +526,13 @@ async function refreshAuthNow() {
 // it's loaded (until then gg-core may guess 4k). local.status: each connected server's last answer, by id.
 const servers = () => serverList(config.localServers);
 const local = { windows: new Map(), status: new Map(), warned: new Set() };
+const modelLocalRows = () => servers().map((server) => {
+  const result = local.status.get(server.id);
+  return {
+    k: server.id, n: server.label, logo: server.id === 'ollama' ? 'ollama' : null,
+    state: result?.ok ? 'running' : 'off', models: result?.models?.map((model) => model.id) ?? [],
+  };
+});
 async function syncLocal() {
   local.status = await syncServers(auth, servers(), { windows: local.windows }).catch(() => new Map());
   return local.status;
@@ -543,15 +572,19 @@ async function connectServer(id) {
 // The Add a server form: saved only once the server answers, with its key (if any) in auth.json.
 async function addServer({ label, baseUrl, key, images }) {
   const made = newServer(config.localServers, { label, baseUrl, images });
-  if (made.error) return panelNote(made.error, true);
+  if (made.error) { panelNote(made.error, true); return { error: made.error }; }
   const s = serverList([made.server]).at(-1);
   const r = await connectLocal(auth, s, { save: true, apiKey: key || undefined, windows: local.windows }).catch(() => ({ ok: false, models: [], all: 0 }));
-  if (!r.ok) return panelNote(/rejected/.test(r.reason ?? '') ? `${s.label} rejected that key. Check it and try again.` : `I couldn't reach ${s.baseUrl}. Check the address and that the server is running, then try again.`, true);
+  if (!r.ok) {
+    const error = /rejected/.test(r.reason ?? '') ? `${s.label} rejected that key. Check it and try again.` : `I couldn't reach ${s.baseUrl}. Check the address and that the server is running, then try again.`;
+    panelNote(error, true); return { error };
+  }
   config.localServers = [...(Array.isArray(config.localServers) ? config.localServers : []), made.server]; saveConfig();
   local.status.set(s.id, r);
   logLine('local_server', { kind: 'add', models: r.models.length, all: r.all });
   await refreshAuth(); ensureModel(); menu();
   panelNote(connectedNote(s, r), !r.models.length);
+  return { server: { id: s.id, label: s.label }, models: r.models.map((model) => model.id) };
 }
 async function removeServer(id) {
   const s = servers().find((x) => x.id === id);
@@ -2929,9 +2962,22 @@ async function introAnswer(text) {
 // ---------- setup guide ----------
 // The guide's sign-in cards; also /auth/state's.
 const signInState = () => ({
-  oauth: signInCards(Object.keys(OAUTH), (id) => oauthOn.get(id), PROVIDER_LABELS),
+  oauth: signInCards(Object.keys(OAUTH), (id) => oauthOn.get(id), PROVIDER_LABELS, Object.fromEntries(signInDetails)),
   apikey: keyCards(AUTH_PROVIDERS, (id) => keyOn.get(id)),
 });
+const modelKeyRows = () => keyCards(AUTH_PROVIDERS, (id) => keyOn.get(id))
+  .map((key) => ({
+    id: key.id, name: key.id === 'gemini' ? 'Gemini · chat and Live voice' : key.name,
+    logo: storageKeyProvider(key.id), last4: keyOn.get(key.id) ? keyLast4.get(key.id) ?? null : null,
+  }))
+  .sort((a, b) => (a.id === 'gemini' ? -1 : b.id === 'gemini' ? 1 : 0));
+const modelSubscriptions = () => signInState().oauth.map((card) => ({
+  k: card.id, n: card.id === 'anthropic' ? 'Claude' : 'ChatGPT · Codex',
+  logo: card.id === 'anthropic' ? 'claude-code' : 'openai', on: card.connected,
+  who: card.account ?? '', plan: card.plan ?? '', cli: card.id === 'anthropic' ? 'claude-code' : 'codex',
+  ...(card.id === 'anthropic' ? { paste: true } : {}),
+  note: card.id === 'anthropic' ? 'Claude Code sign-in and harness' : 'Chat model and Codex harness',
+}));
 function obState() {
   const current = getModel(config.model);
   ob({
@@ -3285,7 +3331,7 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
       ...brainMcpRoutes({ mcp }),
       'POST /v1/chat/completions': chatRoute({ models: modelsNow, credentials: credsFor, stream: ggStream, log: logLine }),
       ...authRoutes({
-        state: async () => { await refreshAuth({ cached: true }); return { providers: providerRows(), ...signInState() }; },
+        state: async () => { await refreshAuth({ cached: true }); return { providers: providerRows(), subs: modelSubscriptions(), ...signInState() }; },
         oauthProviders: () => Object.keys(OAUTH),
         login: (provider) => { const id = `l${++loginSeq}`; oauthLogin(provider, id); return id; },
         cancel: (id) => cancelLogin(id ?? undefined),
@@ -3295,16 +3341,30 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
           owns: (id) => AUTH_PROVIDERS.some((m) => m.methods?.includes('apikey') && keyKinds(m).some(([k]) => k === id)),
           set: (id, value) => apiKeyLogin(id, value),
           delete: async (id) => { await auth.clearCredentials(id); await refreshAuth(); ensureModel(); agent = null; menu(); },
+          list: async () => { await refreshAuth(); return modelKeyRows(); },
         },
         secrets, // waits for the old keys' move, like every other key read and write
         events: authEvents,
       }),
+      'POST /harness/install-check': async (_req, { body }) => ({
+        allowed: checkHarnessInstall(body?.command, HOME).level === INSTALL_ASK,
+      }),
       'GET /harness/probe': probeRoute(harnessProbes({
+        codex: async () => {
+          const resolved = resolveCodex();
+          return { path: resolved.bin, ...await probeCodex(resolved) };
+        },
         claudeCode: {
           binary: () => resolveClaudeCodeBinary(), version: CLAUDE_CODE_MANIFEST.claudeCodeVersion,
           authStatus: () => claudeCodeAuthStatus(), env: () => claudeCodeEnv(undefined, {}),
         },
       })),
+      'GET /models/local': async () => { await syncLocal(); return modelLocalRows(); },
+      'POST /models/local': async (_req, { body }) => {
+        const result = await addServer({ label: body?.name, baseUrl: body?.url, key: body?.key, images: body?.images });
+        if (result?.error) throw new HttpError(400, 'local_model', result.error);
+        return modelLocalRows();
+      },
     },
   }).then(({ port }) => logLine('server', { port }), (e) => {
     // Without its API senses is no use to the brain: exit, so the app's supervisor restarts it (or says it can't).

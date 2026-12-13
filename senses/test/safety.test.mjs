@@ -1,6 +1,6 @@
 // The safety rules: what runs on its own, what needs a yes, what never runs. Run: npm test
 import assert from 'node:assert/strict';
-import { ASK, BLOCK, SAFE, checkDrawAction, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isYes, splitCommand } from '../safety.mjs';
+import { ASK, BLOCK, SAFE, checkHarnessInstall, checkDrawAction, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isYes, splitCommand } from '../safety.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
@@ -610,4 +610,10 @@ console.log('safety loophole tests: passed');
   } finally { fs.rmSync(T, { recursive: true, force: true }); }
   if (failures.length) { console.error(failures.join('\n')); process.exit(1); }
   console.log('safety (read-only tree) tests: passed');
+}
+
+assert.equal(checkHarnessInstall('npm install -g @openai/codex', HOME).level, ASK);
+assert.equal(checkHarnessInstall('npm install -g hermes-cli@1.2.3', HOME).level, ASK);
+for (const command of ['npm install -g foo; echo bar', 'npm install -g --force', 'npm install -g ./foo', '']) {
+  assert.equal(checkHarnessInstall(command, HOME).level, BLOCK);
 }

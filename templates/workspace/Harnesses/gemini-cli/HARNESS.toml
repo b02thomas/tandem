@@ -9,3 +9,7 @@ mcp = true
 step = "$.type == 'tool_use'"
 progress = "$.content"
 result = "$.type == 'result'"
+
+[detect]
+version = ["gemini", "--version"]
+install = "npm install -g @google/gemini-cli"

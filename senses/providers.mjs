@@ -38,9 +38,14 @@ const SIGN_IN_NAMES = { anthropic: ['Claude', 'Anthropic'], openai: ['ChatGPT', 
 // Short enough for a one-line card; gg-core's labels ("Token Plan") don't say whose.
 const KEY_NAMES = { 'kimi-code': 'Kimi Code', moonshot: 'Moonshot', xiaomi: 'MiMo Plan', 'xiaomi-credits': 'MiMo Credits', 'opencode-go': 'OpenCode Go', opencode: 'OpenCode' };
 
-/** Sign-in cards, in `ids` order; `on(id)`: signed in with that account (not just a key). */
-export const signInCards = (ids, on, labels = {}) =>
-  ids.map((id) => ({ id, name: SIGN_IN_NAMES[id]?.[0] ?? labels[id] ?? id, company: SIGN_IN_NAMES[id]?.[1] ?? '', connected: !!on(id) }));
+/** Sign-in cards, in `ids` order; details contains only provider-reported account/plan labels. */
+export const signInCards = (ids, on, labels = {}, details = {}) => ids.map((id) => {
+  const card = { id, name: SIGN_IN_NAMES[id]?.[0] ?? labels[id] ?? id, company: SIGN_IN_NAMES[id]?.[1] ?? '', connected: !!on(id) };
+  const detail = details[id];
+  if (typeof detail?.account === 'string' && detail.account.trim()) card.account = detail.account.trim();
+  if (typeof detail?.plan === 'string' && detail.plan.trim()) card.plan = detail.plan.trim();
+  return card;
+});
 
 /** The kinds of key a provider takes, as [storage key, label, billing]; one entry for most providers. */
 export const keyKinds = (meta) => (meta.apiKeyVariants?.length > 1

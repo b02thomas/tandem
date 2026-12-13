@@ -24,6 +24,7 @@ const { server, port } = await startServer({
       owns: (id) => ['openai', 'kimi-code'].includes(id),
       set: async (id, value) => { calls.push(['provider-set', id, value]); if (value === 'sk-test-bad1') throw new Error(`rejected ${value}`); return id !== 'kimi-code'; },
       delete: async (id) => { calls.push(['provider-delete', id]); return true; },
+      list: () => [{ id: 'gemini', last4: '5678' }],
     },
     secrets: { set: async (n, v) => secretStore.set(n, v), delete: async (n) => secretStore.delete(n) },
     events,
@@ -57,6 +58,7 @@ assert.equal(r.status, 502);
 const failed = await r.json();
 assert.equal(failed.error.code, 'key_failed');
 assert.ok(!JSON.stringify(failed).includes('sk-test-bad1'), 'the key is not echoed in an error');
+assert.deepEqual(await (await fetch(url('/keys/list'), { headers: { Authorization: `Bearer ${TOKEN}` } })).json(), [{ id: 'gemini', last4: '5678' }]);
 for (const bad of [{}, { id: 'openai' }, { id: 'openai', value: '   ' }, { value: 'x' }]) assert.equal((await post('/keys/set', bad)).status, 400, JSON.stringify(bad));
 r = await post('/keys/delete', { id: 'composio' });
 assert.deepEqual(await r.json(), { ok: true });

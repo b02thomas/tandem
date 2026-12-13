@@ -28,3 +28,7 @@ assert.equal((await probe(fake({ authStatus: async () => { throw new Error('boom
 await assert.rejects(probe(fake(), 'nope'), (e) => e instanceof HttpError && e.status === 404 && e.code === 'unknown_harness' && /claude-code/.test(e.message));
 await assert.rejects(probe(fake()), (e) => e instanceof HttpError && e.status === 400);
 console.log('harness tests: passed');
+
+const signedOut = await probe(harnessProbes({ codex: async () => ({ path: 'codex', version: '1.0.0', ok: false }) }), 'codex');
+assert.equal(signedOut.installed, true);
+assert.equal(signedOut.signedIn, false);

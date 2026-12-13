@@ -3,8 +3,12 @@
 // name; what each probe reads is passed in, so the tests use fakes.
 import { HttpError } from './server.mjs';
 
-export function harnessProbes({ claudeCode }) {
+export function harnessProbes({ claudeCode, codex }) {
   return {
+    codex: async () => {
+      const { path, ok, version } = await codex();
+      return { installed: !!version, version: version || null, path: version ? path : null, signedIn: ok, env: {} };
+    },
     // The app-managed Claude Code: its own binary and config folder (CLAUDE_CONFIG_DIR), never ~/.claude.
     // Probing only looks: `binary()` must not start the download.
     'claude-code': async () => {

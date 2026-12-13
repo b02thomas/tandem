@@ -24,6 +24,9 @@ RELAYED = {
     "auth.logout": ("POST", "/auth/logout"),
     "keys.set": ("POST", "/keys/set"),
     "keys.delete": ("POST", "/keys/delete"),
+    "keys.list": ("GET", "/keys/list"),
+    "models.local": ("GET", "/models/local"),
+    "models.add_local": ("POST", "/models/local"),
 }
 # A sign-in reports its progress only as events, and senses keeps none for a stream that isn't open yet: while the
 # brain reads them, a sign-in is sent only once its stream is open, waiting this many seconds at most.

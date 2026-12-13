@@ -71,6 +71,7 @@ try {
   assert.deepEqual(state.oauth, guide.msg.oauth);
   assert.deepEqual(state.apikey, guide.msg.apikey);
   assert.deepEqual(state.oauth.map((c) => [c.id, c.connected]), [['anthropic', false], ['openai', false]]);
+  assert.deepEqual(state.subs.map((s) => [s.k, s.on, s.paste]), [['anthropic', false, true], ['openai', false, undefined]]);
 
   // Keys: composio goes to the Keychain store (here its test file store) and reads back through secrets.get; a
   // provider's key goes to the provider path and shows as saved; an unknown id is refused.
@@ -80,6 +81,11 @@ try {
   r = await post('/keys/set', { id: 'openai', value: 'sk-test-1234' });
   assert.deepEqual(await r.json(), { id: 'openai', last4: '1234' });
   assert.equal((await get('/auth/state')).providers.find((p) => p.id === 'openai').keySaved, true);
+  const listedKeys = await get('/keys/list');
+  assert.equal(listedKeys[0].id, 'gemini', 'Gemini is listed first');
+  assert.deepEqual(listedKeys.find((key) => key.id === 'openai'), { id: 'openai', name: 'OpenAI', logo: 'openai', last4: '1234' });
+  assert.ok(listedKeys.every((key) => !('value' in key) && !('accessToken' in key)), 'only last4 reaches the Models page');
+  assert.deepEqual((await get('/models/local')).map(({ k, state }) => [k, state]), [['ollama', 'off'], ['lmstudio', 'off']]);
   r = await post('/keys/set', { id: 'nope', value: 'sk-test-0000' });
   assert.equal(r.status, 400);
   assert.equal((await r.json()).error.code, 'unknown_key_id');
@@ -112,6 +118,9 @@ try {
   ac.abort();
   const after = await get('/auth/state');
   assert.deepEqual(after.oauth.map((c) => [c.id, c.connected]), [['anthropic', true], ['openai', true]]);
+  assert.deepEqual(after.subs.map(({ k, on, who, plan, paste }) => [k, on, who, plan, paste]), [
+    ['anthropic', true, '', '', true], ['openai', true, '', '', undefined],
+  ]);
   // openUrl doesn't wait for `open`: give the fake a moment to write its line.
   for (let i = 0; i < 40 && (fs.existsSync(opened) ? fs.readFileSync(opened, 'utf8').trim().split('\n').length : 0) < 2; i++) await new Promise((res) => setTimeout(res, 50));
   assert.equal(fs.readFileSync(opened, 'utf8').trim().split('\n').length, 2, 'each sign-in opened the browser once (the fake open)');

@@ -7,7 +7,6 @@ import json
 import stat
 import sys
 import threading
-import tomllib
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,7 +18,9 @@ import uvicorn
 from tandem_brain import config as config_mod
 from tandem_brain import harness, logs
 from tandem_brain.events import Hub
+from tandem_brain.harness.detection import detection_commands
 from tandem_brain.models import Models
+from tandem_brain.models_settings import ModelSettings
 from tandem_brain.cards import Cards, create_tool as cards_tool
 from tandem_brain.memory import Memory, create_tools as memory_tools
 from tandem_brain.mcp_tools import create_tools as user_mcp_tools
@@ -75,12 +76,12 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     user_tools = user_mcp_tools(senses) if senses else ()
     functions = (*tool_registry.functions, cards_tool(cards), *memory_tools(memory), *user_tools)
     run_tokens = RunTokens()
-    role_models = _role_models(config.home)
+    settings = ModelSettings(config.home)
     harness_runner = harness.Harness(
         config.home,
         models=Models(config),
         tools=functions,
-        default_model=lambda agent: _agent_model(agent, role_models, config.home),
+        default_model=lambda agent: _agent_model(agent, settings.roles(), config.home),
         run_tokens=run_tokens,
         mcp_url=f"http://127.0.0.1:{config.brain_port}/mcp",
     )
@@ -130,13 +131,26 @@ async def _drain_run(run: Any) -> None:
         pass
 
 
-def _role_models(home: Path) -> dict[str, str]:
-    try:
-        with (home / "_config" / "models.toml").open("rb") as file:
-            roles = tomllib.load(file).get("roles", {})
-        return roles if isinstance(roles, dict) else {}
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}
+def _model_commands(home: Path, senses: Senses | None) -> dict[str, Any]:
+    settings = ModelSettings(home)
+
+    async def available() -> list[str]:
+        model_ids: list[str] = []
+        if senses is not None:
+            data = await senses.call("GET", "/v1/models", {})
+            if isinstance(data, dict):
+                model_ids = [item["id"] for item in data.get("data", []) if isinstance(item, dict) and isinstance(item.get("id"), str)]
+        harnesses = load_workspace(home).harnesses
+        return list(dict.fromkeys([*model_ids, *(entry["id"] for entry in harnesses if not entry.get("error"))]))
+
+    async def set_role(args: dict[str, Any]) -> dict[str, str]:
+        return settings.set_role(args.get("role"), args.get("model"), await available())
+
+    async def get_roles(_args: dict[str, Any]) -> dict[str, Any]:
+        roles, notifications = settings.resolve(await available())
+        return {"roles": roles, "notifications": notifications}
+
+    return {"models.list": lambda _args: available(), "models.roles": get_roles, "models.set_role": set_role}
 
 
 def _agent_model(agent: dict[str, Any], roles: dict[str, str], home: Path) -> str | dict[str, str | None] | None:
@@ -212,8 +226,9 @@ def main() -> None:
     senses = Senses(config) if config.senses_port else None
     hub = Hub(senses.auth_events) if senses else Hub()
     store.subscribe(lambda e: hub.publish("changed", e))
-    commands = {**store_commands(store), **(relay_commands(senses) if senses else {})}
+    commands = {**store_commands(store), **(relay_commands(senses) if senses else {}), **_model_commands(config.home, senses)}
     modules = compose_modules(config, store, hub, senses=senses)
+    commands.update(detection_commands(config.home, senses, hub.publish))
     commands.update(modules.chat.commands())
     commands.update(_card_commands(modules.cards))
     commands.update(_run_commands(modules.harness))

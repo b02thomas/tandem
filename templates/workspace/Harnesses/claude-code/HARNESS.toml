@@ -9,3 +9,6 @@ mcp = true
 step = "$.type == 'assistant'"
 progress = "$.message.content"
 result = "$.type == 'result'"
+
+[detect]
+probe = "claude-code"

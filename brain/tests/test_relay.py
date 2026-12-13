@@ -51,6 +51,10 @@ class StubSenses(BaseHTTPRequestHandler):
             return self.reply(401, {"error": {"code": "unauthorized", "message": "Unauthorized"}})
         if self.path == "/auth/state":
             return self.reply(200, STATE)
+        if self.path == "/keys/list":
+            return self.reply(200, [{"id": "gemini", "name": "Gemini · chat and Live voice", "last4": "5678"}])
+        if self.path == "/models/local":
+            return self.reply(200, [{"k": "ollama", "n": "Ollama", "state": "running", "models": ["qwen3-vl:8b"]}])
         if self.path == "/events":
             StubSenses.stop.wait(StubSenses.events_delay)
             self.send_response(200)
@@ -85,6 +89,8 @@ class StubSenses(BaseHTTPRequestHandler):
             if StubSenses.listening:
                 StubSenses.events.put({"provider": body["provider"], "id": "l1", "phase": "browser"})
             return self.reply(200, {"id": "l1"})
+        if self.path == "/models/local":
+            return self.reply(200, [{"k": "test-server", "n": body.get("name"), "state": "running", "models": ["qwen3-vl:8b"]}])
         return self.reply(200, {"ok": True})
 
 
@@ -139,8 +145,11 @@ def test_keys_and_sign_ins_are_relayed_with_the_launch_token(bridge, caplog):
     assert (sent["method"], sent["path"], sent["auth"]) == ("POST", "/keys/set", f"Bearer {TOKEN}")
     assert sent["body"] == {"id": "composio", "value": "ak_test_5678"}
     assert ask(bridge, 2, "auth.state")[0]["result"] == STATE
-    assert ask(bridge, 3, "auth.login", {"provider": "openai"})[0]["result"] == {"id": "l1"}
-    for rid, (cmd, path) in enumerate([("auth.cancel", "/auth/cancel"), ("auth.code", "/auth/code"), ("auth.logout", "/auth/logout"), ("keys.delete", "/keys/delete")], start=4):
+    assert ask(bridge, 3, "keys.list")[0]["result"] == [{"id": "gemini", "name": "Gemini · chat and Live voice", "last4": "5678"}]
+    assert ask(bridge, 4, "models.local")[0]["result"][0]["k"] == "ollama"
+    assert ask(bridge, 5, "models.add_local", {"name": "test-server", "url": "http://127.0.0.1:8080/v1"})[0]["result"][0]["k"] == "test-server"
+    assert ask(bridge, 6, "auth.login", {"provider": "openai"})[0]["result"] == {"id": "l1"}
+    for rid, (cmd, path) in enumerate([("auth.cancel", "/auth/cancel"), ("auth.code", "/auth/code"), ("auth.logout", "/auth/logout"), ("keys.delete", "/keys/delete")], start=7):
         assert ask(bridge, rid, cmd, {"x": 1})[0]["ok"] is True
         assert (StubSenses.seen[-1]["path"], StubSenses.seen[-1]["body"]) == (path, {"x": 1})
     assert "ak_test_5678" not in caplog.text, "a key value never reaches the brain's log"
@@ -191,7 +200,7 @@ def test_the_event_stream_comes_back_after_senses_drops_it(bridge):
 
 def test_hello_lists_the_relayed_commands(bridge):
     commands = ask(bridge, 1, "hello")[0]["result"]["commands"]
-    assert {"auth.state", "auth.login", "auth.cancel", "auth.code", "auth.logout", "keys.set", "keys.delete"} <= set(commands)
+    assert {"auth.state", "auth.login", "auth.cancel", "auth.code", "auth.logout", "keys.set", "keys.delete", "keys.list", "models.local", "models.add_local"} <= set(commands)
 
 
 def test_senses_that_cannot_be_reached_is_an_error_not_a_hang(tmp_path):

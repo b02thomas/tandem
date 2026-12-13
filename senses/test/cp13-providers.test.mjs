@@ -34,7 +34,7 @@ const refresh = async () => { // refreshAuthNow's sign-in check, sidekick.mjs
   oauthOn.anthropic = await auth.hasClaudeCodeLogin();
   oauthOn.openai = await auth.hasCredentials(dualAuthProvider('openai')?.oauthKey ?? 'openai');
 };
-assert.match(side, /p === 'anthropic' \? auth\.hasClaudeCodeLogin\(\) : auth\.hasCredentials\(dualAuthProvider\(p\)\?\.oauthKey \?\? p\)/, 'mirrors sidekick refreshAuthNow');
+assert.match(side, /Promise\.all\(\[auth\.hasClaudeCodeLogin\(\), claudeCodeAuthStatus\(\)\]\)/, 'reads Claude account details without changing the saved sign-in marker');
 const claudeOpts = (signal) => ({ signal, binary: process.execPath, binaryArgs: [fakeClaude], home: path.join(tmp, 'cc'), browserWaitMs: 2_000 });
 const callbacks = (log) => ({ onOpenUrl: (u) => log.push(['open', u]), onStatus: (m) => log.push(['status', m]), onPromptCode: async () => { log.push(['code']); return ''; } });
 
@@ -42,6 +42,12 @@ const callbacks = (log) => ({ onOpenUrl: (u) => log.push(['open', u]), onStatus:
 {
   await refresh();
   assert.deepEqual(cards().map((c) => [c.id, c.name, c.connected]), [['anthropic', 'Claude', false], ['openai', 'ChatGPT', false]]);
+  assert.deepEqual(signInCards(['anthropic', 'openai'], (id) => oauthOn[id], {}, {
+    anthropic: { account: 'claude@example.test', plan: 'Pro' }, openai: {},
+  }), [
+    { id: 'anthropic', name: 'Claude', company: 'Anthropic', connected: false, account: 'claude@example.test', plan: 'Pro' },
+    { id: 'openai', name: 'ChatGPT', company: 'OpenAI', connected: false },
+  ], 'provider details are included only when known');
   const log = [];
   const status = await signInWithClaudeCode(auth, callbacks(log), claudeOpts(new AbortController().signal));
   assert.equal(status.loggedIn, true);
@@ -142,7 +148,7 @@ const crewCfg = { builder: 'codex:gpt-5.5', scout: 'codex:gpt-bogus' };
   process.env.FAKE_CODEX_SIGNED_OUT = '1';
   const st = await probeCodex(codex);
   delete process.env.FAKE_CODEX_SIGNED_OUT;
-  assert.deepEqual(st, { ok: false, reason: 'Codex is signed out. Run codex login in a terminal.' });
+  assert.deepEqual(st, { ok: false, version: '0.155.1', reason: 'Codex is signed out. Run codex login in a terminal.' });
   assert.deepEqual(activeCrew(crewCfg, crewRunnable(st)), []);
   assert.match(side, /if \(!codexState\.ok\) throw new Error\(`\$\{codexState\.reason\} \(Codex is picked for this subagent/);
 }

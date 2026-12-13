@@ -1,7 +1,7 @@
 import { J } from '../core.js';
 import { on, request } from '../brain.js';
 /* Settings → Models & sign-ins: subscriptions with a browser sign-in (redirect + callback), CLI detection with download,
-   API keys into the Keychain, local servers, and the default model per role (written to ~/Tandem/_config/models.toml). */
+   API key management, local servers, and the default model per role (written to ~/Tandem/_config/models.toml). */
 const { ic, esc } = J;
 Object.assign(J.icons, {
   key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M15 8l2 2"/>',
@@ -15,9 +15,10 @@ const drawChk = (s = 13) => `<svg class="ic dchk" width="${s}" height="${s}" vie
 
 /* ---------- state: what the brain reports for this Mac, re-read after every change ---------- */
 const M = { state: null, pending: null, keyEdit: null, keyVal: '', showMoreKeys: false };
-async function load() {
-  const [auth, clis, keys, local, roles, models] = await Promise.all([request('auth.state'), request('harness.list'), request('keys.list'), request('models.local'), request('models.roles'), request('models.list')]);
-  M.state = { subs: auth.subs, clis, keys, local, roles, models };
+async function load(refresh = false) {
+  const [auth, clis, keys, local, roles, models] = await Promise.all([request('auth.state'), request('harness.list', { refresh }), request('keys.list'), request('models.local'), request('models.roles'), request('models.list')]);
+  M.state = { subs: auth.subs, clis, keys, local, roles: roles?.roles ?? roles, models };
+  for (const notice of roles?.notifications ?? []) J.toast({ kind: 'warn', title: 'Default model changed', body: notice });
 }
 const reload = () => load().then(() => J.refresh());
 const sub = (k) => M.state.subs.find((x) => x.k === k), cli = (k) => M.state.clis.find((x) => x.k === k);
@@ -27,17 +28,18 @@ J.modelsTab = () => {
   if (!M.state) { reload(); return '<div class="small muted">Reading what is set up on this Mac…</div>'; }
   const subRow = (s) => {
     const c = cli(s.cli), wait = M.pending === s.k;
-    const status = s.on ? `<span class="ok-l">${drawChk(12)}Signed in · ${esc(s.who)} · ${esc(s.plan)}</span>` : wait ? `<span class="muted"><span class="m-spin" style="display:inline-block;vertical-align:-2px;margin-right:6px"></span>Waiting for your browser…</span>` : `<span class="muted">Not signed in</span>`;
+    const accountPlan = [s.who, s.plan].filter(Boolean).map(esc).join(' · ');
+    const status = s.on ? `<span class="ok-l">${drawChk(12)}Signed in${accountPlan ? ` · ${accountPlan}` : ''}</span>` : wait ? `<span class="muted"><span class="m-spin" style="display:inline-block;vertical-align:-2px;margin-right:6px"></span>Waiting for your browser…</span>` : `<span class="muted">Not signed in</span>`;
     const btn = s.on ? `<button class="btn sm" data-act="mdl-out" data-v="${s.k}">${ic('logout', 13)}Sign out</button>` : wait ? `<button class="btn sm ghost" data-act="mdl-cancel">Cancel</button>${s.paste ? `<button class="btn sm" data-act="mdl-code" data-v="${s.k}">Paste code</button>` : ''}` : `<button class="btn sm p" data-act="mdl-in" data-v="${s.k}">${ic('external', 13)}Sign in</button>`;
     return `<div class="mrow">${logo(s.logo)}<div class="sr-t"><b>${esc(s.n)}</b><span>${status}</span><span class="tiny muted">${esc(s.note)}${c ? ` · CLI: ${c.ver ? `<span style="color:var(--green)">${esc(c.n)} ${esc(c.ver)}</span>` : `<span style="color:var(--amber)">${esc(c.n)} not installed</span>`}` : ''}</span></div><div class="row" style="gap:6px">${btn}</div></div>`;
   };
-  const cliRow = (c) => `<div class="mrow">${logo(c.logo)}<div class="sr-t"><b>${esc(c.n)}</b><span>${c.ver ? `<span class="ok-l">${drawChk(12)}Installed · ${esc(c.ver)}</span> <span class="mono tiny muted">${esc(c.path)}</span>` : c.installing ? `<span class="muted"><span class="m-spin" style="display:inline-block;vertical-align:-2px;margin-right:6px"></span>Installing…</span>` : `<span style="color:var(--amber)">Not found on this Mac</span> <span class="mono tiny muted">${esc(c.inst)}</span>`}</span><span class="tiny muted">${esc(c.login)}</span></div>${c.ver ? `<button class="btn sm ghost" data-act="mdl-check" data-v="${c.k}">${ic('refresh', 13)}Check again</button>` : c.installing ? '' : `<button class="btn sm" data-act="mdl-install" data-v="${c.k}">${ic('download', 13)}Download</button>`}</div>`;
+  const cliRow = (c) => `<div class="mrow">${c.logo ? logo(c.logo) : ic('terminal', 20)}<div class="sr-t"><b>${esc(c.n)}</b><span>${c.ver ? `<span class="ok-l">${drawChk(12)}Installed · ${esc(c.ver)}</span> <span class="mono tiny muted">${esc(c.path)}</span>` : c.installing ? `<span class="muted"><span class="m-spin" style="display:inline-block;vertical-align:-2px;margin-right:6px"></span>${esc(c.progress || 'Installing…')}</span>` : `<span style="color:var(--amber)">Not found on this Mac</span> <span class="mono tiny muted">${esc(c.inst)}</span>`}</span><span class="tiny muted">${esc(c.login)}</span></div>${c.ver || !c.inst ? `<button class="btn sm ghost" data-act="mdl-check" data-v="${esc(c.k)}">${ic('refresh', 13)}Check again</button>` : c.installing ? '' : `<button class="btn sm" data-act="mdl-install" data-v="${esc(c.k)}">${ic('download', 13)}Download</button>`}</div>`;
   const keys = M.showMoreKeys ? M.state.keys : M.state.keys.slice(0, 6);
-  const keyRow = ({ id: k, name: n, logo: lg, last4 }) => { const val = last4 && `•••• ${last4}`; return `<div class="mrow">${lg ? logo(lg) : `<span class="lg">${ic('key', 15)}</span>`}<div class="sr-t"><b>${esc(n)}</b><span>${val ? `<span class="ok-l">${drawChk(12)}Key in Keychain · ${esc(val)}</span>` : '<span class="muted">No key</span>'}</span></div>
+  const keyRow = ({ id: k, name: n, logo: lg, last4 }) => { const val = last4 && `•••• ${last4}`; return `<div class="mrow">${lg ? logo(lg) : `<span class="lg">${ic('key', 15)}</span>`}<div class="sr-t"><b>${esc(n)}</b><span>${val ? `<span class="ok-l">${drawChk(12)}Key saved · ${esc(val)}</span>` : '<span class="muted">No key</span>'}</span></div>
     ${M.keyEdit === k ? `<input class="inp" style="width:220px" type="password" placeholder="Paste API key" data-in="mdl-key" data-v="${k}" autocomplete="off" spellcheck="false"><button class="btn sm p" data-act="mdl-key-save" data-v="${k}">Save</button><button class="btn sm ghost" data-act="mdl-key-x">Cancel</button>` : val ? `<button class="btn sm ghost" data-act="mdl-key-del" data-v="${k}">Remove</button>` : `<button class="btn sm" data-act="mdl-key-add" data-v="${k}">${ic('plus', 12)}Add key</button>`}</div>`; };
   const localRow = (l) => `<div class="mrow">${l.logo ? logo(l.logo) : `<span class="lg">${ic('cpu', 15)}</span>`}<div class="sr-t"><b>${esc(l.n)}</b><span>${l.state === 'running' ? `<span class="ok-l">${drawChk(12)}Running on localhost · ${l.models.length} models</span>` : '<span class="muted">Not running</span>'}</span>${l.models.length ? `<span class="tiny mono muted">${l.models.map(esc).join(' · ')}</span>` : ''}</div><button class="btn sm ghost" data-act="mdl-local" data-v="${l.k}">${ic('refresh', 13)}${l.state === 'running' ? 'Refresh' : 'Detect'}</button></div>`;
   const roleSel = (r) => { const o = [...M.state.models]; if (!o.includes(M.state.roles[r])) o.unshift(M.state.roles[r]); return `<select class="inp" style="width:220px" data-in="mdl-role" data-v="${r}">${o.map((x) => `<option ${x === M.state.roles[r] ? 'selected' : ''} ${M.state.models.includes(x) ? '' : 'disabled'}>${esc(x)}</option>`).join('')}</select>`; };
-  return `<div class="small sub" style="margin-bottom:14px;max-width:640px">Sign in with the subscriptions you already pay for (Claude, ChatGPT); everything else, Gemini included, uses an API key. ${esc(J.APPNAME || 'Tandem')} opens your browser, you approve there, and the browser sends you back here. Tokens and keys stay in the macOS Keychain.</div>
+  return `<div class="small sub" style="margin-bottom:14px;max-width:640px">Sign in with the subscriptions you already pay for (Claude, ChatGPT); everything else, Gemini included, uses an API key. ${esc(J.APPNAME || 'Tandem')} opens your browser, you approve there, and the browser sends you back here. Provider credentials are managed locally.</div>
     <div class="lbl" style="margin:4px 0 6px">Subscriptions</div><div class="mcard">${M.state.subs.map(subRow).join('')}</div>
     <div class="lbl" style="margin:22px 0 6px">Command-line tools · used as agent harnesses</div><div class="mcard">${M.state.clis.map(cliRow).join('')}<div class="mrow"><span class="lg">${ic('terminal', 15)}</span><div class="sr-t"><b>Your own harness</b><span class="muted">Hermes, OpenCode, Aider… add a folder with <code>HARNESS.toml</code> to <code>~/Tandem/Harnesses/</code></span></div><button class="btn sm ghost" data-act="mdl-harness">${ic('folder', 13)}Open folder</button></div></div>
     <div class="lbl" style="margin:22px 0 6px">API keys</div><div class="mcard">${keys.map(keyRow).join('')}<button class="mmore" data-act="mdl-more">${M.showMoreKeys ? 'Show fewer' : `Show ${M.state.keys.length - 6} more providers`}</button></div>
@@ -50,13 +52,21 @@ J.modelsTab = () => {
 on('auth', ({ provider, phase, text }) => {
   if (phase === 'done') {
     M.pending = null;
-    reload().then(() => { const s = sub(provider); J.toast({ kind: 'ok', title: `${s.n} connected`, body: text === 'code' ? 'Signed in with the code.' : `Signed in with ${s.plan}. Token saved in the Keychain.` }); });
+    reload().then(() => { const s = sub(provider); const detail = [s.who, s.plan].filter(Boolean).join(' · '); J.toast({ kind: 'ok', title: `${s.n} connected`, body: text === 'code' ? 'Signed in with the code.' : detail ? `Signed in · ${detail}.` : 'Sign-in completed.' }); });
   } else if (phase === 'error') {
     M.pending = null; J.refresh();
     J.toast({ kind: 'warn', title: 'Sign-in cancelled', body: `${sub(provider)?.n || provider}: nothing was changed.` });
   }
 });
-on('harness', ({ name, installed }) => { if (installed) reload().then(() => { const c = cli(name); J.toast({ kind: 'ok', title: `${c.n} installed`, body: c.login + '. It can now run background agents.' }); }); });
+on('harness', ({ name, installed, progress }) => {
+  if (!M.state) return;
+  if (installed) return reload();
+  const c = cli(name);
+  if (c && progress) { c.progress = progress; J.refresh(); }
+});
+window.addEventListener('focus', () => {
+  if (M.state && document.querySelector('[data-act="mdl-harness"]')) load(true).then(() => J.refresh());
+});
 J.act['mdl-in'] = async (el) => { M.pending = el.dataset.v; J.refresh(); await request('auth.login', { provider: el.dataset.v }); };
 J.act['mdl-cancel'] = async () => { M.pending = null; await request('auth.cancel'); J.refresh(); };
 J.act['mdl-code'] = (el) => J.dialog('mdl-code', { prov: el.dataset.v });
@@ -64,21 +74,43 @@ J.dlg('mdl-code', { page: 'settings', title: 'Paste the sign-in code', sub: 'If 
   ok: async (v) => { if (!(v.code || '').trim()) { J.toast({ kind: 'warn', title: 'Paste the code first' }); return false; } await request('auth.code', { code: v.code.trim() }); } });
 J.dlg('mdl-custom', { page: 'settings', title: 'Add a local server', sub: 'Any OpenAI-compatible server: llama.cpp, vLLM, oMLX.', tool: 'add_local_server(name, url, api_key?)', ok_label: 'Add', fields: [{ k: 'n', label: 'Name', ph: 'llama.cpp' }, { k: 'url', label: 'URL', ph: 'http://127.0.0.1:8080/v1' }, { k: 'key', label: 'API key (optional)' }],
   ok: async (v) => { if (!(v.url || '').trim()) { J.toast({ kind: 'warn', title: 'Add the server URL' }); return false; } await request('models.add_local', { name: v.n, url: v.url.trim() }); await reload(); J.toast({ kind: 'ok', title: 'Server added', body: v.url }); } });
-J.act['mdl-out'] = (el) => { const s = sub(el.dataset.v); J.confirm({ title: `Sign out of ${s.n}?`, body: `Agents that use ${s.n} fall back to your chat default. The token is removed from the Keychain.`, tool: `sign_out(${s.k})`, ok_label: 'Sign out', danger: true, ok: async () => { await request('auth.logout', { provider: s.k }); await reload(); } }); };
-J.act['mdl-install'] = async (el) => { const c = cli(el.dataset.v); J.toast({ kind: 'info', title: `Installing ${c.n}`, body: c.inst }); await request('harness.install', { name: c.k }); await reload(); };
-J.act['mdl-check'] = async (el) => { const c = await request('harness.detect', { name: el.dataset.v }); J.toast({ kind: 'ok', title: `${c.n} ${c.ver}`, body: `Found at ${c.path}.` }); };
+J.act['mdl-out'] = (el) => { const s = sub(el.dataset.v); J.confirm({ title: `Sign out of ${s.n}?`, body: `Agents that use ${s.n} fall back to your chat default. The local sign-in is removed.`, tool: `sign_out(${s.k})`, ok_label: 'Sign out', danger: true, ok: async () => { await request('auth.logout', { provider: s.k }); await reload(); } }); };
+J.act['mdl-install'] = (el) => {
+  const c = cli(el.dataset.v);
+  J.confirm({
+    title: `Install ${c.n}?`, body: 'This command installs a package globally on your Mac.', tool: c.inst,
+    async ok() {
+      J.closeDlg();
+      c.installing = true;
+      J.refresh();
+      try {
+        await request('harness.install', { name: c.k, command: c.inst, approved: true });
+      } catch (error) {
+        J.toast({ kind: 'warn', title: 'Installation failed', body: error.message });
+      } finally {
+        await reload();
+      }
+    },
+  });
+};
+J.act['mdl-check'] = async (el) => {
+  const row = await request('harness.detect', { name: el.dataset.v });
+  Object.assign(cli(row.k), row);
+  J.refresh();
+  J.toast({ kind: row.ver ? 'ok' : 'info', title: row.n, body: row.ver ? `Installed · ${row.ver}` : 'Not found on this Mac' });
+};
 J.act['mdl-harness'] = () => J.toast({ kind: 'info', title: '~/Tandem/Harnesses/', body: 'Opens in Finder. Add a folder with HARNESS.toml and it shows up here.' });
 J.act['mdl-key-add'] = (el) => { M.keyEdit = el.dataset.v; J.refresh(); setTimeout(() => document.querySelector('[data-in="mdl-key"]')?.focus(), 0); };
 J.act['mdl-key-x'] = () => { M.keyEdit = null; M.keyVal = ''; J.refresh(); };
 J.inp['mdl-key'] = (el) => { M.keyVal = el.value; };
-// The key goes to the Keychain through the brain and is not kept here; the row shows the last 4 characters senses returns.
+// The key goes to Senses through the brain and is not kept here; the row shows the last 4 characters senses returns.
 J.act['mdl-key-save'] = async (el) => {
   const id = el.dataset.v, value = M.keyVal; M.keyVal = '';
   try { await request('keys.set', { id, value }); } catch (e) { return J.toast({ kind: 'warn', title: e.message || 'The key was not saved', body: 'Paste the whole key from the provider’s dashboard.' }); }
   M.keyEdit = null; await reload();
-  J.toast({ kind: 'ok', title: `${M.state.keys.find((k) => k.id === id).name} key saved`, body: 'Stored in the macOS Keychain, never in a file.' });
+  J.toast({ kind: 'ok', title: `${M.state.keys.find((k) => k.id === id).name} key saved`, body: 'Saved locally for this provider.' });
 };
 J.act['mdl-key-del'] = async (el) => { await request('keys.delete', { id: el.dataset.v }); await reload(); };
 J.act['mdl-more'] = () => { M.showMoreKeys = !M.showMoreKeys; J.refresh(); };
-J.act['mdl-local'] = (el) => { const l = M.state.local.find((x) => x.k === el.dataset.v); if (l.state !== 'running' && l.k === 'lmstudio') { J.toast({ kind: 'warn', title: 'LM Studio is not running', body: 'Start its local server (port 1234), then detect again.' }); return; } J.toast({ kind: 'ok', title: `${l.n}: ${l.models.length} models`, body: l.models.join(', ') }); };
-J.inp['mdl-role'] = async (el) => { await request('models.set_role', { role: el.dataset.v, model: el.value }); M.state.roles = await request('models.roles'); J.toast({ kind: 'ok', title: 'Default saved', body: `${el.dataset.v} = ${el.value} in _config/models.toml` }); };
+J.act['mdl-local'] = async (el) => { await reload(); const l = M.state.local.find((x) => x.k === el.dataset.v); J.toast({ kind: l.state === 'running' ? 'ok' : 'warn', title: l.state === 'running' ? `${l.n}: ${l.models.length} models` : `${l.n} is not running`, body: l.models.join(', ') || 'Start its local server, then detect again.' }); };
+J.inp['mdl-role'] = async (el) => { await request('models.set_role', { role: el.dataset.v, model: el.value }); const roles = await request('models.roles'); M.state.roles = roles?.roles ?? roles; J.toast({ kind: 'ok', title: 'Default saved', body: `${el.dataset.v} = ${el.value} in _config/models.toml` }); };

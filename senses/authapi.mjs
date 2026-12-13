@@ -59,6 +59,7 @@ export function authRoutes({ state, oauthProviders, login, cancel, code, logout,
       else throw unknownKey(id);
       return { ok: true };
     },
+    'GET /keys/list': () => providerKey.list(),
     // Server-sent events: each `auth` event as `event: auth`, until the brain closes the stream.
     'GET /events': (req, { res }) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });

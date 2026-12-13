@@ -9,3 +9,7 @@ mcp = true
 step = "$.item.type"
 progress = "$.item.text"
 result = "$.type == 'turn.completed'"
+
+[detect]
+probe = "codex"
+install = "npm install -g @openai/codex"

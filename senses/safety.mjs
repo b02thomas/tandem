@@ -639,3 +639,12 @@ export function checkMcpCall({ name, annotations } = {}) {
   if (a.readOnlyHint === true) return verdict(SAFE);
   return { ...verdict(ASK, "The server doesn't say it only reads."), always: false };
 }
+
+// A manifest may propose a package, never arbitrary shell text. Each install still needs user approval.
+export function checkHarnessInstall(command, home) {
+  if (typeof command !== 'string' || !/^npm install -g (?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:@\d+\.\d+\.\d+)?$/.test(command)) {
+    return verdict(BLOCK, 'Expected one npm package name and optional pinned version');
+  }
+  const decision = classifyCommand(command, home);
+  return decision.level === BLOCK ? decision : verdict(ASK, 'Approve the exact harness install command');
+}

@@ -22,6 +22,9 @@ test('settings: models and sign-ins', async ({ page }) => {
   });
   await test.step('install codex', async () => {
     await p.click('[data-act="mdl-install"][data-v="codex"]');
+    await expect(p.locator('#dlg')).toContainText('npm install -g @openai/codex');
+    await expect(clis).not.toContainText('Installing');
+    await confirm();
     await expect(clis).toContainText('Installing');
     await expect(clis).toContainText('0.98.0', { timeout: 5000 });
   });
