@@ -9,8 +9,18 @@ export function brainClient({ port, token }) {
     if (!r.ok) throw new Error(`brain ${path} answered ${r.status}`);
     return r.json();
   };
+  const post = async (path, body) => {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+    });
+    if (!r.ok) throw new Error(`brain ${path} answered ${r.status}`);
+    return r.json();
+  };
   return {
     /** {agents, harnesses} (CONTRACTS §6). */
     workspaceSnapshot: () => get('/workspace/snapshot'),
+    /** Save one learned note in the brain's canonical memory. */
+    memoryNote: (text, source) => post('/memory/note', { text, source }),
   };
 }

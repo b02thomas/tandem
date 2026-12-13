@@ -326,18 +326,22 @@ async def test_cli_run_token_is_scoped_while_parked_and_revoked_when_done(tmp_pa
         'name = "Token CLI"\nadapter = "cli"\nmcp = true\n', encoding="utf-8"
     )
     (root / "Agents" / "main" / "AGENT.md").write_text(
-        '---\nname: Main\nharness: scripted\ntools: [sample_tool]\n---\nTest agent.\n', encoding="utf-8"
+        '---\nname: Main\nharness: scripted\ntools: [sample_tool, send_email]\n---\nTest agent.\n', encoding="utf-8"
     )
+    (root / "_config" / "approvals.md").write_text("- `send_email`\n", encoding="utf-8")
     def sample_tool(value: str) -> str:
         """Return a value."""
         return value
     def other_tool(value: str) -> str:
         """Return a second value."""
         return value
+    def send_email(to: str) -> str:
+        """Send email after owner approval."""
+        raise AssertionError("CLI must not receive approval-required tools")
 
     tokens = RunTokens()
     harness = Harness(
-        root, models=Models(), tools=(sample_tool, other_tool), adapter_factories={"cli": TokenCliAdapter},
+        root, models=Models(), tools=(sample_tool, other_tool, send_email), adapter_factories={"cli": TokenCliAdapter},
         run_tokens=tokens, mcp_url="http://127.0.0.1:4100/mcp",
     )
     async with harness:

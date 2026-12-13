@@ -58,7 +58,7 @@ def test_hello_lists_the_commands(client):
         reply = ws.receive_json()
     assert reply["id"] == 7 and reply["ok"] is True
     assert reply["result"]["version"]
-    assert reply["result"]["commands"] == ["agents.list", "cards.get", "echo.say", "hello"]
+    assert reply["result"]["commands"] == ["agents.create", "agents.list", "cards.get", "echo.say", "hello"]
 
 
 def test_agents_list_reads_the_workspace_snapshot(tmp_path):
@@ -227,3 +227,43 @@ def test_a_traceback_in_the_log_is_redacted_too(tmp_path):
         if getattr(h, "baseFilename", None) == str(log_file):
             logging.getLogger().removeHandler(h)
             h.close()
+
+
+def test_memory_http_routes_write_then_recall_with_source(tmp_path):
+    from tandem_brain.memory import Memory
+    from tandem_brain.store import Store
+
+    store = Store(":memory:")
+    memory = Memory(tmp_path, store)
+    config = Config(token=TOKEN, home=tmp_path, brain_port=0, senses_port=0)
+    with TestClient(create_app(config, memory=memory)) as c:
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        saved = c.post("/memory/note", headers=headers, json={"text": "Prefers short answers", "source": "chat:1"})
+        found = c.get("/memory/recall?q=short", headers=headers)
+    assert saved.status_code == 200 and saved.json()["id"]
+    assert found.status_code == 200
+    assert found.json()["results"][0]["sources"] == ["chat:1"]
+    store.close()
+
+
+def test_create_agent_persists_a_discoverable_folder_without_overwriting(tmp_path):
+    harness = tmp_path / "Harnesses/deepagents"
+    harness.mkdir(parents=True)
+    (harness / "HARNESS.toml").write_text('name = "Deepagents"\ncommand = "python"\nargs = []\n')
+    config = Config(token=TOKEN, home=tmp_path, brain_port=0, senses_port=0)
+    args = {"name": "Inbox Butler", "role": "Draft: replies", "color": "#059669"}
+    with TestClient(create_app(config)) as c, c.websocket_connect("/bridge") as ws:
+        ws.send_json({"token": TOKEN})
+        for i, name in enumerate(["Inbox Butler", "Inbox Butler", "runs", "  "]):
+            ws.send_json({"id": i, "cmd": "agents.create", "args": {**args, "name": name}})
+            reply = ws.receive_json()
+            if i == 0:
+                assert reply["result"]["id"] == "inbox-butler"
+            else:
+                assert reply["error"]["code"] == ("already_exists" if i == 1 else "bad_args")
+    with TestClient(create_app(config)) as c:
+        data = c.get("/workspace/snapshot", headers={"Authorization": f"Bearer {TOKEN}"}).json()
+    agent, = data["agents"]
+    assert agent["instructions"] == args["role"]
+    assert agent["color"] == args["color"]
+    assert not agent["warnings"]

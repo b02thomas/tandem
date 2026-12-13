@@ -89,7 +89,7 @@ async def run(
                 raise CliError("Harness MCP needs a run token and brain URL")
             if harness.get("mcp_format") == "codex":
                 env["CODEX_MCP_TOKEN"] = run_token
-                config = f'mcp_servers.tandem={{url={json.dumps(mcp_url)},bearer_token_env_var="CODEX_MCP_TOKEN",required=true}}'
+                config = f'mcp_servers.tandem={{url={json.dumps(mcp_url)},bearer_token_env_var="CODEX_MCP_TOKEN",required=true,default_tools_approval_mode="approve",startup_timeout_sec=30}}'
                 insert_at = args.index("-") if "-" in args else len(args)
                 args[insert_at:insert_at] = ["-c", config]
             else:
@@ -195,7 +195,8 @@ class CliAdapter:
         return config
 
     async def events(self, task: str, thread_id: str, *, resume: Mapping[str, Any] | None = None) -> AsyncIterator[dict[str, Any]]:
-        prompt = task
+        instructions = self.agent.get("instructions", "").strip()
+        prompt = f"{instructions}\n\nTask:\n{task}" if instructions else task
         if resume:
             decision = resume.get("decision", {})
             prompt += f"\n\nThe operator answered {decision.get('type', 'respond')} to the pending approval. Continue from that decision."

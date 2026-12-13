@@ -18,6 +18,8 @@ from tandem_brain.server.app import create_app
 from tandem_brain.server.run_tokens import RunTokens
 from tandem_brain.store import Store
 from tandem_brain.tools.registry import create_registry
+from tandem_brain.cards import Cards, create_tool as cards_tool
+from tandem_brain.memory import Memory, create_tools as memory_tools
 
 TOKEN = "cd" * 32
 
@@ -34,7 +36,9 @@ def served(tmp_path_factory):
     config = Config(token=TOKEN, home=tmp_path_factory.mktemp("home"), brain_port=free_port(), senses_port=0)
     store = Store(":memory:")
     registry = create_registry(store)
-    app = create_app(config, run_tokens=tokens, tool_functions=registry.functions)
+    memory = Memory(config.home, store)
+    functions = (*registry.functions, cards_tool(Cards(config.home, store)), *memory_tools(memory))
+    app = create_app(config, run_tokens=tokens, tool_functions=functions)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=config.brain_port, log_config=None))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -79,6 +83,17 @@ async def test_a_tool_outside_the_runs_list_is_hidden_and_refused(served):
     refused = await session_call(url, run, call_calendar)
     assert isinstance(refused, MCPError)
     assert refused.error.message == "The tool calendar.read is not allowed in this run"
+
+
+async def test_memory_module_tools_work_over_the_actual_mcp_transport(served):
+    url, tokens, _, _, _ = served
+    run = tokens.mint(["memory.note", "memory.recall"])
+    listed = await session_call(url, run, lambda s: s.list_tools())
+    assert {tool.name for tool in listed.tools} == {"memory.note", "memory.recall"}
+    saved = await session_call(url, run, lambda s: s.call_tool("memory.note", {"text": "Likes green tea", "source": "mcp-test"}))
+    recalled = await session_call(url, run, lambda s: s.call_tool("memory.recall", {"query": "green tea"}))
+    assert not saved.is_error and not recalled.is_error
+    assert "mcp-test" in str(recalled.content)
 
 
 async def test_mcp_listing_matches_in_process_registry_for_allowed_set(served):

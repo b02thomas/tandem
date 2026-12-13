@@ -2,20 +2,162 @@
 
 import logging
 import os
+import asyncio
+import json
 import stat
 import sys
 import threading
+import tomllib
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
 
 import uvicorn
 
 from tandem_brain import config as config_mod
 from tandem_brain import harness, logs
 from tandem_brain.events import Hub
+from tandem_brain.models import Models
+from tandem_brain.cards import Cards, create_tool as cards_tool
+from tandem_brain.memory import Memory, create_tools as memory_tools
+from tandem_brain.mcp_tools import create_tools as user_mcp_tools
+from tandem_brain.scheduler import LoopClock, Scheduler
 from tandem_brain.senses import Senses, relay_commands
 from tandem_brain.server.app import create_app
+from tandem_brain.server.run_tokens import RunTokens
 from tandem_brain.store import Store
 from tandem_brain.store.commands import store_commands
 from tandem_brain.tools.registry import create_registry
+from tandem_brain.workspace import load as load_workspace
+
+
+@dataclass
+class BrainModules:
+    cards: Cards
+    memory: Memory
+    scheduler: Scheduler
+    tools: tuple[Any, ...]
+    harness: Any
+    run_tokens: RunTokens
+    chat: Any
+
+
+def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: Senses | None = None) -> BrainModules:
+    """Construct the shared modules and callable tuple used by Harness and MCP."""
+    from tandem_brain.chat import Chat
+
+    tool_registry = create_registry(store)
+    async def resume_card(card: dict[str, Any]) -> dict[str, Any]:
+        run_id = card.get("run")
+        if not isinstance(run_id, str) or not run_id:
+            raise RuntimeError("The approval card has no parked run id")
+        run = harness_runner.runs.get(run_id) or await harness_runner.restore(run_id)
+        if not run.ask:
+            raise RuntimeError("The parked run has no pending approval")
+        fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
+        edited_action = fields.get("edited_action")
+        if edited_action is None and isinstance(card.get("draft"), str):
+            edited_action = {"draft": card["draft"]}
+        decision = {"type": "edit", "edited_action": edited_action} if edited_action is not None else "yes"
+        await run.answer(run.ask["askId"], decision)
+        result = None
+        async for event in run.events():
+            if event.get("kind") == "result":
+                result = event.get("data")
+        if isinstance(result, dict) and result.get("status") == "failed":
+            raise RuntimeError(result.get("error") or "The approved run failed")
+        return result or {"status": run.state}
+
+    cards = Cards(config.home, store, resume_run=resume_card)
+    memory = Memory(config.home, store)
+    user_tools = user_mcp_tools(senses) if senses else ()
+    functions = (*tool_registry.functions, cards_tool(cards), *memory_tools(memory), *user_tools)
+    run_tokens = RunTokens()
+    role_models = _role_models(config.home)
+    harness_runner = harness.Harness(
+        config.home,
+        models=Models(config),
+        tools=functions,
+        default_model=lambda agent: _agent_model(agent, role_models, config.home),
+        run_tokens=run_tokens,
+        mcp_url=f"http://127.0.0.1:{config.brain_port}/mcp",
+    )
+    chat = Chat(harness_runner, store, hub.publish)
+    harness_runner.on_event = chat.on_run_event
+
+    async def dispatch_job(job: dict[str, Any] | None) -> str:
+        if not isinstance(job, dict):
+            raise RuntimeError("The scheduled job payload is missing")
+        snapshot = load_workspace(config.home)
+        requested = job.get("subagent")
+        agent = next((item for item in snapshot.agents if item.get("id") == requested or item.get("name") == requested), None)
+        if agent is None:
+            job_type = job.get("type", "researcher")
+            agent = next((item for item in snapshot.agents if item.get("type") == job_type and not item.get("error")), None)
+        if agent is None:
+            raise RuntimeError(f"No workspace agent matches scheduled type {job.get('type', 'researcher')}")
+        task = f"Scheduled job: {job.get('title', 'Routine')}\n\n{job.get('brief', '')}".strip()
+        started = await chat.send({"agent": agent["id"], "text": task})
+        run = harness_runner.runs[started["runId"]]
+        asyncio.create_task(_drain_run(run))
+        return started["runId"]
+
+    async def heartbeat() -> str:
+        run = await harness_runner.start("main", "Hourly check: review current workspace state. If there is no useful update or action, answer exactly [quiet].")
+        answer = ""
+        async for event in run.events():
+            if event.get("kind") == "result":
+                result = event.get("data") or {}
+                answer = str(result.get("text") or result.get("error") or "") if isinstance(result, dict) else str(result)
+        return answer
+
+    def post_heartbeat(answer: Any) -> None:
+        if not isinstance(answer, str) or not answer.strip():
+            return
+        store.apply({"entity": "message", "op": "insert", "data": {
+            "id": "msg_" + uuid.uuid4().hex,
+            "agent": "main", "who": "assistant", "t": datetime.now().astimezone().strftime("%H:%M"), "text": answer,
+        }}, by="agent")
+
+    scheduler = Scheduler(config.home, LoopClock(), cards=cards, routes={"job": dispatch_job}, heartbeat=heartbeat, post=post_heartbeat, dream=memory.dream)
+    return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat)
+
+
+async def _drain_run(run: Any) -> None:
+    async for _event in run.events():
+        pass
+
+
+def _role_models(home: Path) -> dict[str, str]:
+    try:
+        with (home / "_config" / "models.toml").open("rb") as file:
+            roles = tomllib.load(file).get("roles", {})
+        return roles if isinstance(roles, dict) else {}
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def _agent_model(agent: dict[str, Any], roles: dict[str, str], home: Path) -> str | dict[str, str | None] | None:
+    if isinstance(agent.get("model"), str) and ":" in agent["model"]:
+        return agent["model"]
+    role = agent.get("type", "chat")
+    candidate = roles.get(role) or roles.get("chat")
+    if isinstance(candidate, str) and ":" in candidate:
+        return candidate
+    if candidate:
+        model_id = None
+        try:
+            settings = json.loads((home / "Data" / "settings.json").read_text(encoding="utf-8"))
+            provider, model = settings.get("provider"), settings.get("model")
+            if provider and model:
+                model_id = f"{provider}:{model}"
+        except (OSError, ValueError, AttributeError):
+            pass
+        if (home / "Harnesses" / candidate).is_dir():
+            return {"harness": candidate, "model": model_id}
+    return None
 
 
 def exit_when_parent_goes() -> None:
@@ -47,7 +189,13 @@ def seed_demo() -> None:
     (home / "Data").mkdir(parents=True, exist_ok=True)
     store = Store(home / "Data" / "tandem.db")
     try:
-        n = seed(store, *demo_data())
+        data, settings = demo_data()
+        cards = Cards(home, store)
+        if any(cards.folder.rglob("*.md")):
+            raise SystemExit("seed: Prepared already holds cards")
+        n = seed(store, data, settings)
+        for row in data["card"]:
+            cards.prepare({**row, "app": row["src"], "account": row.get("acct"), "created": Path(row["file"]).name[:10]})
     finally:
         store.close()
     print(f"seeded {n} rows into {home / 'Data' / 'tandem.db'}")
@@ -60,16 +208,57 @@ def main() -> None:
     log = logs.setup(config.log_file, [config.token])
     exit_when_parent_goes()
     store = Store(config.home / "Data" / "tandem.db")
-    tool_registry = create_registry(store)
     # Without a senses port (the brain started on its own) there is no one to relay sign-ins and keys to.
     senses = Senses(config) if config.senses_port else None
     hub = Hub(senses.auth_events) if senses else Hub()
     store.subscribe(lambda e: hub.publish("changed", e))
     commands = {**store_commands(store), **(relay_commands(senses) if senses else {})}
-    app = create_app(config, commands=commands, events=hub.stream, publish_event=hub.publish, tool_functions=tool_registry.functions)
+    modules = compose_modules(config, store, hub, senses=senses)
+    commands.update(modules.chat.commands())
+    commands.update(_card_commands(modules.cards))
+    commands.update(_run_commands(modules.harness))
+    app = create_app(
+        config,
+        commands=commands,
+        events=hub.stream,
+        publish_event=hub.publish,
+        tool_functions=modules.tools,
+        harness=modules.harness,
+        scheduler=modules.scheduler,
+        memory=modules.memory,
+        run_tokens=modules.run_tokens,
+    )
     log.info("start port=%s home=%s", config.brain_port, config.home)
     # 127.0.0.1 only (CONTRACTS §1); uvicorn's own access log stays off so no request line is written twice.
     uvicorn.run(app, host="127.0.0.1", port=config.brain_port, log_config=None, access_log=False)
+
+
+def _card_commands(cards: Cards) -> dict[str, Any]:
+    return {
+        "cards.list": lambda args: {"cards": cards.list(args.get("filter"))},
+        "cards.decide": lambda args: cards.decide(args.get("id", ""), args.get("decision", ""), args.get("edits")),
+        "cards.undo": lambda args: cards.undo(args.get("id", "")),
+        "cards.snooze": lambda args: cards.snooze(args.get("id", ""), args.get("until", "")),
+        "cards.reopen": lambda args: cards.reopen(args.get("id", "")),
+        "cards.note": lambda args: cards.note(args.get("id", ""), args.get("reason", "")),
+    }
+
+
+def _run_commands(manager: Any) -> dict[str, Any]:
+    async def current(run_id: str) -> Any:
+        return manager.runs.get(run_id) or await manager.restore(run_id)
+
+    async def answer(args: dict[str, Any]) -> dict[str, str]:
+        run = await current(args.get("runId", ""))
+        await run.answer(args.get("askId", ""), args.get("decision", ""))
+        return {"runId": run.id, "status": run.state}
+
+    async def cancel(args: dict[str, Any]) -> dict[str, str]:
+        run = await current(args.get("runId", ""))
+        await run.cancel()
+        return {"runId": run.id, "status": run.state}
+
+    return {"runs.answer": answer, "runs.cancel": cancel}
 
 
 if __name__ == "__main__":

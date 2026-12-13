@@ -1,7 +1,7 @@
 name = "Codex"
 adapter = "codex"
 command = "codex"
-args = ["exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--sandbox", "read-only", "--ephemeral", "-C", "{scope}", "-c", 'approval_policy="never"', "-c", 'features.shell_tool=false', "-c", 'features.unified_exec=false', "-c", 'features.view_image=false', "-"]
+args = ["exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--sandbox", "read-only", "--ephemeral", "-C", "{scope}", "-c", 'approval_policy="never"', "-c", 'features.shell_tool=false', "-c", 'features.unified_exec=false', "-c", 'features.view_image=false', "-c", 'features.multi_agent=false', "-c", 'features.apps=false', "-c", 'features.plugins=false', "-c", 'features.browser_use=false', "-c", 'features.computer_use=false', "-c", 'features.image_generation=false', "-c", 'features.tool_search_always_defer_mcp_tools=false', "-"]
 protocol = "jsonl"
 mcp = true
 

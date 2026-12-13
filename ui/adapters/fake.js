@@ -61,12 +61,9 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       changed('setting', Object.keys(values).join(','));
       return { ...SETTINGS, ...saved };
     },
-    'agents.create': ({ name, role, model, av, color, scopes, sandbox }) => {
-      if (!(name || '').trim()) fail('bad_args', 'An agent needs a name');
-      const a = insert('agent', { name, role, model, av, color, scopes, sandbox }, 'you');
-      insert('message', { agent: a.id, day: 'Today' }, 'you');
-      insert('message', { agent: a.id, who: a.id, t: now(), text: `Hi, I’m ${name}. Role: ${role}. I can reach ${scopes.join(', ')} and nothing else.`, steps: ['Sandbox created', 'Role loaded'] }, 'you');
-      return a;
+    'agents.create': ({ name, role, color }) => {
+      if (!name?.trim() || !role?.trim()) fail('bad_args', 'Enter an agent name and role');
+      return insert('agent', { name, role, color, harness: 'deepagents' }, 'you');
     },
     // Your message is stored at once; the agent answers a moment later (canned replies, or a handoff to the agent
     // named with @). The brain streams the same rows as `changed` events.
@@ -75,15 +72,28 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       const t = now();
       const msg = insert('message', { agent, who: 'me', t, text }, 'you');
       const target = table('agent').find((x) => x.id !== agent && text.includes('@' + x.name));
+      if (target) {
+        const task = text.replace('@' + target.name, '').trim();
+        const run = insert('run', { name: `${target.name} · Handoff`, agent: target.name, status: 'running', pct: 4, note: task.slice(0, 60) || 'Working on your request', sandbox: 'Strands Box', done: `${target.name} finished: result posted in its DM`, speed: 10 }, 'agent');
+        handoffs.set(run.id, { target: target.id, source: agent });
+        insert('message', { agent, who: agent, t, text: '', card: { agent: target.id, lane: run.id, title: task || 'Task', go: 'chat' } }, 'agent');
+        return { runId: run.id, id: msg.id };
+      }
+      const runId = `run_${uid()}`;
+      const response = reply(a, text);
+      const pieces = response.text.match(/.{1,24}(?:\s|$)/g) || [response.text];
+      pieces.forEach((piece, index) => setTimeout(() => emit('run', {
+        runId, agent, thread: agent, kind: 'progress', data: { text: pieces.slice(0, index + 1).join('') },
+      }), 100 + index * 90));
       setTimeout(() => {
-        if (target) {
-          const task = text.replace('@' + target.name, '').trim();
-          const run = insert('run', { name: `${target.name} · Handoff`, agent: target.name, status: 'running', pct: 4, note: task.slice(0, 60) || 'Working on your request', sandbox: 'Strands Box', done: `${target.name} finished: result posted in its DM`, speed: 0.5 }, 'agent');
-          handoffs.set(run.id, target.id);
-          insert('message', { agent, who: agent, t, text: `Handed off to ${target.name} as a Parallel Subagent. It works in its own sandbox and reports back here.`, card: { agent: target.id, lane: run.id, title: task || 'Task', go: 'chat' } }, 'agent');
-        } else insert('message', { agent, who: agent, t, ...reply(a, text) }, 'agent');
+        insert('message', { agent, who: agent, t, ...response }, 'agent');
+        emit('run', { runId, agent, thread: agent, kind: 'result', data: { text: response.text } });
       }, 1100);
-      return { id: msg.id };
+      return { runId, id: msg.id };
+    },
+    'chat.mention': ({ agent, target, text }) => {
+      const selected = table('agent').find((item) => item.id === target) || fail('not_found', `No agent ${target}`);
+      return handlers['chat.send']({ agent, text: `@${selected.name} ${text}` });
     },
     // A background run: progress ticks in the fake; the brain sends the same `changed` and `run` events.
     'runs.start': ({ name, agent, note, sandbox = 'Strands Box', done, go, speed }) => {
@@ -149,19 +159,24 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       }
       if (l.status !== 'running') continue;
       l.pct = Math.min(100, l.pct + (l.speed || 1) * (6 + Math.random() * 10));
+      const handoff = handoffs.get(l.id);
+      if (handoff) emit('run', { runId: l.id, agent: handoff.target, thread: handoff.source, kind: 'progress', data: { text: 'Working in the delegated agent’s workspace.' } });
       if (l.pct >= 100) {
         l.status = 'done';
+        let thread;
         if (handoffs.has(l.id)) {
-          const to = handoffs.get(l.id);
+          const { target: to, source } = handoffs.get(l.id);
+          thread = source;
           handoffs.delete(l.id);
           insert('message', { agent: to, who: to, t: now(), text: 'Done. Here is what I found, grounded in my scoped folders only.', steps: ['Read scoped context', 'Posted result'] }, 'agent');
           const a = table('agent').find((x) => x.id === to);
           if (a) { a.unread = (a.unread || 0) + 1; changed('agent', to, 'agent'); }
+          emit('run', { runId: l.id, agent: to, thread: source, kind: 'progress', data: { text: 'The delegated agent has a result.' } });
         }
         const n = { kind: 'subagent', title: `Parallel Subagent done · ${l.name}`, body: l.done || l.note, go: l.go };
         insert('notification', { time: new Date().toTimeString().slice(0, 5), read: false, ...n }, 'agent');
         emit('notify', n);
-        emit('run', { runId: l.id, agent: l.agent, kind: 'result', data: { status: 'done' } });
+        emit('run', { runId: l.id, agent: l.agent, ...(thread ? { thread } : {}), kind: 'result', data: { status: 'done' } });
       }
       changed('run', l.id, 'agent');
     }

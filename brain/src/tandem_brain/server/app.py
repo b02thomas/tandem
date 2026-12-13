@@ -28,7 +28,7 @@ from tandem_brain.config import Config
 from tandem_brain.errors import CommandError  # re-exported: commands raise it, _answer turns it into a reply
 from tandem_brain.server.mcp import create_mcp
 from tandem_brain.server.run_tokens import RunTokens
-from tandem_brain.workspace import load as load_workspace, watch as watch_workspace
+from tandem_brain.workspace import create_agent, load as load_workspace, watch as watch_workspace
 
 log = logging.getLogger("tandem_brain.server")
 
@@ -80,12 +80,16 @@ def create_app(
     events: EventSource | None = None,
     publish_event: Callable[[str, dict[str, Any]], None] | None = None,
     tool_functions: Iterable[Callable[..., Any]] | None = None,
+    harness: Any = None,
+    scheduler: Any = None,
+    memory: Any = None,
 ) -> ASGIApp:
     """`events`, when given, is read for the app's lifetime; each event it yields goes to every signed-in socket."""
     run_tokens = run_tokens if run_tokens is not None else RunTokens()
     mcp = create_mcp(run_tokens, tool_functions or ())
     mcp_routes = mcp.streamable_http_app(streamable_http_path="/mcp").routes
     table: dict[str, Handler] = dict(commands or {})
+    table["agents.create"] = lambda args: create_agent(config.home, args)
     table["agents.list"] = lambda _args: {"agents": load_workspace(config.home).agents}
     table["hello"] = lambda _args: {"version": __version__, "commands": sorted(table)}
     # Signed-in sockets, each with a lock so an event and a command's answer are never written at the same time.
@@ -114,6 +118,28 @@ def create_app(
     async def workspace_snapshot(_request: Request) -> JSONResponse:
         return JSONResponse(load_workspace(config.home).as_dict())
 
+    async def memory_note(request: Request) -> JSONResponse:
+        if memory is None:
+            return JSONResponse({"error": "memory unavailable"}, status_code=503)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError
+            ident = memory.note(body.get("text", ""), body.get("source", ""))
+            return JSONResponse({"id": ident})
+        except (ValueError, TypeError, CommandError) as error:
+            return JSONResponse({"error": str(error) or "expected {text, source}"}, status_code=400)
+
+    async def memory_recall(request: Request) -> JSONResponse:
+        if memory is None:
+            return JSONResponse({"error": "memory unavailable"}, status_code=503)
+        query = request.query_params.get("q", "")
+        scope = request.query_params.get("scope")
+        try:
+            return JSONResponse({"results": memory.recall(query, scope)})
+        except CommandError as error:
+            return JSONResponse({"error": str(error)}, status_code=400)
+
     async def bridge(ws: WebSocket) -> None:
         await ws.accept()
         try:
@@ -139,15 +165,16 @@ def create_app(
 
     async def _answer(frame: Any) -> dict[str, Any]:
         # A frame that isn't {id, cmd, args} with args an object gets an error reply; the socket stays open.
-        if not isinstance(frame, dict) or not isinstance(frame.get("args", {}), dict | None):
-            rid = frame.get("id") if isinstance(frame, dict) else None
+        is_object = isinstance(frame, dict)
+        rid = frame.get("id") if is_object else None
+        if not is_object or not isinstance(frame.get("args"), dict | None):
             return {"id": rid, "ok": False, "error": {"code": "bad_frame", "message": "A frame is {id, cmd, args} with args an object"}}
-        rid, cmd, args = frame.get("id"), frame.get("cmd"), frame.get("args") or {}
+        cmd, args = frame.get("cmd"), frame.get("args")
         handler = table.get(cmd) if isinstance(cmd, str) else None
         if handler is None:
             return {"id": rid, "ok": False, "error": {"code": "unknown_command", "message": f"No command {cmd}"}}
         try:
-            return {"id": rid, "ok": True, "result": await _run(handler, args)}
+            return {"id": rid, "ok": True, "result": await _run(handler, args or {})}
         except CommandError as e:
             return {"id": rid, "ok": False, "error": {"code": e.code, "message": str(e)}}
         except Exception as e:  # a command's bug is the caller's error reply, not a dropped connection
@@ -158,8 +185,8 @@ def create_app(
     async def lifespan(_app):
         pump = asyncio.create_task(broadcast(events)) if events else None
         watcher = None
+        loop = asyncio.get_running_loop()
         if publish_event:
-            loop = asyncio.get_running_loop()
             watcher = watch_workspace(
                 config.home,
                 lambda snapshot: loop.call_soon_threadsafe(
@@ -167,14 +194,33 @@ def create_app(
                 ),
             )
         try:
+            if harness:
+                await harness.open()
+            if memory:
+                memory.import_legacy()
+            if scheduler:
+                scheduler.import_legacy_jobs()
+                scheduler.bind_loop(loop)
+                scheduler.start()
             async with mcp.session_manager.run():
                 yield
         finally:
+            if scheduler:
+                scheduler.stop()
             if watcher:
                 watcher.stop()
             if pump:
                 pump.cancel()
                 await asyncio.gather(pump, return_exceptions=True)
+            if harness:
+                await harness.close()
 
-    routes = [Route("/health", health), Route("/workspace/snapshot", workspace_snapshot), WebSocketRoute("/bridge", bridge), *mcp_routes]
+    routes = [
+        Route("/health", health),
+        Route("/workspace/snapshot", workspace_snapshot),
+        Route("/memory/note", memory_note, methods=["POST"]),
+        Route("/memory/recall", memory_recall),
+        WebSocketRoute("/bridge", bridge),
+        *mcp_routes,
+    ]
     return BearerAuth(Starlette(routes=routes, lifespan=lifespan), config.token, run_tokens)

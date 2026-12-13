@@ -73,6 +73,7 @@ import { detailsText, explain } from './errors.mjs';
 import { aboutJarvis } from './about.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
+import { brainMcpRoutes } from './brainmcp.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
@@ -1278,6 +1279,10 @@ async function learnFacts(facts) {
   for (const f of facts) {
     if (f.replaces) await forgetFact(f.replaces);
     added.push(await addFact(f.text));
+    if (BRAIN_CLIENT) {
+      try { await BRAIN_CLIENT.memoryNote(f.text, 'senses memory pass'); }
+      catch (error) { logLine('memory_note', { error: error.message }); }
+    }
   }
   if (added.length) menu();
   return added;
@@ -1716,7 +1721,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (stalled) agent = null; // the next request starts on a fresh connection, from the saved conversation
     // No usage reported: estimate what the last call sent.
     if (!lastInput && session) lastInput = { session: session.id, tokens: approxTokens(session.messages) + Math.round(system().length / 3.6), measured: false };
-    menu();
+    scheduleJobs(); menu();
   }
   if (retryNext) {
     const r = retryNext; retryNext = null; retryInfo = r.info;
@@ -2694,7 +2699,7 @@ async function onMenu(id, via) {
     if (what === 'run') await runJob(j, { now: true }).then(() => panelNote(`Started “${j.title}”.`), (e) => panelNote(`Couldn't start it: ${e.message}`, true));
     else if (what === 'remove') { await removeJob(jid); panelNote(`Removed “${j.title}”.`); }
     else await updateJob(jid, { paused: what === 'pause' });
-    scheduleJobs(); menu();
+    menu();
   }
   // Learned skills, from the Abilities page's Skills tab: View opens the SKILL.md, Remove (asked first in the panel) deletes it.
   else if (/^skill:(view|forget):[a-z0-9-]+$/.test(id)) {
@@ -3229,18 +3234,20 @@ function jobRow(j) {
     : a?.result?.outcome ? `Last: ${a.result.outcome}` : a?.state === 'failed' ? `Last run failed${a.reason ? `: ${a.reason}` : ''}` : `Last ran ${fmtWhen(j.lastRunAt)}`;
   return { id: j.id, title: j.title, paused: !!j.paused, next: j.paused ? 'Paused' : j.due != null ? fmtWhen(j.due) : 'No next run', repeat: j.repeat ? repeatLabel(j.repeat) : '', last, bad: !!j.lastError || a?.state === 'failed' };
 }
+// Run jobs here only until the brain imports Data/jobs.json and writes its marker. This lets a broken brain startup
+// keep the existing scheduler alive, while the marker makes the brain the only scheduled-job runner after handoff.
 async function jobTick() {
   if (onboarding) return;
   for (const j of await takeDueJobs()) await runJob(j);
 }
-// Like the reminders: sleeps until the next job is due, capped at a minute so sleep and clock changes are noticed.
 let jobTimer = null;
 function scheduleJobs() {
   clearTimeout(jobTimer);
+  if (existsSync(path.join(DATA_DIR, 'jobs-imported.json'))) { jobTimer = null; return; }
   const next = nextJobDue();
   const wait = next == null ? 60_000 : Math.max(250, Math.min(next - Date.now(), 60_000));
   jobTimer = setTimeout(async () => {
-    await jobTick().catch((e) => console.error('jobs', e));
+    if (!existsSync(path.join(DATA_DIR, 'jobs-imported.json'))) await jobTick().catch((e) => console.error('jobs', e));
     scheduleJobs();
   }, wait);
 }
@@ -3275,6 +3282,7 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
     routes: {
       'GET /health': () => ({ ok: true, version: VERSION }),
       'GET /v1/models': async () => ({ object: 'list', data: await modelsNow() }),
+      ...brainMcpRoutes({ mcp }),
       'POST /v1/chat/completions': chatRoute({ models: modelsNow, credentials: credsFor, stream: ggStream, log: logLine }),
       ...authRoutes({
         state: async () => { await refreshAuth({ cached: true }); return { providers: providerRows(), ...signInState() }; },

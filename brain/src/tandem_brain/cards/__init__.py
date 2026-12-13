@@ -1,0 +1,372 @@
+"""Prepared action cards: Markdown files are authoritative and the Store is their index."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import re
+import threading
+import uuid
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Callable
+
+import yaml
+
+from tandem_brain.errors import CommandError
+from tandem_brain.store import Store
+
+FRONTMATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)(.*)\Z", re.DOTALL)
+CARD_FIELDS = ("id", "kind", "app", "account", "goal", "agent", "status", "snooze_until", "pending_until", "run", "tool", "cites", "created", "thread", "title", "why", "to", "cta", "file", "draft", "change", "invoice", "fields", "suggestion", "rule")
+STORE_FIELDS = {
+    "id": "id", "kind": "kind", "app": "src", "account": "acct", "goal": "goal", "thread": "thread",
+    "title": "title", "why": "why", "to": "to", "cites": "cites", "cta": "cta", "tool": "tool",
+    "status": "status", "file": "file", "draft": "draft", "change": "change", "invoice": "invoice",
+    "fields": "fields", "suggestion": "suggestion", "rule": "rule",
+}
+TOOL_SCHEMA = {
+    "name": "cards.prepare",
+    "title": "Prepare an action card",
+    "description": "Prepare an approval card for an agent action. The card is saved as Markdown and nothing is sent.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {"card": {"type": "object", "additionalProperties": True}},
+        "required": ["card"],
+        "additionalProperties": False,
+    },
+}
+
+
+class Cards:
+    def __init__(
+        self,
+        root: str | Path,
+        store: Store,
+        resume_run: Callable[[dict[str, Any]], Any] | None = None,
+        clock: Any = None,
+    ):
+        self.root = Path(root).expanduser().resolve()
+        self.folder = self.root / "Prepared"
+        self.store = store
+        self.resume_run = resume_run
+        self.clock = clock or _RealClock()
+        self._lock = threading.RLock()
+        self._processing: set[str] = set()
+
+    def bind_loop(self, loop: asyncio.AbstractEventLoop | None = None) -> None:
+        """Use the app loop for delayed sends and Store updates."""
+        if isinstance(self.clock, _RealClock):
+            self.clock.bind_loop(loop or asyncio.get_running_loop())
+
+    def prepare(self, card: dict[str, Any]) -> str:
+        if not isinstance(card, dict):
+            raise CommandError("bad_card", "card must be an object")
+        data = {key: _plain(value) for key, value in card.items() if key in CARD_FIELDS}
+        data.setdefault("id", "c_" + uuid.uuid4().hex[:12])
+        if not isinstance(data["id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", data["id"]):
+            raise CommandError("bad_card", "card id must use letters, numbers, underscores or hyphens")
+        data.setdefault("kind", "action")
+        data.setdefault("app", "tandem")
+        data.setdefault("goal", "")
+        data.setdefault("agent", "main")
+        data.setdefault("status", "open")
+        data.setdefault("tool", "")
+        data.setdefault("title", "Prepared action")
+        data.setdefault("why", "")
+        data.setdefault("cta", "Review")
+        data.setdefault("created", self._now().isoformat(timespec="minutes"))
+        if data["status"] != "open":
+            raise CommandError("bad_card", "new cards start open")
+        if self._find(data["id"]):
+            raise CommandError("already_exists", f"Card {data['id']} already exists")
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path = self.folder / f"{str(data['created'])[:10]}-{_slug(data['title'])}-{data['id'][-6:]}.md"
+        data["file"] = str(path.relative_to(self.root))
+        body = card.get("body") if isinstance(card.get("body"), str) else _body_from_card(card)
+        self._write(path, data, body)
+        try:
+            self._index(path)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+        return data["id"]
+
+    def list(self, filter: dict[str, Any] | str | None = None) -> list[dict[str, Any]]:
+        self.sync()
+        criteria = {"status": filter} if isinstance(filter, str) else filter or {}
+        cards = [self._read(path)[0] for path in self._files()]
+        return [card for card in cards if all(card.get(key) == value for key, value in criteria.items())]
+
+    def decide(self, card_id: str, decision: str, edits: dict[str, Any] | None = None) -> dict[str, Any]:
+        card, path = self._required(card_id)
+        if card.get("status") != "open":
+            raise CommandError("bad_state", f"Card {card_id} is {card.get('status')}, not open")
+        if decision == "dismiss":
+            card["status"] = "dismissed"
+            if edits:
+                card["fields"] = {**(card.get("fields") or {}), **edits}
+            self._write(path, card, self._read(path)[1])
+            self._index(path)
+            return card
+        if decision != "send":
+            raise CommandError("bad_decision", "decision must be send or dismiss")
+        if self.resume_run is None:
+            raise CommandError("not_ready", "No run resumer is configured for this card")
+        if edits:
+            card["fields"] = {**(card.get("fields") or {}), **edits}
+            if isinstance(edits.get("draft"), str):
+                card["draft"] = edits["draft"]
+        card["status"] = "pending"
+        card["pending_token"] = uuid.uuid4().hex
+        card["pending_until"] = (self._now() + timedelta(seconds=5)).isoformat(timespec="seconds")
+        self._write(path, card, self._read(path)[1])
+        self._index(path)
+        pending_token = card["pending_token"]
+        self.clock.call_later(5.0, lambda: self._finish_send(card_id, pending_token))
+        return card
+
+    def undo(self, card_id: str) -> dict[str, Any]:
+        with self._lock:
+            card, path = self._required(card_id)
+            if card.get("status") != "pending" or card_id in self._processing:
+                raise CommandError("bad_state", f"Card {card_id} is no longer undoable")
+            if card.get("pending_until") and self._now() >= _as_datetime(card["pending_until"]):
+                raise CommandError("bad_state", f"Card {card_id}'s undo window has expired")
+            card["status"] = "open"
+            card.pop("pending_token", None)
+            card.pop("pending_until", None)
+            self._write(path, card, self._read(path)[1])
+            self._index(path)
+            return card
+
+    def snooze(self, card_id: str, until: str) -> dict[str, Any]:
+        try:
+            datetime.fromisoformat(until)
+        except (TypeError, ValueError):
+            raise CommandError("bad_time", "until must be an ISO local date and time") from None
+        card, path = self._required(card_id)
+        if card.get("status") != "open":
+            raise CommandError("bad_state", f"Card {card_id} is not open")
+        card.update(status="snoozed", snooze_until=until)
+        self._write(path, card, self._read(path)[1])
+        self._index(path)
+        return card
+
+    def reopen(self, card_id: str) -> dict[str, Any]:
+        card, path = self._required(card_id)
+        if card.get("status") != "snoozed":
+            raise CommandError("bad_state", f"Card {card_id} is not snoozed")
+        card.update(status="open", snooze_until=None)
+        self._write(path, card, self._read(path)[1])
+        self._index(path)
+        return card
+
+    def reopen_due(self, now: datetime | str | None = None) -> list[str]:
+        current = _as_datetime(now) if now is not None else self._now()
+        reopened = []
+        for card in self.list({"status": "snoozed"}):
+            until = card.get("snooze_until")
+            if until and _as_datetime(until) <= current:
+                self.reopen(card["id"])
+                reopened.append(card["id"])
+        return reopened
+
+    def next_reopen_due(self) -> datetime | None:
+        due = []
+        # Store change listeners call this during sync. Listing would re-enter sync.
+        for path in self._files():
+            card, _ = self._read(path)
+            if card.get("status") != "snoozed":
+                continue
+            try:
+                due.append(_as_datetime(card["snooze_until"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return min(due) if due else None
+
+    def note(self, card_id: str, reason: str) -> dict[str, Any]:
+        card, path = self._required(card_id)
+        _, body = self._read(path)
+        body = f"{body.rstrip()}\n\n## Owner Note\n{reason.strip()}\n"
+        self._write(path, card, body)
+        self._index(path)
+        return card
+
+    def sync(self) -> None:
+        """Rebuild/update the Store index from every Prepared card file, including hand edits."""
+        files = {card["id"]: path for path in self._files() for card, _ in [self._read(path)]}
+        indexed = {row["id"]: row for row in self.store.read({"entity": "card"})}
+        for card_id, path in files.items():
+            self._index(path, indexed.get(card_id))
+        for card_id in indexed.keys() - files.keys():
+            self.store.apply({"entity": "card", "op": "delete", "id": card_id}, by="agent")
+
+    async def _finish_send(self, card_id: str, pending_token: str) -> None:
+        with self._lock:
+            try:
+                card, path = self._required(card_id)
+            except CommandError:
+                return
+            if card.get("status") != "pending" or card.get("pending_token") != pending_token or card_id in self._processing:
+                return
+            self._processing.add(card_id)
+        try:
+            outcome = self.resume_run(card)
+            if inspect.isawaitable(outcome):
+                outcome = await outcome
+        except Exception as error:
+            with self._lock:
+                card, path = self._required(card_id)
+                if card.get("status") == "pending" and card.get("pending_token") == pending_token:
+                    card["status"] = "open"
+                    card.pop("pending_token", None)
+                    card.pop("pending_until", None)
+                    body = self._read(path)[1].rstrip() + f"\n\n## Outcome\nSend attempt failed: {error}\n"
+                    self._write(path, card, body)
+                    self._index(path)
+                self._processing.discard(card_id)
+            return
+        with self._lock:
+            card, path = self._required(card_id)
+            if card.get("status") != "pending" or card.get("pending_token") != pending_token:
+                self._processing.discard(card_id)
+                return
+            card["status"] = "done"
+            card.pop("pending_token", None)
+            card.pop("pending_until", None)
+            card.pop("snooze_until", None)
+            body = self._read(path)[1].rstrip() + "\n\n## Outcome\n" + _outcome_text(outcome) + "\n"
+            archive = self.folder / "done" / str(card.get("created", self._now().isoformat()))[:7] / path.name
+            archive.parent.mkdir(parents=True, exist_ok=True)
+            card["file"] = str(archive.relative_to(self.root))
+            self._write(archive, card, body)
+            path.unlink(missing_ok=True)
+            self._index(archive)
+            self._processing.discard(card_id)
+
+    def _now(self) -> datetime:
+        now = self.clock.now()
+        return _as_datetime(now)
+
+    def _files(self) -> list[Path]:
+        if not self.folder.exists():
+            return []
+        return sorted(self.folder.glob("**/*.md"))
+
+    def _find(self, card_id: str) -> Path | None:
+        return next((path for path in self._files() if self._read(path)[0].get("id") == card_id), None)
+
+    def _required(self, card_id: str) -> tuple[dict[str, Any], Path]:
+        path = self._find(card_id)
+        if path is None:
+            raise CommandError("not_found", f"No card {card_id}")
+        return self._read(path)[0], path
+
+    def _read(self, path: Path) -> tuple[dict[str, Any], str]:
+        try:
+            text = path.read_text(encoding="utf-8")
+            match = FRONTMATTER.match(text)
+            if not match:
+                raise ValueError("card must begin with YAML frontmatter")
+            data = yaml.safe_load(match.group(1))
+            if not isinstance(data, dict):
+                raise ValueError("card frontmatter must be a mapping")
+            return {key: _plain(value) for key, value in data.items()}, match.group(2).lstrip("\n")
+        except (OSError, UnicodeError, yaml.YAMLError, ValueError) as error:
+            raise CommandError("bad_card_file", f"Cannot read {path.name}: {error}") from None
+
+    def _write(self, path: Path, data: dict[str, Any], body: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        normalized = {key: _plain(value) for key, value in data.items() if key in CARD_FIELDS or key == "pending_token"}
+        payload = "---\n" + yaml.safe_dump(normalized, sort_keys=False, allow_unicode=True).rstrip() + "\n---\n\n" + body.lstrip("\n")
+        temp = path.with_name(path.name + ".tmp")
+        temp.write_text(payload, encoding="utf-8")
+        temp.replace(path)
+
+    def _index(self, path: Path, old: dict[str, Any] | None = None) -> None:
+        card, _ = self._read(path)
+        data = {store_key: card.get(card_key) for card_key, store_key in STORE_FIELDS.items()}
+        data["src"] = card.get("app", "tandem")
+        data["file"] = str(path.relative_to(self.root))
+        data["kind"] = card.get("kind", "action")
+        data["goal"] = card.get("goal", "")
+        data["title"] = card.get("title", "Prepared action")
+        data["why"] = card.get("why", "")
+        data["cta"] = card.get("cta", "Review")
+        data["tool"] = card.get("tool", "")
+        data["status"] = card.get("status", "open")
+        data["id"] = card["id"]
+        current = old or next((row for row in self.store.read({"entity": "card", "id": card["id"]})), None)
+        if current is None:
+            self.store.apply({"entity": "card", "op": "insert", "data": data}, by="agent")
+        elif any(current.get(key) != value for key, value in data.items()):
+            self.store.apply({"entity": "card", "op": "update", "id": card["id"], "data": data}, by="agent")
+
+
+class _RealClock:
+    def __init__(self):
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        self.loop = loop
+
+    def now(self) -> datetime:
+        return datetime.now().astimezone()
+
+    def call_later(self, seconds: float, callback: Callable[[], Any]) -> None:
+        if self.loop is None:
+            raise CommandError("not_ready", "Card send timer is not bound to the brain event loop")
+        self.loop.call_later(seconds, lambda: self.loop.create_task(callback()))
+
+
+def create_tool(cards: Cards) -> Callable[..., Any]:
+    def prepare(card: dict[str, Any]) -> str:
+        """Prepare an approval card in Markdown. Nothing is sent."""
+        return cards.prepare(card)
+
+    prepare.__name__ = TOOL_SCHEMA["name"]
+    prepare.__qualname__ = TOOL_SCHEMA["name"]
+    prepare.__doc__ = TOOL_SCHEMA["description"]
+    prepare.__signature__ = inspect.Signature([
+        inspect.Parameter("card", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=dict[str, Any]),
+    ], return_annotation=str)
+    return prepare
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, datetime | date):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    return value
+
+
+def _slug(value: Any) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", str(value).lower()).strip("-")
+    return slug[:48] or "action"
+
+
+def _as_datetime(value: datetime | str) -> datetime:
+    parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
+    if parsed.tzinfo is None:
+        return parsed.astimezone()
+    return parsed
+
+
+def _body_from_card(card: dict[str, Any]) -> str:
+    sections = []
+    for key, heading in (("why", "Why"), ("draft", "Draft")):
+        value = card.get(key)
+        if value:
+            sections.extend((f"## {heading}", str(value)))
+    return "\n\n".join(sections) + ("\n" if sections else "")
+
+
+def _outcome_text(value: Any) -> str:
+    if value is None:
+        return "Completed."
+    if isinstance(value, str):
+        return value
+    return yaml.safe_dump(_plain(value), sort_keys=False, allow_unicode=True).strip()

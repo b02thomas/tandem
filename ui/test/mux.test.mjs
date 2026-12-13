@@ -79,24 +79,30 @@ function recordingFake() {
 }
 const until = async (cond, what) => { const t = Date.now(); while (!cond()) { if (Date.now() - t > 2000) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 10)); } };
 
-const brain = await stubBrain({ commands: ['hello', 'store.read', 'agents.list', 'auth.state', 'slow.cmd'], handlers: { 'store.read': ({ entity }) => [{ id: 'c1', entity, from: 'ws' }], 'agents.list': () => ({ agents: [{ id: 'main' }] }), 'slow.cmd': 'hang' } });
+const brain = await stubBrain({ commands: ['hello', 'store.read', 'store.apply', 'agents.list', 'chat.send', 'cards.list', 'cards.decide', 'auth.state', 'slow.cmd'], handlers: { 'store.read': ({ entity }) => [{ id: 'c1', entity, from: 'ws' }], 'store.apply': ({ entity }) => ({ entity, from: 'ws' }), 'agents.list': () => ({ agents: [{ id: 'main' }] }), 'chat.send': () => ({ runId: 'r1' }), 'cards.list': () => ({ cards: [{ id: 'k1' }] }), 'cards.decide': ({ id }) => ({ id, from: 'ws' }), 'slow.cmd': 'hang' } });
 const ws = wsAdapter({ info: async () => ({ port: brain.port, token: TOKEN }), backoff: [30] });
 const fake = recordingFake();
-const mux = muxAdapter({ ws, fake, ported: ['store', 'agents', 'slow'] });
+const mux = muxAdapter({ ws, fake, ported: ['agents', 'chat', 'cards', 'slow'], portedStoreEntities: ['message', 'run', 'card'] });
 try {
   const hello = await ws.ready;
-  assert.deepEqual(hello.commands, ['hello', 'store.read', 'agents.list', 'auth.state', 'slow.cmd']);
+  assert.deepEqual(hello.commands, ['hello', 'store.read', 'store.apply', 'agents.list', 'chat.send', 'cards.list', 'cards.decide', 'auth.state', 'slow.cmd']);
   assert.deepEqual(brain.seen[0], { token: TOKEN }, 'the first frame is the token');
 
-  // A listed command of a ported namespace goes to the brain, an unlisted one to the fake.
+  // Chat's coupled message/run Store slice goes to the brain; all other Store entities remain on the fake.
+  assert.deepEqual(await mux.request('store.read', { entity: 'message' }), [{ id: 'c1', entity: 'message', from: 'ws' }]);
+  assert.deepEqual(await mux.request('store.apply', { entity: 'run', op: 'update' }), { entity: 'run', from: 'ws' });
   assert.deepEqual(await mux.request('store.read', { entity: 'card' }), [{ id: 'c1', entity: 'card', from: 'ws' }]);
+  assert.deepEqual(await mux.request('store.read', { entity: 'invoice' }), { from: 'fake', cmd: 'store.read', args: { entity: 'invoice' } });
+  assert.deepEqual(await mux.request('chat.send', { agent: 'main', text: 'Hi' }), { runId: 'r1' });
+  assert.deepEqual(await mux.request('cards.list'), { cards: [{ id: 'k1' }] });
+  assert.deepEqual(await mux.request('cards.decide', { id: 'k1' }), { id: 'k1', from: 'ws' });
   assert.deepEqual(await mux.request('agents.list'), { agents: [{ id: 'main' }] });
   await assert.rejects(mux.request('agents.create'), (e) => e.code === 'unknown_command');
   assert.deepEqual(await mux.request('runs.start', { name: 'x' }), { from: 'fake', cmd: 'runs.start', args: { name: 'x' } });
   // Listed by the brain but not ported (its pages still read the fake's shapes): stays with the fake, so a coupled
   // group such as auth.state + auth.logout never splits across the two.
   assert.deepEqual(await mux.request('auth.state'), { from: 'fake', cmd: 'auth.state', args: {} });
-  assert.deepEqual(fake.calls, ['runs.start', 'auth.state'], 'the fake saw unported commands, never agents.create');
+  assert.deepEqual(fake.calls, ['store.read', 'runs.start', 'auth.state'], 'the fake saw unported data and commands, never ported chat/cards');
   assert.ok(!brain.seen.some((f) => f.cmd === 'runs.start' || f.cmd === 'auth.state'), 'the brain saw neither');
 
   // The stub's `changed` event reaches on(); so does an event from the fake; unsubscribing stops both.

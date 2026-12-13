@@ -18,7 +18,7 @@ from tandem_brain.errors import CommandError
 
 FRONTMATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)(.*)\Z", re.DOTALL)
 MAX_FRONTMATTER_BYTES = 8_192
-AGENT_KEYS = {"name", "harness", "model", "type", "scope", "sandbox", "tools", "wake", "description", "draft"}
+AGENT_KEYS = {"name", "harness", "model", "type", "scope", "sandbox", "tools", "wake", "description", "draft", "color"}
 RESERVED_AGENT_DIRS = {"_templates", "runs"}
 
 
@@ -76,6 +76,30 @@ def _harnesses(root: Path) -> list[dict[str, Any]]:
             entry["error"] = str(exc)
         result.append(entry)
     return result
+
+
+def create_agent(root: Path, args: dict[str, Any]) -> dict[str, str]:
+    """Create a folder agent using the workspace's configured model and no file grants."""
+    name, role = args.get("name"), args.get("role")
+    if not isinstance(name, str) or not isinstance(role, str) or not role.strip():
+        raise CommandError("bad_args", "Enter an agent name and role")
+    slug = re.sub(r"[\W_]+", "-", name.casefold()).strip("-")
+    if not slug or slug in RESERVED_AGENT_DIRS or len(slug.encode()) > 255:
+        raise CommandError("bad_args", "Choose another agent name")
+    metadata = {"name": name.strip(), "description": role.strip(), "harness": "deepagents", "type": "organizer"}
+    color = args.get("color")
+    if isinstance(color, str) and re.fullmatch(r"#[a-fA-F0-9]{6}", color):
+        metadata["color"] = color
+    header = yaml.safe_dump(metadata, allow_unicode=True)
+    if len(header.encode()) > MAX_FRONTMATTER_BYTES:
+        raise CommandError("bad_args", "Shorten the agent name or role")
+    folder = root / "Agents" / slug
+    try:
+        folder.mkdir(parents=True)
+    except FileExistsError as exc:
+        raise CommandError("already_exists", "An agent folder with that name already exists") from exc
+    (folder / "AGENT.md").write_text(f"---\n{header}---\n{role.strip()}\n", encoding="utf-8")
+    return {"id": slug}
 
 
 def _agents(root: Path, harnesses: list[dict[str, Any]]) -> list[dict[str, Any]]:

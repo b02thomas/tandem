@@ -1,0 +1,115 @@
+"""Chat commands and run-event projection for the Bridge (CONTRACTS §2, §5)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
+import uuid
+
+from tandem_brain.errors import CommandError
+from tandem_brain import workspace
+
+
+class Chat:
+    def __init__(self, harness: Any, store: Any, publish_event: Callable[[str, dict[str, Any]], None]):
+        self.harness, self.store, self.publish_event = harness, store, publish_event
+        self._source_agents: dict[str, str] = {}
+
+    def commands(self) -> dict[str, Callable[[dict[str, Any]], Any]]:
+        return {"chat.send": self.send, "chat.mention": self.mention}
+
+    async def send(self, args: dict[str, Any]) -> dict[str, str]:
+        agent = self._text(args, "agent")
+        text = self._text(args, "text")
+        return await self._start(source=agent, target=agent, text=text)
+
+    async def mention(self, args: dict[str, Any]) -> dict[str, str]:
+        source = self._text(args, "agent")
+        target = self._text(args, "target")
+        text = self._text(args, "text")
+        if source == target:
+            raise CommandError("bad_args", "A handoff target must be a different agent")
+        return await self._start(source=source, target=target, text=text)
+
+    def on_run_event(self, event: dict[str, Any]) -> None:
+        """Project each Harness event once to Store and the Bridge event stream."""
+        run_id = event.get("runId")
+        if not isinstance(run_id, str):
+            return
+        row = next(iter(self.store.read({"entity": "run", "id": run_id})), None)
+        if row is None:
+            return
+
+        kind, data = event.get("kind"), event.get("data") or {}
+        published = event
+        if not isinstance(data, dict):
+            data = {}
+        source = self._source_agents.get(run_id)
+        if source:
+            published = {**event, "thread": source}
+        if kind == "step":
+            self.store.apply({"entity": "run", "op": "update", "id": run_id, "data": {"status": "running", "pct": max(row["pct"], 20)}}, by="agent")
+        elif kind == "progress":
+            text = data.get("text")
+            update = {"status": "running", "pct": max(row["pct"], 50)}
+            if isinstance(text, str) and text:
+                update["note"] = text[:240]
+            self.store.apply({"entity": "run", "op": "update", "id": run_id, "data": update}, by="agent")
+        elif kind == "ask":
+            self.store.apply({"entity": "run", "op": "update", "id": run_id, "data": {"status": "waiting", "pct": 80, "note": "Waiting for approval"}}, by="agent")
+        elif kind == "result":
+            status = data.get("status")
+            terminal = "failed" if status == "failed" else "cancelled" if status == "cancelled" else "done"
+            note = data.get("text") or data.get("error") or terminal.capitalize()
+            self.store.apply({"entity": "run", "op": "update", "id": run_id, "data": {"status": terminal, "pct": 100, "note": str(note)[:240]}}, by="agent")
+            if source:
+                text = data.get("text") or (f"Run {terminal}: {data['error']}" if data.get("error") else "Run cancelled" if terminal == "cancelled" else "")
+                if isinstance(text, str) and text:
+                    self._message(source, event.get("agent", row["agent"]), text)
+                self._source_agents.pop(run_id, None)
+        self.publish_event("run", published)
+
+    async def _start(self, *, source: str, target: str, text: str) -> dict[str, str]:
+        task = text
+        if source != target:
+            source_agent = next((agent for agent in workspace.load(self.harness.root).agents if agent["id"] == source and not agent.get("error")), None)
+            if source_agent is None:
+                raise CommandError("invalid_agent", f"Agent {source} is missing or invalid")
+        run = await self.harness.start(target, task)
+        self._source_agents[run.id] = source
+        self._message(source, "me", task)
+        self.store.apply({
+            "entity": "run", "op": "insert", "data": {
+                "id": run.id,
+                "name": task[:80],
+                "agent": target,
+                "status": "running",
+                "pct": 0,
+                "note": "Starting",
+                "sandbox": str(run.agent.get("sandbox") or "workspace scoped"),
+            },
+        }, by="you")
+        if source != target:
+            self._message(source, target, "", card={"agent": target, "lane": run.id, "title": task, "go": "chat"})
+        return {"runId": run.id}
+
+    def _message(self, agent: str, who: str, text: str, *, card: dict[str, Any] | None = None) -> None:
+        now = datetime.now().astimezone()
+        data: dict[str, Any] = {
+            "id": "msg_" + uuid.uuid4().hex,
+            "agent": agent,
+            "who": who,
+            "t": now.strftime("%H:%M"),
+            "text": text,
+        }
+        if card is not None:
+            data["card"] = card
+        self.store.apply({"entity": "message", "op": "insert", "data": data}, by="agent" if who != "me" else "you")
+
+    @staticmethod
+    def _text(args: dict[str, Any], key: str) -> str:
+        value = args.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise CommandError("bad_args", f"{key} must be a non-empty string")
+        return value.strip()

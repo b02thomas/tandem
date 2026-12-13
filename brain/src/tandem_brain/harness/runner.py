@@ -142,10 +142,71 @@ class Harness:
 
     def _model_id(self, agent: dict[str, Any]) -> str:
         configured = self.default_model(agent) if callable(self.default_model) else self.default_model
-        model = agent.get("model") or configured
+        model = agent.get("model") or (configured.get("model") if isinstance(configured, dict) else configured)
         if not isinstance(model, str) or ":" not in model or not model.strip():
             raise CommandError("model_required", f"Agent {agent['id']} needs a configured provider:model")
         return model
+
+    async def _configured_agent(self, agent: dict[str, Any], snapshot: workspace.Snapshot) -> dict[str, Any]:
+        configured = self.default_model(agent) if callable(self.default_model) else self.default_model
+        profile = configured if isinstance(configured, dict) else {"model": configured}
+        selected = dict(agent)
+        explicit_model = selected.get("model")
+        selected_harness = selected.get("harness") if explicit_model else profile.get("harness") or selected.get("harness")
+        model_id = explicit_model or profile.get("model")
+        if model_id:
+            if not isinstance(model_id, str) or ":" not in model_id:
+                raise CommandError("model_required", f"Agent {agent['id']} needs a configured provider:model")
+            list_models = getattr(self.models, "list_models", None)
+            if callable(list_models):
+                models = await list_models()
+                model = next((item for item in models if item.get("id") == model_id), None)
+                if model is None:
+                    raise CommandError("model_unavailable", f"Configured model {model_id} is not available from Senses")
+                if model.get("harnessOnly"):
+                    selected_harness = model["harnessOnly"]
+                    model_id = None
+        if selected_harness != selected.get("harness"):
+            if not any(item["id"] == selected_harness and not item.get("error") for item in snapshot.harnesses):
+                raise CommandError("unknown_harness", f"Agent {agent['id']} references an invalid harness {selected_harness}")
+            selected["harness"] = selected_harness
+        if model_id:
+            selected["model"] = model_id
+        else:
+            selected.pop("model", None)
+        selected["instructions"] = self._instructions(selected)
+        return selected
+
+    def _instructions(self, agent: dict[str, Any]) -> str:
+        sections = []
+        total = 0
+
+        def append(label: str, path: Path) -> None:
+            nonlocal total
+            if not path.is_file():
+                return
+            try:
+                content = path.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError) as error:
+                raise CommandError("workspace_context_unreadable", f"Could not read {path.relative_to(self.root)}") from error
+            if not content:
+                return
+            total += len(content.encode("utf-8"))
+            if total > 262_144:
+                raise CommandError("workspace_context_too_large", "Workspace instructions exceed 256 KiB")
+            sections.append(f"## {label}\n\n{content}")
+
+        append("Workspace rules", self.root / "AGENTS.md")
+        append("Workspace context", self.root / "CONTEXT.md")
+        skills = self.root / "Skills"
+        if skills.is_dir():
+            skills_path = skills.resolve()
+            for path in sorted((candidate for candidate in skills.glob("*/SKILL.md") if candidate.resolve().is_relative_to(skills_path)), key=lambda item: item.parent.name.casefold()):
+                append(f"Skill: {path.parent.name}", path)
+        body = agent.get("instructions")
+        if isinstance(body, str) and body.strip():
+            sections.append(f"## Agent instructions\n\n{body.strip()}")
+        return "\n\n".join(sections)
 
     def _adapter(self, agent: dict[str, Any], harness: dict[str, Any], run_id: str, folder: Path, second_brain: dict[str, str] | None) -> Any:
         if self.checkpointer is None:
@@ -166,10 +227,20 @@ class Harness:
         scoped = workspace.scope(self.root, agent, second_brain.get("root") if second_brain else None)
         model = self.models.chat_model(self._model_id(agent)) if name == "deepagents" else None
         available = {getattr(tool, "name", getattr(tool, "__name__", "")): tool for tool in self.tools}
+        if agent["id"] != "main":
+            available.pop("mcp_list", None)
+            available.pop("mcp_call", None)
         requested = agent.get("tools")
         if requested is not None and (not isinstance(requested, list) or not all(isinstance(item, str) for item in requested)):
             raise CommandError("invalid_agent", f"Agent {agent['id']} tools must be a list of names")
-        names = available.keys() if requested is None else available.keys() & set(requested)
+        names = set(available) if requested is None else available.keys() & set(requested)
+        approvals = set(approval_tools(self.root))
+        if agent["id"] == "main" and "mcp_call" in names:
+            approvals.add("mcp_call")
+        if is_cli:
+            # CLI adapters can call MCP tools without the brain's approval interrupt.
+            # Keep those tools out of the run token until CLI approval transport exists.
+            names = names - approvals
         if self.allowed_tools is not None:
             names = names & self.allowed_tools
         tools = tuple(available[name] for name in sorted(names))
@@ -184,7 +255,7 @@ class Harness:
         try:
             options = {
                 "agent": agent, "run_id": run_id, "run_dir": folder, "model": model, "tools": tools,
-                "checkpointer": self.checkpointer, "scope": scoped, "approved_tools": approval_tools(self.root),
+                "checkpointer": self.checkpointer, "scope": scoped, "approved_tools": approvals,
             }
             if cli:
                 options.update(harness=harness, tool_names=tool_names, mcp_url=self.mcp_url, run_token=run_token, probe=self.probes.get(agent.get("harness")))
@@ -226,6 +297,7 @@ class Harness:
         entry = next((item for item in snapshot.agents if item["id"] == agent), None)
         if entry is None or entry.get("error"):
             raise CommandError("invalid_agent", f"Agent {agent} is missing or invalid")
+        entry = await self._configured_agent(entry, snapshot)
         harness_id = entry.get("harness")
         harness_entry = next((item for item in snapshot.harnesses if item["id"] == harness_id), None)
         if harness_entry is None or harness_entry.get("error"):
@@ -264,6 +336,7 @@ class Harness:
             agent = next((item for item in snapshot.agents if item["id"] == saved.get("agent")), None)
             if agent is None or agent.get("error"):
                 raise CommandError("invalid_agent", f"Agent {saved.get('agent')} is missing or invalid")
+            agent = await self._configured_agent(agent, snapshot)
             harness_entry = next((item for item in snapshot.harnesses if item["id"] == agent.get("harness")), None)
             if harness_entry is None:
                 raise CommandError("unknown_harness", f"Agent {agent['id']} references an invalid harness")

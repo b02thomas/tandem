@@ -1,0 +1,13 @@
+{
+  "name": "cards.prepare",
+  "title": "Prepare an action card",
+  "description": "Prepare an approval card for an agent action. The card is saved as Markdown and nothing is sent.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "card": { "type": "object", "additionalProperties": true }
+    },
+    "required": ["card"],
+    "additionalProperties": false
+  }
+}

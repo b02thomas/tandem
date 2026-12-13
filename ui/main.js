@@ -23,7 +23,7 @@ const ENTITIES = ['agent', 'run', 'notification', 'thread', 'triage_rule', 'mess
   'invoice', 'subscription', 'finance_month', 'project', 'project_file', 'recent_file', 'automation', 'automation_suggestion', 'automation_run', 'connection', 'card'];
 
 // Namespaces whose pages already read the brain's shapes (T4.5 mux): M5–M8 add one when its pages are ported.
-const PORTED = ['agents'];
+const PORTED = ['agents', 'chat', 'cards'];
 
 // Shown instead of the UI while it cannot start: no brain yet, or the brain lacks what the pages need.
 const status = (text) => {
@@ -42,7 +42,7 @@ if (globalThis.__TAURI__) {
   const ws = wsAdapter();
   status('Connecting to the brain…');
   const hello = await ws.ready;
-  useAdapter(muxAdapter({ ws, fake, ported: PORTED }));
+  useAdapter(muxAdapter({ ws, fake, ported: PORTED, portedStoreEntities: ['message', 'run', 'card'] }));
   J.canCreateAgents = hello.commands.includes('agents.create');
   on('reconnect', (hello) => {
     J.canCreateAgents = hello.commands.includes('agents.create');

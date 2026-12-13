@@ -221,7 +221,7 @@ button.chip:hover { color:var(--text); background:var(--hover); }
 @keyframes tout { to { opacity:0; transform:translateX(30px); } }
 .nk { width:28px; height:28px; border-radius:8px; display:flex; align-items:center; justify-content:center; flex-shrink:0; background:var(--accent-soft); color:var(--accent); }
 .nk.g { background:rgba(16,185,129,.14); color:var(--green); } .nk.y { background:rgba(245,158,11,.15); color:var(--amber); } .nk.r { background:rgba(239,68,68,.14); color:var(--red); } .nk.v { background:rgba(139,92,246,.16); color:#A78BFA; }
-.npanel { position:fixed; top:48px; right:50px; width:380px; max-height:70vh; display:none; flex-direction:column; background:var(--surface); border-radius:14px; box-shadow:0 0 0 1px var(--line2), var(--shadow); z-index:75; overflow:hidden; }
+.npanel { position:fixed; top:48px; right:50px; width:380px; max-height:70vh; display:none; flex-direction:column; background:var(--surface); border-radius:14px; box-shadow:0 0 0 1px var(--line2), var(--shadow); z-index:95; overflow:hidden; }
 .npanel.open { display:flex; animation:pop .18s; }
 .nlist { overflow-y:auto; padding:6px; } .nitem { display:flex; gap:10px; padding:10px; border-radius:9px; } .nitem:hover { background:var(--hover); } .nitem.unread { background:var(--accent-soft); }
 .drawer { position:fixed; top:0; right:0; bottom:0; width:520px; max-width:100vw; background:var(--surface); box-shadow:-1px 0 0 var(--line2), var(--shadow); z-index:78; transform:translateX(105%); transition:transform .3s cubic-bezier(.2,.8,.2,1); display:flex; flex-direction:column; }
