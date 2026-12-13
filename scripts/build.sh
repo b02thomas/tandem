@@ -60,4 +60,13 @@ if [ "$(uname)" = "Darwin" ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
 fi
 # ./scripts/build.sh release --target <triple> builds for one target (used by the release workflow).
 MODE="${1:-}"; [ $# -gt 0 ] && shift
-if [ "$MODE" = "dev" ]; then cargo build; else cargo tauri build ${TAURI_BUNDLES:+--bundles $TAURI_BUNDLES} "$@"; fi
+if [ "$MODE" = "dev" ]; then
+  cargo build
+else
+  if [[ "$TRIPLE" == *-apple-darwin ]]; then
+    [[ "$TRIPLE" == "$(rustc -vV | sed -n 's/^host: //p')" ]] || { echo "Build the brain on the target architecture" >&2; exit 1; }
+    bash ../scripts/bundle-brain.sh
+    set -- --config '{"bundle":{"resources":{"dist/brain-runtime/":"brain/"}}}' "$@"
+  fi
+  cargo tauri build ${TAURI_BUNDLES:+--bundles $TAURI_BUNDLES} "$@"
+fi

@@ -12,7 +12,9 @@ import { workspaceCommands } from './contract.test.mjs';
 import { serve } from './serve.mjs';
 
 const home = await mkdtemp(join(tmpdir(), 'tandem-live-'));
-const cli = '../brain/.venv/bin/tandem-brain';
+const bundled = process.argv.includes('--bundled');
+const cli = bundled ? '../desktop/target/release/bundle/macos/Tandem.app/Contents/Resources/brain/bin/python3.13' : '../brain/.venv/bin/tandem-brain';
+const routes = ['home', 'chat', 'ready', 'fitness', 'health', 'finance', 'projects', 'automations', 'apps', 'settings', 'calendar', 'inbox'];
 const errors = [];
 let brain, server, browser, senses;
 try {
@@ -23,7 +25,7 @@ try {
   socket.close();
   await once(socket, 'close');
   const token = crypto.randomUUID();
-  const env = { PATH: process.env.PATH, HOME: home, TANDEM_HOME: home, TANDEM_TOKEN: token, TANDEM_BRAIN_PORT: String(port) };
+  const env = { PATH: bundled ? '/usr/bin:/bin' : process.env.PATH, HOME: home, TANDEM_HOME: home, TANDEM_TOKEN: token, TANDEM_BRAIN_PORT: String(port) };
   // The actual brain registers provider commands only when the shell supplies a Senses port.
   // Keep sign-ins and local model discovery isolated from the operator's accounts.
   senses = httpServer((req, res) => {
@@ -45,10 +47,10 @@ try {
   env.TANDEM_SENSES_PORT = String(senses.address().port);
   const hermes = join(home, 'Harnesses/hermes');
   await mkdir(hermes);
-  await writeFile(join(hermes, 'HARNESS.toml'), 'name = "Hermes"\n[detect]\nversion = ["node", "--version"]\n');
-  const fresh = process.argv.includes('--fresh');
+  await writeFile(join(hermes, 'HARNESS.toml'), 'name = "Hermes"\n[detect]\nversion = ["/bin/echo", "Hermes 1.0"]\n');
+  const fresh = bundled || process.argv.includes('--fresh');
   if (!fresh) execFileSync(cli, ['--seed', 'demo'], { env });
-  brain = spawn(cli, [], { env, stdio: ['ignore', 'inherit', 'inherit'] });
+  brain = spawn(cli, bundled ? ['-IB', '-m', 'tandem_brain.main'] : [], { env, stdio: ['ignore', 'inherit', 'inherit'] });
   server = await serve();
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1512, height: 920 } });
@@ -82,7 +84,7 @@ try {
   await expect(page.locator('[data-in="mdl-role"][data-v="chat"]')).toHaveValue('proof:local', { timeout: 12000 });
   console.log('PASS command coverage, custom harness and saved chat role (fixture Senses)');
   if (fresh) {
-    for (const route of ['home', 'chat', 'ready', 'fitness', 'health', 'finance', 'projects', 'automations', 'apps', 'settings', 'calendar', 'inbox']) {
+    for (const route of routes) {
       await page.goto(url + route);
       await expect(page.locator('#stage')).not.toBeEmpty();
       assert.deepEqual(errors, [], route);
@@ -132,9 +134,30 @@ try {
     assert.match(await readFile(join(home, '_config/owner.md'), 'utf8'), /Name: Ada Proof/);
     console.log('PASS onboarding step 5 reload, project files, memory note, owner and workspace');
   } else {
+    if (process.argv.includes('--shots')) {
+      const design = await browser.newPage({ viewport: page.viewportSize() });
+      const shots = '../docs/phase-1/shots';
+      await mkdir(shots, { recursive: true });
+      for (const route of routes) {
+        await design.goto(new URL('../../../design/jarvis-app.html?page=' + route, import.meta.url).href);
+        await page.goto(url + route);
+        for (const view of [design, page]) {
+          await expect(view.locator('#stage')).not.toBeEmpty();
+          await view.evaluate(() => document.fonts.ready);
+        }
+        assert.deepEqual(errors, [], route);
+        const left = join(home, 'design.png'), right = join(home, 'app.png');
+        await design.screenshot({ path: left, animations: 'disabled' });
+        await page.screenshot({ path: right, animations: 'disabled' });
+        execFileSync('magick', [left, right, '+append', join(shots, route + '.png')]);
+        console.log('Captured', route);
+      }
+      await design.close();
+    }
     await page.goto(url + 'chat');
     await page.click('.page-h [data-dlg="agent"]');
     assert.equal(await page.evaluate(async () => (await import('/brain.js')).read('card').length), 6);
+    assert.ok(await page.evaluate(async () => (await import('/brain.js')).read('message').some(m => m.agent === 'main' && m.text)), 'demo history belongs to the workspace main agent');
     await page.fill('#dlg [data-k="name"]', 'Inbox Butler');
     await page.click('[data-act="dlg-ok"]');
     await expect(page.locator('.chat-h')).toContainText('Inbox Butler');

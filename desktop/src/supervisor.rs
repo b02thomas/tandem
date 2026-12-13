@@ -245,11 +245,16 @@ fn kill_group(pid: u32) {
 /// app), and its pid leads its process group, so quitting ends `uv` and Python together.
 pub(crate) struct Brain(pub Mutex<Option<(u32, ChildStdin)>>);
 
-/// Debug builds run the brain from the source tree with uv. Release builds will run the bundled Python (M8); until
-/// then a release build has no brain, and the rest of the app works as before.
-fn brain_command() -> Option<Command> {
+fn brain_command(app: &AppHandle) -> Option<Command> {
     if !cfg!(debug_assertions) {
-        return None;
+        let root = app.path().resource_dir().ok()?.join("brain");
+        let python = root.join("bin/python3.13");
+        if !python.is_file() {
+            return None;
+        }
+        let mut cmd = Command::new(python);
+        cmd.current_dir(root).args(["-IB", "-m", "tandem_brain.main"]);
+        return Some(cmd);
     }
     let uv = app_env("UV").map(PathBuf::from).or_else(|| find_on_path(if cfg!(windows) { "uv.exe" } else { "uv" }))?;
     let project = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../brain"));
@@ -260,7 +265,7 @@ fn brain_command() -> Option<Command> {
 }
 
 pub(crate) fn spawn_brain(app: &AppHandle) {
-    let Some(mut cmd) = brain_command() else {
+    let Some(mut cmd) = brain_command(app) else {
         eprintln!("brain: not started (no uv found, or a release build without the bundled Python)");
         return;
     };

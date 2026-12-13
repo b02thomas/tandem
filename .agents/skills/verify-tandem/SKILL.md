@@ -28,3 +28,9 @@ For agents inspect before.png, added.png, removed.png and result.json in the pri
 ## Cleanup
 
 The drive terminates and waits for its own process and deletes its temporary directory even on assertion failures. Rerun doctor and confirm the evidence files remain. Never terminate by name. No production workspace, provider login or outbound action is needed for this proof.
+
+## Release and visual checks
+
+Build on the target Mac with `TAURI_BUNDLES=app ./scripts/build.sh release`. Run `codesign --verify --deep --strict desktop/target/release/bundle/macos/Tandem.app` and `python3 .agents/skills/verify-tandem/scripts/release.py`. The latter launches the release executable in a scratch home on PATH=/usr/bin:/bin, checks Store creation and a listening bundled Python child, prints elapsed milliseconds and closes its launch. This works without screen capture.
+
+Run `(cd ui && node test/live.mjs --bundled)` to check the packaged Python against the source workspace in Chromium with fixture Senses. Run `(cd ui && node test/live.mjs --shots)` with ImageMagick and the sibling Steve design folder to regenerate the twelve seeded comparisons under docs/phase-1/shots. Review the design on the left and the workspace on the right. Record differences. Keep fresh-account installation, interactive permissions, real providers and connectors as separate checks.
