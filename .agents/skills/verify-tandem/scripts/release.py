@@ -3,12 +3,14 @@ import json
 import os
 import sqlite3
 import subprocess as sp
+import sys
 import tempfile
 import time
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[4]
-bundle = root / "desktop/target/release/bundle/macos/Tandem.app/Contents"
+app_path = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root / "desktop/target/release/bundle/macos/Tandem.app"
+bundle = app_path / "Contents"
 python = bundle / "Resources/brain/bin/python3.13"
 if not python.is_file() or not (bundle / "Resources/sidecar/sidekick.mjs").is_file():
     raise SystemExit("Build the macOS release with TAURI_BUNDLES=app ./scripts/build.sh release")

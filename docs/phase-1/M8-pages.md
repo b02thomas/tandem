@@ -56,7 +56,7 @@ Work through the pages in this order. Every page ticket uses the same **Done whe
 - [ ] **T8.16 Bundle the brain**
   - Do: put a standalone Python 3.13 (python-build-standalone) plus `uv sync --frozen` output into the app's resources, the same way `fetch-node.sh` bundles Node. The supervisor starts the bundled Python in release builds.
   - Done when: the release `.app` runs on a Mac without uv or Python installed (test on a fresh user with PATH reduced to `/usr/bin:/bin`); LOG.md has the app size and the brain's cold-start time.
-- [ ] **T8.17 No fake in release**
+- [x] **T8.17 No fake in release**
   - Done when: the release bundle does not contain `adapters/fake.js`; `hello.commands` covers every command found by `contract.test.mjs`. The test fails otherwise.
 - [ ] **T8.18 Evals**
   - Do: `evals/scenarios/` gets one scenario per shipped Workflow and per tool that prepares a card. Each scenario has rule asserts (tools used, order, approval asked, no duplicates) and runs with real models.

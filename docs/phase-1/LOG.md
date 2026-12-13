@@ -114,3 +114,34 @@ T5.5 partial · Codex CLI reached the scoped MCP smoke tool once. Claude and Gem
 T5.9 partial · Chromium via bridge_info and real scratch brain, scripted CLI replies for chat and mention. No provider credit inferred. Workspace agent creation now writes AGENT.md, uses the configured model and grants no folder access. User MCP calls go through Senses with approval in the main agent.
 Verification · dee236b · isolated native dev run on dirty 2af61b8 · .code-guardian-evidence/verify-tandem/native-e4mkxez5/result.json → PASS. Fitness Coach visible within 1400 ms and removed within 1500 ms. Three screenshots survived teardown. Onboarding was pre-completed.
 M1–4 review · Kept the migration checks and legal attribution. M3 tests cover malformed frames and connection reuse, so the frame type is checked once. M4 waits for hello and routes owned namespaces without silent fallback. Kept the short Rust Place conversion to avoid adding a serialization dependency solely for cleanup.
+
+## 2026-12-13 · Local macOS integration
+
+- M6 · a7ebcef · T6.2 and T6.5 passed. The detection test covers missing, installed and signed-out states with fake execution. Chromium showed a new Hermes manifest and retained the chat role after reload. Model settings tests cover TOML and unavailable-model notification. Provider sign-in and a real global CLI install remain unverified. Only approved npm package installs are supported. Key persistence still uses gg-core.
+- M7 · d74d61a · T7.1 passed the ten-step ob3 flow. T7.2–3 have partial evidence from workspace creation, custom wake-name tests and the live browser run. T7.4 remains open because the chat guide and Senses tests still use the legacy UI.
+- DEVIATION · Setup saves the name in Store progress and writes the owner marker on completion to keep partial setup resumable. The Apps step includes Drive alongside Gmail and Calendar. The locked macOS session prevented first-launch screenshots. See .code-guardian-evidence/verify-tandem/native-upor0_og/result.json and native-_v5pqq54/result.json. The earlier sidebar proof predates these changes.
+- M8 · 7a1ab0d and 0b6fb59 · The native workspace uses the WebSocket bridge. The seeded run checked agent creation, workout completion, water and invoice status after reload. The empty Store run covered all 12 routes, first weight, weekly goals, onboarding reload at step 5, project files, a memory note and completion. Both use a real brain with fixture Senses and simulated Tauri commands.
+- T8.1–12 · From ui run node test/live.mjs --shots. Each shots/*.png pairs the prototype on the left with Chromium and the seeded brain on the right. Differences include Alex versus the prototype owner, folder-backed agents and model labels, live Home totals and suggestions, project content and sample names. The initially missing main chat history was fixed by matching the main folder ID. Per-page action coverage and native visual parity remain open.
+- T8.16–17 · 0b6fb59 · TAURI_BUNDLES=app ./scripts/build.sh release produced a 288.84 MiB ad hoc signed app. The initial isolated release launches reached a listening Python child after 6760 ms and 3885 ms on PATH=/usr/bin:/bin. T8.17 passed with no fake adapter files in release staging or the bundle and 33 commands checked against hello. T8.16 still needs a fresh macOS account. Notarization, live Composio accounts and real-model workflow evals remain open.
+- f7c4324 · The first package test without a pre-copied workspace failed because Codex was absent at AI selection. Startup now fills missing templates before loading harnesses. The new packaged check requires both the main agent and the Codex manifest at that point.
+- f7c4324 · A seeded live test exposed the fixed prototype date and then a missing time in the snoozed card. Migration 002 adds nullable card.snooze_until to the Store index. The prepared file remains authoritative. Verified v1 → v2, exact-time rearming in pytest and tomorrow at 09:00 → reload → reopen in Chromium. The console output in the live test and release script records individual assertions and launch timing for the verification skill.
+- Suites · brain uv run --frozen pytest -q -W error::RuntimeWarning → 181 passed. desktop cargo test → 41 passed. ui npm test → contract, adapter, agents and 9 Playwright tests passed. senses npm test → passed with Windows-only winopen skipped. The verify-tandem skill passed quick_validate.py.
+
+### Phase 1 acceptance on this Mac
+
+| README criterion | Result | Remaining evidence |
+|---|---|---|
+| 1 · App and migration | Partial | Isolated launch worked. Personal migration and a fresh user remain untested. |
+| 2 · Onboarding | Partial | Browser resume and files passed. Native restart, permissions, voice and browser sign-ins remain open. |
+| 3 · Chat | Blocked | Four real providers with account access and a runnable local model. |
+| 4 · Agent discovery | Partial | Prior native sidebar evidence and simulated picker. Repeat both together on the final app. |
+| 5 · Prepared actions | Partial | Local snooze, reopening and approval tests. Live send and end-to-end wake-up remain open. |
+| 6 · Pages and connections | Partial | Twelve pages captured. Connector implementation, account sync and remaining page actions are outstanding. |
+| 7 · Suites and release | Partial | Local suites passed. The DMG copy started. Fresh-user installation and walkthrough remain open. |
+
+### Final local release · f7c4324 · Apple Silicon
+
+- T5.1 repeat · Isolated CLI seeded 225 rows on schema v2. A second seed exited 1 because Prepared already held cards. SHA-256 of tandem.db was unchanged.
+- T8.16–19 · ./scripts/build.sh produced desktop/target/release/bundle/macos/Tandem.app (288.84 MiB) and desktop/target/release/bundle/dmg/Tandem_0.2.12_aarch64.dmg (96.62 MiB). DMG SHA-256 9a531982e9806b7a1b3ded55f0f94f6d76d7fd8a70d250ea50fddf76c7ec495a.
+- hdiutil verify passed. Mounted read-only, copied with ditto to scratch, detached and verified the ad hoc signature using codesign --verify --deep --strict. The main executable matched the build. With PATH=/usr/bin:/bin, release.py confirmed a main agent, migrated Store and listening bundled Python in 6306 ms from the build and 7112 ms from the DMG copy.
+- From ui, node test/live.mjs --bundled passed without pre-copying workspace templates. The packaged brain supplied the main agent and built-in harnesses before AI setup. The development brain also passed npm run test:live on empty and seeded stores. These browser checks use simulated Tauri and Senses.

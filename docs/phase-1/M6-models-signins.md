@@ -16,7 +16,7 @@ The design shows five groups: Subscriptions (Claude, ChatGPT · Codex), Command-
     - The UI test against the fake: the ChatGPT row has no "Paste code".
     - Live check (logged): sign in to ChatGPT from Settings → the real browser opens → back in the app the row shows "Signed in"; Cancel while waiting returns to "Not signed in".
 
-- [ ] **T6.2 Harness detection**
+- [x] **T6.2 Harness detection**
   - Do:
     - The CLI rows list every `Harnesses/*/HARNESS.toml` that has a `[detect]` table.
     - `harness.detect(name)` uses `probe` when set (built-in table: `claude-code` → app-managed Claude Code status, `codex` → `probeCodex`; both reached through senses `GET /harness/probe?name=`). Otherwise it runs `version` and `login_status` with a 5 s timeout.
@@ -37,7 +37,7 @@ The design shows five groups: Subscriptions (Claude, ChatGPT · Codex), Command-
   - Do: "Add key" → a password field → `keys.set`. The row then shows "Key in Keychain · •••• last4". The last 4 characters come from senses, never from the UI's own copy. Remove = `keys.delete`. Gemini is the first row and is labelled "chat and Live voice".
   - Done when: the senses test asserts the value is not echoed or logged and only last4 is returned; the UI test passes.
 
-- [ ] **T6.5 Local models and roles**
+- [x] **T6.5 Local models and roles**
   - Do:
     - The local rows use today's `local.mjs` detection (Ollama, LM Studio, custom servers up to 8).
     - "Default model per role" writes `_config/models.toml` through the brain. The options are `models.list()` from senses plus the harness names from the snapshot (CONTRACTS §10); Claude subscription models are allowed because they run through the claude-code harness.

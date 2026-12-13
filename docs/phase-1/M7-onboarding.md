@@ -17,7 +17,7 @@ First run = `~/Tandem/_config/owner.md` does not exist. Onboarding then opens in
 | 9 Shortcuts | holding ⌃⌥ reacts live, as in the design |
 | 10 Ready | recap; "Open Tandem" opens the workspace window and marks onboarding done |
 
-- [ ] **T7.1 Port the screens** to `ui/onboarding/` as ES modules, with the LED globe from the design.
+- [x] **T7.1 Port the screens** to `ui/onboarding/` as ES modules, with the LED globe from the design.
   - Done when: `ui/test/ob3.mjs` (ported) is green against the fake.
 - [ ] **T7.2 Wire the steps** per the table, through the Bridge.
   - Done when: a pytest for `workspace.create` on a temp HOME passes (the tree matches CONTRACTS §6, the projects exist, running it twice changes nothing), and the wake-word senses test covers a custom name.
