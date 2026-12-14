@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tandem · Agent-Architektur v2 (Voice, Auth, ICM & Tailscale)</title>
+<style>
+:root { --bg:#000; --surface:#0A0A0A; --card:#111; --hover:#1A1A1A; --text:#EDEDED; --sub:#A1A1A1; --muted:#71717A; --line:rgba(255,255,255,.10); --line2:rgba(255,255,255,.17);
+  --accent:#0070F3; --soft:rgba(0,112,243,.14); --green:#22C55E; --amber:#F59E0B; --red:#EF4444; --violet:#8B5CF6; --pink:#EC4899; --cyan:#06B6D4;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace; --sans:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif; }
+html[data-theme=light] { --bg:#FAFAFA; --surface:#FFF; --card:#F4F4F5; --hover:#EDEDEE; --text:#171717; --sub:#5F5F66; --muted:#8A8A92; --line:rgba(0,0,0,.09); --line2:rgba(0,0,0,.16); --soft:rgba(0,112,243,.09); }
+* { box-sizing:border-box; margin:0; padding:0; }
+body { background:var(--surface); color:var(--text); font:14px/1.55 var(--sans); }
+header.top { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:14px; height:52px; padding:0 24px; background:var(--surface); border-bottom:1px solid var(--line2); }
+header.top b { font-size:14px; display:flex; align-items:center; gap:8px; }
+header.top .sp { flex:1; }
+nav.toc { display:flex; gap:4px; flex-wrap:wrap; }
+nav.toc a { color:var(--sub); text-decoration:none; font-size:12.5px; padding:5px 9px; border-radius:6px; }
+nav.toc a:hover { background:var(--hover); color:var(--text); }
+button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+.btn { height:30px; padding:0 12px; border-radius:7px; box-shadow:0 0 0 1px var(--line2); font-size:12.5px; }
+.btn:hover { background:var(--hover); }
+main { max-width:1180px; margin:0 auto; padding:36px 24px 120px; }
+h1 { font-size:30px; letter-spacing:-.03em; }
+h2 { font-size:20px; letter-spacing:-.02em; margin:52px 0 8px; scroll-margin-top:70px; }
+h3 { font-size:14px; margin:0 0 6px; }
+.lead { color:var(--sub); max-width:860px; margin-top:8px; }
+.lbl { font-family:var(--mono); font-size:10.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+.sub { color:var(--sub); } .muted { color:var(--muted); } .small { font-size:12.5px; }
+.grid { display:grid; gap:12px; } .g2 { grid-template-columns:repeat(2,1fr); } .g3 { grid-template-columns:repeat(3,1fr); } .g4 { grid-template-columns:repeat(4,1fr); }
+@media (max-width:900px) { .g2,.g3,.g4 { grid-template-columns:1fr; } }
+.card { background:var(--card); border-radius:12px; box-shadow:0 0 0 1px var(--line); padding:16px; }
+.pill { display:inline-flex; align-items:center; gap:5px; height:20px; padding:0 8px; border-radius:10px; font-size:10.5px; font-weight:600; box-shadow:0 0 0 1px var(--line2); color:var(--sub); white-space:nowrap; }
+.pill.a { color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+.pill.g { color:var(--green); box-shadow:0 0 0 1px var(--green); }
+.pill.y { color:var(--amber); box-shadow:0 0 0 1px var(--amber); }
+.pill.v { color:var(--violet); box-shadow:0 0 0 1px var(--violet); }
+.pill.c { color:var(--cyan); box-shadow:0 0 0 1px var(--cyan); }
+code, .mono { font-family:var(--mono); font-size:12px; }
+code { padding:1px 5px; border-radius:4px; background:var(--card); box-shadow:0 0 0 1px var(--line); }
+table { width:100%; border-collapse:collapse; font-size:13px; }
+th { text-align:left; font-family:var(--mono); font-size:10.5px; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); font-weight:500; padding:8px 10px; border-bottom:1px solid var(--line2); }
+td { padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+tr:last-child td { border-bottom:0; }
+.stack { display:flex; flex-direction:column; gap:10px; }
+.layer { display:grid; grid-template-columns:180px 1fr; gap:14px; align-items:stretch; }
+@media (max-width:800px) { .layer { grid-template-columns:1fr; } }
+.layer .lh { border-radius:10px; padding:12px; background:var(--card); box-shadow:inset 3px 0 0 var(--c), 0 0 0 1px var(--line); }
+.layer .lh b { display:block; font-size:13.5px; } .layer .lh span { font-size:11.5px; color:var(--muted); }
+.layer .lb { display:flex; gap:8px; flex-wrap:wrap; }
+.box { flex:1; min-width:190px; border-radius:10px; padding:11px 12px; background:var(--surface); box-shadow:0 0 0 1px var(--line2); }
+.box b { font-size:12.5px; display:block; margin-bottom:2px; } .box span { font-size:11.5px; color:var(--sub); }
+.box.new { box-shadow:0 0 0 1px var(--accent); background:var(--soft); }
+.arrow { text-align:center; color:var(--muted); font-family:var(--mono); font-size:11px; }
+.flow { display:flex; align-items:stretch; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.flow .st { flex:1; min-width:160px; border-radius:10px; padding:12px; background:var(--card); box-shadow:0 0 0 1px var(--line); }
+.flow .st .n { font-family:var(--mono); font-size:10px; color:var(--accent); }
+.flow .st b { display:block; font-size:13px; margin:2px 0 4px; } .flow .st span { font-size:11.5px; color:var(--sub); }
+.flow .to { align-self:center; color:var(--muted); }
+.note { border-radius:10px; padding:12px 14px; background:var(--soft); box-shadow:inset 3px 0 0 var(--accent); font-size:13px; margin-top:12px; }
+.warn { border-radius:10px; padding:12px 14px; background:rgba(245,158,11,.1); box-shadow:inset 3px 0 0 var(--amber); font-size:13px; margin-top:12px; }
+.seg { display:inline-flex; gap:2px; padding:2px; border-radius:8px; box-shadow:0 0 0 1px var(--line2); margin:8px 0 12px; }
+.seg button { height:28px; padding:0 12px; border-radius:6px; font-size:12.5px; color:var(--sub); }
+.seg button.on { background:var(--card); color:var(--text); box-shadow:0 0 0 1px var(--line2); }
+ul.clean { list-style:none; display:flex; flex-direction:column; gap:6px; }
+ul.clean li { padding-left:16px; position:relative; }
+ul.clean li:before { content:""; position:absolute; left:2px; top:9px; width:5px; height:5px; border-radius:50%; background:var(--muted); }
+pre { background:var(--card); border-radius:10px; box-shadow:0 0 0 1px var(--line); padding:12px 14px; overflow:auto; font:12px/1.5 var(--mono); color:var(--text); margin-top:10px; }
+footer { margin-top:60px; font-size:12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header class="top">
+  <b>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="3" fill="#0070F3"/></svg>
+    Tandem · Agent-Architektur v2
+  </b>
+  <nav class="toc">
+    <a href="#overview">Überblick</a>
+    <a href="#voice">Voice + Auth</a>
+    <a href="#models">Modell-Routing</a>
+    <a href="#agents">Ordner-Agents & CLI</a>
+    <a href="#connectors">Datenquellen</a>
+    <a href="#tailscale">Tailscale (Phase 3)</a>
+    <a href="#build">Build-Optimierung</a>
+  </nav>
+  <span class="sp"></span>
+  <button class="btn" id="theme">Light</button>
+</header>
+
+<main>
+  <div class="lbl">Phase 2 Architektur-Entscheidung · 14. Dez 2026</div>
+  <h1>Tandem Main Agent: Gemini Live Voice + Claude/ChatGPT Login</h1>
+  <p class="lead">Statt zwei getrennter Assistenten (alter Jarvis-Orb vs. neuer Workspace) betreibt Tandem <b>genau einen Main Agent</b> im Python-Brain (<code>deepagents</code> + ICM-Ordner unter <code>~/Tandem/</code>). <b>Gemini Live</b> liefert Echtzeit-Sprache, <b>Claude Login</b> und <b>ChatGPT Login</b> laufen als vollwertige Denk-Backends über das lokale Senses-Gateway bzw. den MCP-Harness – und jede externe Aktion läuft zwingend über eine Approval-Card.</p>
+
+  <div class="grid g4" style="margin-top:22px">
+    <div class="card"><div class="lbl">1 Identität</div><h3 style="margin-top:6px">Tandem Main Agent</h3><div class="small sub">Desktop-Orb (LED-Globus) und Workspace teilen sich denselben Chat-Verlauf, dasselbe Memory und dieselben Tools im Python-Brain.</div></div>
+    <div class="card"><div class="lbl">2 Voice-Pfade</div><h3 style="margin-top:6px">Gemini Live + Claude/GPT</h3><div class="small sub">Echtzeit-Speech-to-Speech über Gemini Live (mit Tool-Delegation an das Brain) <em>oder</em> Parakeet-STT → Claude/ChatGPT/Ollama → Sprachausgabe.</div></div>
+    <div class="card"><div class="lbl">3 Sicherheit</div><h3 style="margin-top:6px">Immer Approval-Card</h3><div class="small sub">Kein Senden, Einladen, Bezahlen oder Löschen ohne Klick. <code>_raw/</code> ist immer schreibgeschützt. BYOK für Composio-Connectoren.</div></div>
+    <div class="card"><div class="lbl">4 Phase-3-Ready</div><h3 style="margin-top:6px">Tailscale & Handy</h3><div class="small sub">Weil das gesamte UI reine ES-Module über eine WebSocket-Bridge spricht, klappt Web/PWA über <code>tailscale serve</code> ohne Umbau.</div></div>
+  </div>
+
+  <!-- 1. OVERVIEW -->
+  <h2 id="overview">1 · Gesamt-Architektur: Wie die Prozesse zusammenspielen</h2>
+  <p class="sub small">Blau markiert die Erweiterungen in Phase 2 (M11, M14, M16). Alle Prozesse laufen lokal auf dem Mac; nur Modell- und Connector-Aufrufe verlassen das Gerät.</p>
+  <div class="stack" style="margin-top:14px">
+    <div class="layer"><div class="lh" style="--c:var(--pink)"><b>UI · ES-Module</b><span>Workspace + LED-Globus</span></div>
+      <div class="lb">
+        <div class="box new"><b>Tandem Workspace</b><span>12 Seiten, echte Benutzerdaten (M9), konfigurierbare Modell-Rollen, Approval-Cards</span></div>
+        <div class="box new"><b>Desktop-Orb (LED-Globus)</b><span>Ersetzt alten Jarvis-Orb (M10). Gleiche Zustände: Zuhören, Denken, Ausführen, Antworten (M11)</span></div>
+        <div class="box"><b>Live-Bridge</b><span>WebSocket <code>127.0.0.1:&lt;port&gt;</code> + Bearer-Token; Events animieren Änderungen live</span></div>
+      </div></div>
+    <div class="arrow">▲ Events (changed, run, card, voice, auth) · ▼ Commands & workspace_context</div>
+    <div class="layer"><div class="lh" style="--c:var(--amber)"><b>Shell · Rust</b><span>Tauri v2</span></div>
+      <div class="lb">
+        <div class="box"><b>Fenster, Dock, Hotkeys</b><span>Tandem-Ring App-Icon, einheitliche Tastenkürzel (M12), Process Supervisor</span></div>
+        <div class="box"><b>Swift-Helper (macOS)</b><span><code>tandem-voice</code> (Parakeet STT + Audio), <code>tandem-hands</code> (Screen, Klicks, EventKit)</span></div>
+        <div class="box new"><b>Tandem CLI (optional)</b><span><code>tandem context / ask / memory</code> liest denselben ICM-Kontext für externe Terminals/Agents</span></div>
+      </div></div>
+    <div class="arrow">▼ startet & überwacht</div>
+    <div class="layer"><div class="lh" style="--c:var(--green)"><b>Senses · Node</b><span>schlanker Medien- & Auth-Proxy</span></div>
+      <div class="lb">
+        <div class="box new"><b>Gemini Live Voice</b><span>16 kHz → 24 kHz Speech-to-Speech (<code>live.mjs</code>), VAD, Barge-in, Session-Resumption. Tool-Calls gehen ans Brain!</span></div>
+        <div class="box"><b>Auth & Models Gateway</b><span>Claude Login (OAuth), ChatGPT Login (Browser + Localhost), API-Keys (Keychain), Ollama; dient <code>/v1/chat/completions</code></span></div>
+        <div class="box new"><b>Composio-Proxy (BYOK)</b><span>Hält den Nutzer-API-Key im Keychain; Allowlist-Slugs + One-Time-Grant-Check bei Schreibaktionen</span></div>
+      </div></div>
+    <div class="arrow">▼ lokale HTTP/MCP API (127.0.0.1 + Launch-Token / Run-Token)</div>
+    <div class="layer"><div class="lh" style="--c:var(--accent)"><b>Brain · Python 3.13</b><span>Tandem Main Agent + ICM</span></div>
+      <div class="lb">
+        <div class="box new"><b>Tandem Main Agent</b><span><code>deepagents</code> + <code>AGENTS.md</code> + <code>CONTEXT.md</code> + Skills + Async Subagents (<code>researcher</code>, <code>reviewer</code>, <code>clone</code>)</span></div>
+        <div class="box new"><b>Harness-Router</b><span>ChatGPT/Gemini/Ollama via <code>/v1/chat/completions</code> · Claude-Abo via <code>claude-code</code> Harness + <code>/mcp</code> Run-Token</span></div>
+        <div class="box new"><b>Workflows, Triage & Goals</b><span>ICM-Stages (<code>01→05</code>), Code-Triage (BM25/Regeln), Goals + stündlicher Heartbeat, LLM-Dreaming + Style-Diffs</span></div>
+      </div></div>
+    <div class="arrow">▼ liest & schreibt (Single Writer)</div>
+    <div class="layer"><div class="lh" style="--c:var(--violet)"><b>Storage · Lokal</b><span>Markdown + SQLite</span></div>
+      <div class="lb">
+        <div class="box"><b>~/Tandem/</b><span><code>AGENTS.md</code>, <code>CONTEXT.md</code>, <code>_config/</code>, <code>Skills/</code>, <code>Workflows/</code>, <code>Memory/</code>, <code>Agents/</code>, <code>Prepared/</code></span></div>
+        <div class="box"><b>Second Brain</b><span><code>~/Desktop/&lt;Name&gt;/Projekte/*</code> (<code>_context/</code>, <code>_research/</code>, <code>_raw/</code> read-only)</span></div>
+        <div class="box"><b>SQLite</b><span><code>Data/tandem.db</code> (App-Daten + FTS5) &amp; <code>Data/agent-state.db</code> (geparkte Approvals)</span></div>
+      </div></div>
+  </div>
+
+  <!-- 2. VOICE + AUTH INTERACTIVE -->
+  <h2 id="voice">2 · Wie Gemini Live Voice &amp; Claude/ChatGPT Login zusammenspielen</h2>
+  <p class="sub small">Wähle einen Betriebsmodus aus, um den exakten Datenfluss zu sehen. In beiden Fällen landet das Gespräch im selben Tandem-Verlauf und nutzt dasselbe Memory und dieselben Approval-Cards.</p>
+
+  <div class="seg" id="voiceMode">
+    <button class="on" data-m="gemini">Modus A · Gemini Live Voice + Tandem Brain (empfohlen)</button>
+    <button data-m="claude_gpt">Modus B · Voice über Claude Login / ChatGPT Login / Ollama</button>
+    <button data-m="chat">Modus C · Text-Chat &amp; Hintergrund-Jobs (Claude / ChatGPT / klein)</button>
+  </div>
+  <div id="voiceView"></div>
+
+  <div class="note">
+    <b>Warum der Hybrid-Weg (Modus A) so stark ist:</b> Gemini Live übernimmt die ultrakurze Echtzeit-Sprachschleife (~300 ms Latenz, Unterbrechen/Barge-in). Sobald eine echte Aufgabe anfällt (Mail prüfen, Entwurf mit Projekt-Kontext, Termin verschieben, tiefe Analyse mit Claude/ChatGPT), ruft Gemini Live das Brain-Tool <code>tandem.delegate</code> oder das jeweilige App-Tool auf. Der <b>Tandem Main Agent</b> arbeitet im Hintergrund auf deinem gewählten Hauptmodell (z. B. Claude Login oder ChatGPT Login), aktualisiert Workspace + Memory und liefert eine kurze Sprach-Zusammenfassung zurück.
+  </div>
+
+  <!-- 3. MODELS -->
+  <h2 id="models">3 · Modell-Routing: Konfigurierbare Rollen (inkl. kleiner Modelle)</h2>
+  <p class="sub small">In den Einstellungen legt der Nutzer pro Aufgabe fest, welches seiner verbundenen Modelle (Claude Login, ChatGPT Login, Gemini, Ollama/lokal …) verwendet wird. So verbrauchen stündliche Hintergrund-Checks weder teure Tokens noch Abo-Limits.</p>
+  <table class="card" style="margin-top:12px">
+    <thead><tr><th style="width:22%">Rolle</th><th style="width:26%">Typische Auswahl</th><th style="width:24%">Transport im Brain</th><th>Aufgabe</th></tr></thead>
+    <tbody>
+      <tr><td><b>Main Chat / Komplex</b></td><td>Claude Login (Sonnet/Opus) oder ChatGPT Login</td><td><code>claude-code</code> Harness (MCP) oder <code>/v1/chat/completions</code></td><td>Hauptgespräche, komplexe Planung, Entwürfe mit Projekt-Kontext</td></tr>
+      <tr><td><b>Voice (Echtzeit)</b></td><td>Gemini Live (API-Key) <em>oder</em> Parakeet + Main Chat</td><td><code>senses/live.mjs</code> (WebSocket) → Brain-Tools</td><td>Sprechen über den LED-Globus, nahtlos im selben Verlauf</td></tr>
+      <tr><td><b>Heartbeat &amp; Triage-Hilfe</b></td><td>Kleines/günstiges Modell (Gemini Flash, GPT-mini, Ollama)</td><td><code>/v1/chat/completions</code></td><td>Stündlicher Goal-Check (<code>[quiet]</code> wenn nichts anliegt), Kurz-Zusammenfassungen</td></tr>
+      <tr><td><b>Dreaming (02:00 / &gt;8 KB)</b></td><td>Mittleres/kleines Modell (konfigurierbar)</td><td><code>/v1/chat/completions</code></td><td><code>buffer.md</code> → Themen-Dateien, Duplikate entfernen, Konflikte ins Dream-Log</td></tr>
+      <tr><td><b>Projekt- / Coding-Agents</b></td><td>Pro Agent wählbar (Claude, Codex, Gemini, Ollama)</td><td>Harness / Session laut <code>AGENT.md</code></td><td>Arbeiten gezielt im zugewiesenen Projektordner</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 4. AGENTS & CLI -->
+  <h2 id="agents">4 · Ordner-Agents, Tandem CLI &amp; Approval-Card-Pflicht</h2>
+  <div class="grid g2" style="margin-top:12px">
+    <div class="card">
+      <div class="lbl">Was ein Agent in Tandem ist</div>
+      <h3 style="margin-top:6px">Ein Chat-Prozess mit Ordner-Scope</h3>
+      <ul class="clean small sub" style="margin-top:8px">
+        <li>Jeder Agent ist eine einfache Datei <code>~/Tandem/Agents/&lt;name&gt;/AGENT.md</code> (Modell, Rolle, erlaubte Ordner).</li>
+        <li>Er läuft als eigener Chat auf <b>Claude, Gemini, ChatGPT oder einem lokalen Modell</b> – mit Lese-/Schreibzugriff nur auf seinen freigegebenen Ordner (z. B. <code>Projekte/Verein/_context/</code> und <code>_research/</code>).</li>
+        <li><code>_raw/</code> (PDFs, Belege, Exporte) ist technisch immer <b>read-only</b>.</li>
+        <li><b>Freigabe-Regel:</b> Jede externe Wirkung (Mail senden, Termin mit Gästen, Datei außerhalb des Scopes, Zahlung, Löschen) erzeugt <b>immer eine Approval-Card</b>. Der Run parkt im SQLite-Checkpointer, bis du klickst.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="lbl">Kontext-Brücke</div>
+      <h3 style="margin-top:6px">Tandem CLI &amp; MCP für externe/interne Prozesse</h3>
+      <ul class="clean small sub" style="margin-top:8px">
+        <li>Wenn ein CLI-Agent (Claude Code, Codex, Gemini CLI) oder du im Terminal startest, liefert die schlanke <code>tandem</code> CLI (bzw. der Brain-MCP-Endpunkt) denselben ICM-Kontext: <code>AGENTS.md</code>, <code>_config/</code>, <code>Memory/AGENTS.md</code> und das Projekt-<code>_context/</code>.</li>
+        <li>Kein doppeltes Prompt-Pflegen: Einmal in <code>~/Tandem/</code> gepflegt, überall konsistent.</li>
+        <li>Jeder CLI-Run erhält ein zeitlich begrenztes <code>run_token</code>, das nur exakt die Tools freigibt, die diesem Agent erlaubt sind.</li>
+      </ul>
+    </div>
+  </div>
+  <pre># Beispiel: Wie die Tandem CLI Kontext für jeden Prozess bereitstellt
+$ tandem context --project verein       # Gibt AGENTS.md + Memory-Index + Projekte/Verein/_context/ aus
+$ tandem memory search "Mitgliedsbeitrag" # FTS5/BM25-Suche über Memory &amp; Topics
+$ tandem ask main "Fasse die offenen Mails zusammen"  # Nutzt denselben Main Agent + Verlauf</pre>
+
+  <!-- 5. CONNECTORS -->
+  <h2 id="connectors">5 · Datenquellen (M14): Composio Multi-Account &amp; BYOK</h2>
+  <p class="sub small">Gebaut für beliebige Nutzer: Jeder hinterlegt seinen eigenen Composio-API-Key im macOS Keychain (Settings → Connected Apps). Pro App können beliebig viele Konten verbunden werden.</p>
+  <table class="card" style="margin-top:12px">
+    <thead><tr><th style="width:16%">Priorität</th><th style="width:24%">Quelle</th><th style="width:24%">Anbindung</th><th>Funktionsumfang &amp; Sicherheit</th></tr></thead>
+    <tbody>
+      <tr><td><span class="pill a">Prio 1</span></td><td><b>Outlook (Multi-Account)</b></td><td>Composio v3.1 (<code>allow_multiple: true</code>)</td><td>Mehrere Konten (privat/Arbeit/Uni), getrennte Watermarks, volle Mail-Bodies, Senden nur nach Approval-Card</td></tr>
+      <tr><td><span class="pill a">Prio 1</span></td><td><b>Gmail (Multi-Account)</b></td><td>Composio v3.1 (<code>allow_multiple: true</code>)</td><td>Mehrere Konten, inkrementeller Sync, Threads + Bodies, Antworten/Senden nur nach Approval-Card</td></tr>
+      <tr><td><span class="pill g">Prio 2</span></td><td><b>Google &amp; Outlook Calendar</b></td><td>Composio v3.1</td><td>Lesen + Hop-Links; Erstellen/Ändern mit Gästen erzeugt Approval-Card</td></tr>
+      <tr><td><span class="pill g">Prio 2</span></td><td><b>Google Drive &amp; OneDrive</b></td><td>Composio v3.1</td><td>Suchen &amp; Lesen als Agent-Kontext; Schreiben/Teilen nur nach Approval-Card</td></tr>
+      <tr><td><span class="pill">Prio 3</span></td><td><b>Apple Calendar &amp; Lokale Dateien</b></td><td>Swift EventKit + Workspace Scope</td><td>Rein lokal ohne Cloud-Umweg, nahtlos im selben Kalender/Projekt-Modell</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 6. TAILSCALE -->
+  <h2 id="tailscale">6 · Phase-3-Ausblick: Agent per Tailscale vom Web &amp; Handy erreichen</h2>
+  <p class="sub small">Wird erst in Phase 3 umgesetzt – aber Phase 2 legt schon die exakte Schnittstelle dafür, sodass kein Umbau nötig wird.</p>
+  <div class="flow">
+    <div class="st"><div class="n">IPHONE / BROWSER</div><b>https://mac.tailnet.ts.net</b><span>Öffnet direkt das bestehende Tandem-UI als Web-App / PWA (oder später native iOS-App)</span></div><div class="to">→</div>
+    <div class="st"><div class="n">TAILSCALE SERVE</div><b>TLS + Tailnet-Identität</b><span>Kein offener Port im Internet; nur deine eigenen Geräte im Tailscale-Netz kommen durch</span></div><div class="to">→</div>
+    <div class="st"><div class="n">BRAIN BRIDGE</div><b>127.0.0.1:&lt;port&gt;</b><span>Dieselbe WebSocket/HTTP-Bridge wie auf dem Desktop, abgesichert durch Remote-Session-Token</span></div><div class="to">→</div>
+    <div class="st"><div class="n">TANDEM AGENT</div><b>Chat, Cards &amp; Voice</b><span>Freigabe-Cards mobil abnicken, Morgen-Briefing lesen, Chat mit Main Agent &amp; Projekt-Agents</span></div>
+  </div>
+  <div class="warn">
+    <b>Was wir in Phase 2 schon sauber halten, damit Phase 3 trivial wird:</b> (1) Alle UI-Seiten sprechen ausschließlich über <code>ui/brain.js</code> (WebSocket) – keine versteckten Tauri-Aufrufe für normale Daten. (2) Kein fest verdrahtetes <code>window.__TAURI__</code> für Chat, Cards, Inbox oder Kalender. (3) Der Brain-Server akzeptiert später neben dem Launch-Token einen optionalen, widerrufbaren Remote-Token für Tailscale.
+  </div>
+
+  <!-- 7. BUILD -->
+  <h2 id="build">7 · Build-Architektur: Von ~11 GB Workspace auf &lt; 2 GB</h2>
+  <div class="grid g3" style="margin-top:12px">
+    <div class="card"><div class="lbl">Problem heute</div><h3 style="margin-top:6px">~11 GB auf der Platte</h3><div class="small sub"><code>desktop/target</code> (5,1 GB), altes <code>jarvis/</code> (3,5 GB), <code>senses/node_modules</code> (1,4 GB), Windows-Cache <code>voice-win</code> (623 MB), 5× Python &amp; 3× Node dupliziert. Die <code>.app</code> selbst ist 322 MB (DMG 97 MB).</div></div>
+    <div class="card"><div class="lbl">Sofort in M13b</div><h3 style="margin-top:6px">Schlanker Build &amp; Hygiene</h3><div class="small sub"><code>voice-win/target</code> raus, <code>jarvis/</code> archivieren, <code>debug = "line-tables-only"</code> in <code>Cargo.toml</code>, Staging nach Build aufräumen, Python-Stdlib prunen (<code>test/</code>, <code>tkinter/</code>, <code>idlelib/</code> raus → −50 MB in der <code>.app</code>).</div></div>
+    <div class="card"><div class="lbl">Signierung &amp; Release</div><h3 style="margin-top:6px">Lokal signierte DMG + GitHub</h3><div class="small sub">Festes <code>Tandem Self-Signed</code> oder Developer-ID Zertifikat (Rechte bleiben über Rebuilds erhalten) + optionaler GitHub-Release-Workflow für Auto-Updates (<code>tauri-plugin-updater</code>).</div></div>
+  </div>
+
+  <footer>Tandem Phase 2 · Architektur-Referenz · Basiert auf dem Stand von <code>tandem/</code> (Phase 1) und <code>docs/jarvis-agent-architecture.html</code>.</footer>
+</main>
+
+<script>
+const VIEWS = {
+  gemini: `
+    <div class="flow">
+      <div class="st"><div class="n">1 · DU SPRICHST</div><b>LED-Globus (Overlay)</b><span>16 kHz PCM Mikrofon-Stream über <code>tandem-voice</code> an <code>senses/live.mjs</code></span></div><div class="to">→</div>
+      <div class="st"><div class="n">2 · ECHTZEIT-VOICE</div><b>Gemini Live Session</b><span>Erkennt Sprache, Barge-in &amp; Antwort-Audio (24 kHz). Hat Tandem-Identität &amp; Memory-Index geladen</span></div><div class="to">→</div>
+      <div class="st"><div class="n">3 · TOOL / DELEGATION</div><b>Tandem Brain (Python)</b><span>Tool-Calls &amp; komplexe Aufgaben laufen durch <code>deepagents</code> / <code>claude-code</code> auf deinem Hauptmodell</span></div><div class="to">→</div>
+      <div class="st"><div class="n">4 · APPROVAL &amp; SYNC</div><b>Store + Cards + UI</b><span>Externe Aktionen erzeugen eine Approval-Card; Transkript &amp; Antwort landen im gemeinsamen Chat</span></div><div class="to">→</div>
+      <div class="st"><div class="n">5 · ANTWORT</div><b>Sprache + Sprechblase</b><span>Gemini Live spricht das Ergebnis sofort aus; LED-Globus &amp; Workspace bleiben synchron</span></div>
+    </div>`,
+  claude_gpt: `
+    <div class="flow">
+      <div class="st"><div class="n">1 · DU SPRICHST</div><b>LED-Globus (Push-to-Talk)</b><span>Lokale Spracherkennung über <code>tandem-voice</code> (Swift / Parakeet, offline auf dem Mac)</span></div><div class="to">→</div>
+      <div class="st"><div class="n">2 · TRANSKRIPT</div><b>Brain · chat.send("main")</b><span>Der erkannte Text geht direkt an den Tandem Main Agent – kein Gemini-Key nötig</span></div><div class="to">→</div>
+      <div class="st"><div class="n">3 · DENKEN</div><b>Claude Login / ChatGPT / Ollama</b><span>Claude-Abo via <code>claude-code</code> Harness + <code>/mcp</code> · ChatGPT/Ollama via <code>/v1/chat/completions</code></span></div><div class="to">→</div>
+      <div class="st"><div class="n">4 · APPROVAL &amp; TOOLS</div><b>Store + Approval-Card</b><span>Alle App-Tools, Projektordner &amp; Connectoren stehen identisch bereit; externe Aktionen warten auf Klick</span></div><div class="to">→</div>
+      <div class="st"><div class="n">5 · AUSGABE</div><b>Sprechblase + TTS</b><span>Antwort erscheint im Overlay &amp; Workspace-Chat und wird optional vorgelesen</span></div>
+    </div>`,
+  chat: `
+    <div class="flow">
+      <div class="st"><div class="n">1 · AUSLÖSER</div><b>Workspace / Heartbeat / Trigger</b><span>Dein Chat, ein @Mention, stündlicher Heartbeat oder eine neue Mail (Outlook/Gmail)</span></div><div class="to">→</div>
+      <div class="st"><div class="n">2 · ROUTING</div><b>CONTEXT.md &amp; Rollen-Modell</b><span>Brain wählt den passenden Workflow/Skill und das vom Nutzer konfigurierte Modell für diese Rolle</span></div><div class="to">→</div>
+      <div class="st"><div class="n">3 · AUSFÜHRUNG</div><b>deepagents / CLI-Harness</b><span>Liest <code>Memory/AGENTS.md</code>, <code>Memory/style/</code> &amp; Projekt-<code>_context/</code>; startet ggf. Async Subagents</span></div><div class="to">→</div>
+      <div class="st"><div class="n">4 · CHECKPOINT</div><b>SQLite Checkpointer</b><span>Bei externer Aktion: Run parkt in <code>agent-state.db</code> und legt Approval-Card in <code>Prepared/</code> an</span></div><div class="to">→</div>
+      <div class="st"><div class="n">5 · LERNEN</div><b>Edit-Diff &amp; Dreaming</b><span>Deine Änderungen an Entwürfen landen in <code>Memory/style/</code>; nachts sortiert Dreaming <code>buffer.md</code> ein</span></div>
+    </div>`
+};
+let cur = 'gemini';
+const renderVoice = () => { document.getElementById('voiceView').innerHTML = VIEWS[cur]; };
+renderVoice();
+document.querySelectorAll('#voiceMode button').forEach((b) => {
+  b.onclick = () => {
+    cur = b.dataset.m;
+    document.querySelectorAll('#voiceMode button').forEach((x) => x.classList.toggle('on', x === b));
+    renderVoice();
+  };
+});
+const tb = document.getElementById('theme');
+tb.onclick = () => {
+  const h = document.documentElement;
+  const light = h.dataset.theme === 'dark';
+  h.dataset.theme = light ? 'light' : 'dark';
+  tb.textContent = light ? 'Dark' : 'Light';
+};
+</script>
+</body>
+</html>
