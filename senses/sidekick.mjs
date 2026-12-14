@@ -66,7 +66,7 @@ import { HttpError, startServer, takeToken } from './server.mjs';
 import { stream as ggStream } from '@kenkaiiii/gg-ai';
 import { chatRoute } from './gateway.mjs';
 import { checkHarnessInstall, ASK as INSTALL_ASK } from './safety.mjs';
-import { harnessProbes, probeRoute } from './harness.mjs';
+import { harnessProbes, probeRoute, probeSystemClaude, resolveSystemClaude } from './harness.mjs';
 import { authRoutes } from './authapi.mjs';
 import { composioRoutes } from './composio.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
@@ -128,10 +128,45 @@ try { mkdirSync(WORKDIR, { recursive: true }); } catch (e) { console.error(`[wor
 // The only sign-ins: Claude runs through Claude Code (downloaded once, about 140 MB; it keeps the token, auth.json
 // a marker), ChatGPT is Continue with ChatGPT. Everything else, Kimi, Grok and Gemini included, takes an API key.
 const OAUTH = {
-  anthropic: (cb, signal) => signInWithClaudeCode(auth, cb, { signal }),
+  anthropic: (cb, signal) => {
+    const sys = resolveClaudeCodeBinary() ? undefined : resolveSystemClaude();
+    return signInWithClaudeCode(auth, cb, { signal, ...(sys ? { binary: sys } : {}) });
+  },
   // The current sign-in's ID token skips OpenAI's account picker.
   openai: async (cb, signal) => { const previous = await auth.getCredentials(OPENAI_CHATGPT_KEY).catch(() => null); return loginChatGPT(cb, { ...(previous ? { previous } : {}), signal }); },
 };
+function apiKeyStorageId(id) {
+  const provider = storageKeyProvider(id);
+  const meta = AUTH_PROVIDERS.find((p) => p.value === provider);
+  const variant = meta?.apiKeyVariants?.find((v) => v.key === id) ?? (id === provider ? meta?.apiKeyVariants?.[0] : null);
+  return variant?.key ?? id;
+}
+const ONBOARDING_VOICES = {
+  Aria: { gemini: 'Sulafat', mac: 'Samantha' },
+  Kai: { gemini: 'Puck', mac: 'Daniel' },
+  Nova: { gemini: 'Zephyr', mac: 'Karen' },
+  Atlas: { gemini: 'Charon', mac: 'Ralph' },
+};
+let voicePreviewProc = null;
+function previewOnboardingVoice(voice, text) {
+  const spec = ONBOARDING_VOICES[voice];
+  if (!spec) return;
+  if (setLiveVoice(config, spec.gemini, GEMINI_VOICES)) saveConfig();
+  config.geminiVoices = { ...config.geminiVoices, [config.look]: spec.gemini }; saveConfig();
+  if (tts().id === 'gemini') speech.setVoice(spec.gemini);
+  const line = (text || `Hi, I'm ${voice}.`).trim();
+  if (voicePreviewProc) { try { voicePreviewProc.kill(); } catch {} voicePreviewProc = null; }
+  if (process.platform === 'darwin') {
+    const proc = execFile('say', ['-v', spec.mac, line], (err) => {
+      if (voicePreviewProc === proc) voicePreviewProc = null;
+      if (err && !proc.killed) {
+        const fallback = execFile('say', [line], () => { if (voicePreviewProc === fallback) voicePreviewProc = null; });
+        voicePreviewProc = fallback;
+      }
+    });
+    voicePreviewProc = proc;
+  }
+}
 const PROVIDER_LABELS = { ...Object.fromEntries(AUTH_PROVIDERS.map((p) => [p.value, p.label])), local: 'Local models' };
 // What a sign-in is called (the product), where the provider's label is the company.
 const SIGNIN_NAMES = { anthropic: 'Claude', openai: 'ChatGPT' };
@@ -510,8 +545,9 @@ async function refreshAuthNow() {
   for (const meta of AUTH_PROVIDERS.filter((x) => x.methods?.includes('apikey'))) {
     const kinds = keyKinds(meta);
     for (const [id] of kinds) {
+      const storeId = apiKeyStorageId(id);
       jobs.push((kinds.length > 1 ? auth.hasCredentials(id) : auth.hasApiKey(id)).catch(() => false).then(set(keyOn, id)));
-      jobs.push(auth.getCredentials(id).then((credentials) => {
+      jobs.push(auth.getCredentials(storeId).then((credentials) => {
         const key = credentials?.accessToken;
         if (typeof key === 'string' && key) keyLast4.set(id, key.slice(-4));
         else keyLast4.delete(id);
@@ -1044,8 +1080,9 @@ let credsAccountId;
 const requestBudget = () => Math.min(config.lite ? LITE_BUDGET : BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
 // Claude Code's session for this conversation, so a rebuilt agent continues it instead of starting over.
 let ccResume = null;
+const allowSystemClaude = !process.env.TANDEM_DATA_DIR && !process.env.TANDEM_FAKE_LOGINS;
 const claudeCode = claudeCodeInstaller({
-  resolve: () => resolveClaudeCodeBinary(), ensure: () => ensureClaudeCodeBinary(), log: (r) => logLine('claude_code_install', r),
+  resolve: () => resolveClaudeCodeBinary() ?? (allowSystemClaude ? resolveSystemClaude() : null), ensure: () => ensureClaudeCodeBinary(), log: (r) => logLine('claude_code_install', r),
 });
 // The Claude Code process when Anthropic is signed in with Claude (else null: the API, with a key or another provider).
 async function claudeCodeRoute(provider = config.provider) {
@@ -3068,6 +3105,8 @@ async function onGuide(m) {
   else if (m.type === 'ob_tts') { await setTts(m.provider); if (speech.on && tts().id === m.provider) await setReplies('voice'); }
   else if (m.type === 'ob_geminivoice') setGeminiVoice(m.voice);
   else if (m.type === 'ob_livevoice') { if (setLiveVoice(config, m.voice, GEMINI_VOICES)) saveConfig(); obState(); } // the next Live call speaks in it
+  else if (m.type === 'ob_lang' && SPEECH_LANGS.includes(m.lang)) { config.speechLang = m.lang; langInfo = null; saveConfig(); voiceConfig(); menu(); obState(); }
+  else if (m.type === 'ob_voice_preview' && typeof m.voice === 'string') previewOnboardingVoice(m.voice, typeof m.text === 'string' ? m.text.slice(0, 200) : '');
   else if (m.type === 'ob_studiovoice' && typeof m.voice === 'string') setStudioVoice(m.voice);
   else if (m.type === 'ob_studiocheck') { await speech.checkLocal(); obState(); }
   else if ((m.type === 'ob_fishkey' || m.type === 'ob_geminikey') && typeof m.key === 'string') {
@@ -3349,7 +3388,14 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
         providerKey: {
           owns: (id) => AUTH_PROVIDERS.some((m) => m.methods?.includes('apikey') && keyKinds(m).some(([k]) => k === id)),
           set: (id, value) => apiKeyLogin(id, value),
-          delete: async (id) => { await auth.clearCredentials(id); await refreshAuth(); ensureModel(); agent = null; menu(); },
+          delete: async (id) => {
+            const storeId = apiKeyStorageId(id);
+            await auth.clearCredentials(storeId);
+            if (storeId !== id) await auth.clearCredentials(id);
+            await refreshAuth(); ensureModel(); agent = null;
+            if (storageKeyProvider(id) === 'gemini') await syncGeminiVoiceKey();
+            menu();
+          },
           list: async () => { await refreshAuth(); return modelKeyRows(); },
         },
         secrets, // waits for the old keys' move, like every other key read and write
@@ -3366,6 +3412,7 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
         claudeCode: {
           binary: () => resolveClaudeCodeBinary(), version: CLAUDE_CODE_MANIFEST.claudeCodeVersion,
           authStatus: () => claudeCodeAuthStatus(), env: () => claudeCodeEnv(undefined, {}),
+          system: () => (allowSystemClaude ? probeSystemClaude({ env: claudeCodeEnv(undefined, {}) }) : Promise.resolve(null)),
         },
       })),
       'GET /models/local': async () => { await syncLocal(); return modelLocalRows(); },

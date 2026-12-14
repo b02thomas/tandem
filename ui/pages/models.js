@@ -14,7 +14,7 @@ const logo = (f, s = 30) => `<span class="lg" style="width:${s}px;height:${s}px"
 const drawChk = (s = 13) => `<svg class="ic dchk" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M20 6 9 17l-5-5"/></svg>`;
 
 /* ---------- state: what the brain reports for this Mac, re-read after every change ---------- */
-const M = { state: null, pending: null, keyEdit: null, keyVal: '', showMoreKeys: false };
+const M = { state: null, pending: null, pendingText: '', keyEdit: null, keyVal: '', showMoreKeys: false };
 async function load(refresh = false) {
   const [auth, clis, keys, local, roles, models] = await Promise.all([request('auth.state'), request('harness.list', { refresh }), request('keys.list'), request('models.local'), request('models.roles'), request('models.list')]);
   M.state = { subs: auth.subs, clis, keys, local, roles: roles?.roles ?? roles, models };
@@ -29,7 +29,7 @@ J.modelsTab = () => {
   const subRow = (s) => {
     const c = cli(s.cli), wait = M.pending === s.k;
     const accountPlan = [s.who, s.plan].filter(Boolean).map(esc).join(' · ');
-    const status = s.on ? `<span class="ok-l">${drawChk(12)}Signed in${accountPlan ? ` · ${accountPlan}` : ''}</span>` : wait ? `<span class="muted"><span class="m-spin" style="display:inline-block;vertical-align:-2px;margin-right:6px"></span>Waiting for your browser…</span>` : `<span class="muted">Not signed in</span>`;
+    const status = s.on ? `<span class="ok-l">${drawChk(12)}Signed in${accountPlan ? ` · ${accountPlan}` : ''}</span>` : wait ? `<span class="muted"><span class="m-spin" style="display:inline-block;vertical-align:-2px;margin-right:6px"></span>${esc(M.pendingText || 'Waiting for your browser…')}</span>` : `<span class="muted">Not signed in</span>`;
     const btn = s.on ? `<button class="btn sm" data-act="mdl-out" data-v="${s.k}">${ic('logout', 13)}Sign out</button>` : wait ? `<button class="btn sm ghost" data-act="mdl-cancel">Cancel</button>${s.paste ? `<button class="btn sm" data-act="mdl-code" data-v="${s.k}">Paste code</button>` : ''}` : `<button class="btn sm p" data-act="mdl-in" data-v="${s.k}">${ic('external', 13)}Sign in</button>`;
     return `<div class="mrow">${logo(s.logo)}<div class="sr-t"><b>${esc(s.n)}</b><span>${status}</span><span class="tiny muted">${esc(s.note)}${c ? ` · CLI: ${c.ver ? `<span style="color:var(--green)">${esc(c.n)} ${esc(c.ver)}</span>` : `<span style="color:var(--amber)">${esc(c.n)} not installed</span>`}` : ''}</span></div><div class="row" style="gap:6px">${btn}</div></div>`;
   };
@@ -49,13 +49,17 @@ J.modelsTab = () => {
 };
 
 /* ---------- sign-in: the brain opens the browser; progress comes back as `auth` events ---------- */
-on('auth', ({ provider, phase, text }) => {
-  if (phase === 'done') {
-    M.pending = null;
+on('auth', ({ provider, phase, text, error }) => {
+  if (phase === 'status' && text) {
+    M.pendingText = text; J.refresh();
+  } else if (phase === 'browser') {
+    M.pendingText = 'Waiting for your browser…'; J.refresh();
+  } else if (phase === 'done') {
+    M.pending = null; M.pendingText = '';
     reload().then(() => { const s = sub(provider); const detail = [s.who, s.plan].filter(Boolean).join(' · '); J.toast({ kind: 'ok', title: `${s.n} connected`, body: text === 'code' ? 'Signed in with the code.' : detail ? `Signed in · ${detail}.` : 'Sign-in completed.' }); });
   } else if (phase === 'error') {
-    M.pending = null; J.refresh();
-    J.toast({ kind: 'warn', title: 'Sign-in cancelled', body: `${sub(provider)?.n || provider}: nothing was changed.` });
+    M.pending = null; M.pendingText = ''; J.refresh();
+    J.toast({ kind: 'warn', title: 'Sign-in failed', body: error || `${sub(provider)?.n || provider}: nothing was changed.` });
   }
 });
 on('harness', ({ name, installed, progress }) => {
@@ -67,8 +71,8 @@ on('harness', ({ name, installed, progress }) => {
 window.addEventListener('focus', () => {
   if (M.state && document.querySelector('[data-act="mdl-harness"]')) load(true).then(() => J.refresh());
 });
-J.act['mdl-in'] = async (el) => { M.pending = el.dataset.v; J.refresh(); await request('auth.login', { provider: el.dataset.v }); };
-J.act['mdl-cancel'] = async () => { M.pending = null; await request('auth.cancel'); J.refresh(); };
+J.act['mdl-in'] = async (el) => { M.pending = el.dataset.v; M.pendingText = 'Starting sign-in…'; J.refresh(); await request('auth.login', { provider: el.dataset.v }); };
+J.act['mdl-cancel'] = async () => { M.pending = null; M.pendingText = ''; await request('auth.cancel'); J.refresh(); };
 J.act['mdl-code'] = (el) => J.dialog('mdl-code', { prov: el.dataset.v });
 J.dlg('mdl-code', { page: 'settings', title: 'Paste the sign-in code', sub: 'If your browser could not hand the sign-in back to the app, the provider page shows a code instead.', tool: 'sign_in_with_code(provider, code)', ok_label: 'Sign in', fields: [{ k: 'code', label: 'Code from the browser', ph: 'e.g. 4F2A-91XC' }],
   ok: async (v) => { if (!(v.code || '').trim()) { J.toast({ kind: 'warn', title: 'Paste the code first' }); return false; } await request('auth.code', { code: v.code.trim() }); } });

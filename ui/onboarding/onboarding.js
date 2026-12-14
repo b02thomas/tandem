@@ -20,8 +20,8 @@ const RING = (s, dot = '#0070F3') => `<svg width="${s}" height="${s}" viewBox="0
 const COL = { amber: ['150,90,20', '245,165,36', '255,200,90', '255,236,190'], blue: ['30,58,138', '59,130,246', '125,211,252', '224,242,254'], emerald: ['6,95,70', '16,185,129', '110,231,183', '209,250,229'], mono: ['63,63,70', '161,161,170', '228,228,231', '255,255,255'] };
 const stored = await request('settings.get').catch(() => ({}));
 const saved = stored?.onboarding && typeof stored.onboarding === 'object' ? stored.onboarding : {};
-const S = { app: 'Tandem', step: 0, seen: 0, name: '', color: 'amber', size: 'Default', ai: {}, signed: {}, subscriptions: [], models: [], clis: [], localState: [], pending: null, main: '', moreOpen: false, keys: {}, local: {}, lite: false, voice: 'classic', reply: 'Aria', autolisten: true, wake: false, wakeWord: '', brainMode: 'desktop', existing: '', projects: ['Studium', 'Fitness', 'Finanzen'], custom: '', apps: {}, perms: {}, chat: [], facts: [], ci: 0, ...saved };
-const progress = (step = S.step) => ({ step, seen: Math.max(S.seen, step), name: S.name, color: S.color, size: S.size, voice: S.voice, reply: S.reply, autolisten: S.autolisten, wake: S.wake, wakeWord: S.wakeWord, brainMode: S.brainMode, existing: S.existing, projects: S.projects, apps: S.apps, chat: S.chat, facts: S.facts, ci: S.ci });
+const S = { app: 'Tandem', step: 0, seen: 0, name: '', color: 'amber', size: 'Default', ai: {}, signed: {}, subscriptions: [], models: [], clis: [], localState: [], pending: null, pendingText: '', playingVoice: null, main: '', moreOpen: false, keys: {}, local: {}, lite: false, voice: 'classic', reply: 'Aria', language: 'auto', autolisten: true, wake: false, wakeWord: '', brainMode: 'desktop', existing: '', projects: ['Studium', 'Fitness', 'Finanzen'], custom: '', apps: {}, perms: {}, chat: [], facts: [], ci: 0, ...saved };
+const progress = (step = S.step) => ({ step, seen: Math.max(S.seen, step), name: S.name, color: S.color, size: S.size, voice: S.voice, reply: S.reply, language: S.language, autolisten: S.autolisten, wake: S.wake, wakeWord: S.wakeWord, brainMode: S.brainMode, existing: S.existing, projects: S.projects, apps: S.apps, chat: S.chat, facts: S.facts, ci: S.ci });
 let saving = Promise.resolve();
 function saveProgress(step = S.step) {
   const values = { onboarding: structuredClone(progress(step)), orbTheme: S.color, orbSize: S.size };
@@ -85,10 +85,18 @@ const PROJ = ['Studium', 'Arbeit', 'Verein', 'Fitness', 'Finanzen', 'Familie', '
 const APPS = [['drive', 'Google Drive', '#188038', 'D', 'Search and read files'], ['gmail', 'Gmail', '#EA4335', 'M', 'Mail, several accounts'], ['outlook', 'Outlook', '#0078D4', 'O', 'Work and Uni mail'], ['gcal', 'Google Calendar', '#1A73E8', '31', 'Events and Hop links'], ['acal', 'Apple Calendar', '#FF3B30', '9', 'Through macOS'], ['slack', 'Slack', '#4A154B', '#', 'Channels and DMs'], ['whatsapp', 'WhatsApp', '#25D366', 'W', 'Read only, later'], ['github', 'GitHub', '#24292F', 'GH', 'Issues and PRs'], ['health', 'Apple Health', '#FF2D55', '♥', 'Via the iPhone app']];
 const PERMS = [['mic', 'Microphone', 'So you can talk to me. Nothing is recorded unless you hold the keys or say my name.', 'mic'], ['screen', 'Screen Recording', 'So I can see what you ask about. Only when you ask.', 'screen'], ['ax', 'Accessibility', 'So I can point, click and type in apps, always after you say yes.', 'hand'], ['cal', 'Calendars', 'For Apple Calendar events.', 'cal'], ['notif', 'Notifications', 'For prepared cards and reminders. Quiet hours respected.', 'bell']];
 const QUESTIONS = (n) => [
-  [`Nice to meet you, ${n}. What do you spend most of your week on?`, ['Studying', 'Work', 'Both'], (a) => `Spends the week on: ${a.toLowerCase()}`],
+  [`Nice to meet you, ${n}. Which language should we speak?`, ['Deutsch', 'English', 'Deutsch & English'], (a) => `Preferred language: ${a}`],
+  ['What do you spend most of your week on?', ['Studying', 'Work', 'Both'], (a) => `Spends the week on: ${a.toLowerCase()}`],
   ['When should I stay quiet?', ['After 22:00', 'Weekends', 'During focus blocks'], (a) => `Quiet: ${a.toLowerCase()}`],
   ['Last one: what should I take off your plate first?', ['Email replies', 'Planning my week', 'Filing invoices'], (a) => `First priority: ${a.toLowerCase()}`],
 ];
+const speechLangFor = (answer) => {
+  const low = String(answer || '').toLowerCase();
+  if (low.includes('deutsch') && low.includes('english')) return 'auto';
+  if (low.includes('deutsch') || low.includes('german')) return 'de-DE';
+  if (low.includes('english') || low.includes('englisch')) return 'en-US';
+  return 'auto';
+};
 
 async function loadIntegrationState() {
   const [auth, clis, keys, local, roles, models] = await Promise.all([
@@ -108,9 +116,10 @@ async function loadIntegrationState() {
   S.keys = Object.fromEntries((keys || []).map((row) => [row.id, !!row.last4]));
   S.localState = local || [];
   S.local = Object.fromEntries(S.localState.map((row) => [row.k, row.state === 'running']));
-  S.models = models || [];
+  S.models = (models || []).filter((id) => typeof id === 'string' && id.includes(':'));
   const roleMap = roles.roles || roles;
-  S.main = S.mainLbl = roleMap.chat || '';
+  const chatRole = roleMap.chat || '';
+  S.main = S.mainLbl = S.models.includes(chatRole) ? chatRole : (S.models[0] || '');
   if (STEPS[S.step]?.id === 'ai') refresh();
 }
 
@@ -131,8 +140,8 @@ const STEPS = [
       <div class="blk"><span class="lbl">Size</span>${seg('size', ['Default', 'Small', 'Cursor'], S.size)}<p class="hint">See it on the left. Cursor mode is a small dot that rides next to your pointer.</p></div></div>` },
   { id: 'ai', t: 'Your AI', ok: () => nAI() > 0 || S.main.includes(':'), quip: () => 'Choose a provider for chat.',
     h: () => `<div class="build"><div class="kicker">Models</div><h1>Which AI should I think with?</h1><p class="lead">Use the subscriptions you already pay for. Add as many as you like: each agent can use a different one.</p>
-      <div class="blk rows">${SUBS.map((x) => { const on = S.signed[x.k], wait = S.pending === x.k; return `<div class="row">${LOGO(x.logo)}<div class="tx"><b>${x.n}${on ? `<span class="badge">${ic('check', 10, 3)}Signed in</span>` : ''}</b><span>${on ? esc(x.d) : wait ? 'Waiting for your browser…' : x.d}</span>
-          <span class="cli">${x.cli.ver ? `<span style="color:var(--green)">${ic('check', 11, 3)} ${x.cli.n} ${x.cli.ver} found</span>` : x.cli.busy ? `<span>Installing ${x.cli.n}…</span>` : `<span style="color:var(--amber)">${x.cli.n} not installed</span> <button type="button" class="link" data-act="cli" ${x.cli.inst ? '' : 'disabled'} data-v="${x.k}">${ic('download', 11)}Download</button>`}</span></div>
+      <div class="blk rows">${SUBS.map((x) => { const on = S.signed[x.k], wait = S.pending === x.k; return `<div class="row">${LOGO(x.logo)}<div class="tx"><b>${x.n}${on ? `<span class="badge">${ic('check', 10, 3)}Signed in</span>` : ''}</b><span>${on ? esc(x.d) : wait ? esc(S.pendingText || 'Waiting for your browser…') : x.d}</span>
+          <span class="cli">${x.cli.ver ? `<span style="color:var(--green)">${ic('check', 11, 3)} ${x.cli.n} ${x.cli.ver} found</span>` : x.cli.busy ? `<span>Installing ${x.cli.n}…</span>` : `<span style="color:var(--amber)">${x.cli.n} not installed</span>${x.cli.inst ? ` <button type="button" class="link" data-act="cli" data-v="${x.k}">${ic('download', 11)}Download</button>` : ''}`}</span></div>
         ${on ? `<button type="button" class="tog ${S.ai[x.k] ? 'on' : ''}" role="switch" aria-checked="${!!S.ai[x.k]}" aria-label="Use ${x.n}" data-act="ai" data-v="${x.k}"></button>` : wait ? `<button class="btn s sm" data-act="cancel">Cancel</button>${x.k === 'claude' ? '<input id="auth-code" type="password" placeholder="Paste code"><button class="btn s sm" data-act="code">Submit</button>' : ''}` : `<button type="button" class="btn s sm" data-act="signin" data-v="${x.k}">${ic('external', 12)}Sign in</button>`}</div>`; }).join('')}
         ${((x) => `<div class="row">${LOGO(x.logo)}<div class="tx"><b>${x.n}${S.keys.gemini ? `<span class="badge">${ic('check', 10, 3)}Key saved</span>` : ''}</b><span>${S.keys.gemini ? 'Key saved · chat and Live voice' : `${x.d} · get one at <span class="mono">${x.link}</span>`}</span>
           <span class="cli">${x.cli.ver ? `<span style="color:var(--green)">${ic('check', 11, 3)} ${x.cli.n} ${x.cli.ver} found</span> · uses its own Google sign-in` : x.cli.busy ? `<span>Installing ${x.cli.n}…</span>` : `<span style="color:var(--amber)">${x.cli.n} not installed</span> <button type="button" class="link" data-act="cli" ${x.cli.inst ? '' : 'disabled'} data-v="${x.k}">${ic('download', 11)}Download</button>`}</span></div>
@@ -141,14 +150,14 @@ const STEPS = [
       ${S.moreOpen ? `<div class="rows" style="margin-top:10px">${KEYS.filter(([k]) => k !== 'gemini').map(([k, n, lg]) => `<div class="row" style="min-height:48px">${lg ? LOGO(lg) : `<div class="ri">${ic('key', 15)}</div>`}<div class="tx"><b>${n}</b></div>${S.keys[k] ? `<span class="ok">${drawChk(13)}Key saved</span>` : `<input type="password" id="key-${k}" autocomplete="off" aria-label="${esc(n)} API key"><button type="button" class="btn s sm" data-act="key" data-v="${k}">Add key</button>`}</div>`).join('')}
         ${LOCAL.map(([k, n, d, lg]) => `<div class="row" style="min-height:48px">${lg ? LOGO(lg) : `<div class="ri">${ic('cpu', 15)}</div>`}<div class="tx"><b>${n}</b><span>${d}</span></div>${S.local[k] ? `<span class="ok">${drawChk(13)}On</span>` : `<button type="button" class="btn s sm" data-act="local" data-v="${k}">Use</button>`}</div>`).join('')}
         <div class="row"><div class="tx"><b>Lite mode</b><span>For small local models: fewer tools, shorter answers</span></div><button type="button" class="tog ${S.lite ? 'on' : ''}" role="switch" aria-checked="${S.lite}" aria-label="Lite mode" data-act="lite"></button></div></div>` : ''}</div>
-      <div class="blk"><span class="lbl">Main model</span><select id="main-model" aria-label="Main model">${S.models.map(id => `<option ${S.main === id ? 'selected' : ''}>${esc(id)}</option>`).join('')}</select>
+      <div class="blk"><span class="lbl">Main model</span><select id="main-model" aria-label="Main model">${S.models.length ? S.models.map(id => `<option ${S.main === id ? 'selected' : ''}>${esc(id)}</option>`).join('') : '<option value="" disabled selected>Sign in or add an API key first</option>'}</select>
       <p class="hint">${ic('lock', 12)} Your messages go to the provider you pick, under its privacy policy.</p></div></div>` },
   { id: 'voice', t: 'Voice', ok: () => true, quip: () => 'Want to hear me?',
     h: () => `<div class="build"><div class="kicker">Voice</div><h1>How should we talk?</h1><p class="lead">Hold <span class="kbd">⌃⌥</span> and speak, any time. You can switch modes later in Settings.</p>
       <div class="blk"><div class="cards c2">
         <button type="button" class="choice ${S.voice === 'classic' ? 'on' : ''}" data-act="voice" data-v="classic" aria-pressed="${S.voice === 'classic'}"><span class="tick">${S.voice === 'classic' ? drawChk(11) : ''}</span><b>${ic('mic', 15)}Classic</b><span>Speech is turned into text on this Mac, any AI answers, I read it out. Works with every model.</span></button>
         <button type="button" class="choice ${S.voice === 'live' ? 'on' : ''}" data-act="voice" data-v="live" aria-pressed="${S.voice === 'live'}"><span class="tick">${S.voice === 'live' ? drawChk(11) : ''}</span><b>${ic('sparkle', 15)}Gemini Live</b><span>Real-time conversation; interrupt me any time. ${S.keys.gemini ? 'Uses your Gemini API key.' : '<span style="color:var(--amber)">Needs a Gemini API key: add it on the previous step.</span>'}</span></button></div></div>
-      <div class="blk"><span class="lbl">My voice</span><div class="cards c4">${VOICES.map(([v, d]) => `<button type="button" class="choice ${S.reply === v ? 'on' : ''}" data-act="reply" data-v="${v}" aria-pressed="${S.reply === v}"><b>${v}</b><span>${d}</span><span class="badge m" style="margin-top:6px;align-self:flex-start">${ic('play', 9)}Play</span></button>`).join('')}</div></div>
+      <div class="blk"><span class="lbl">My voice</span><div class="cards c4">${VOICES.map(([v, d]) => `<button type="button" class="choice ${S.reply === v ? 'on' : ''}" data-act="reply" data-v="${v}" aria-pressed="${S.reply === v}"><b>${v}</b><span>${d}</span><span class="badge m" style="margin-top:6px;align-self:flex-start">${S.playingVoice === v ? 'Playing…' : `${ic('play', 9)}Play`}</span></button>`).join('')}</div></div>
       <div class="blk rows"><div class="row"><div class="tx"><b>Auto-listen</b><span>The mic opens when I ask you something</span></div><button type="button" class="tog ${S.autolisten ? 'on' : ''}" role="switch" aria-checked="${S.autolisten}" aria-label="Auto-listen" data-act="autolisten"></button></div>
         <div class="row"><div class="tx"><b>Wake word</b><span>Say “${esc(wakeWord())}” to talk. Listening for it happens on this Mac only.</span></div><button type="button" class="tog ${S.wake ? 'on' : ''}" role="switch" aria-checked="${S.wake}" aria-label="Wake word" data-act="wake"></button></div>
         ${S.wake ? `<div class="row wake"><div class="tx"><b>Your wake word</b><span>Two or three syllables work best. Avoid words you say all the time.</span></div><label class="field sm" style="width:200px"><input id="in-wake" value="${esc(wakeWord())}" maxlength="30" aria-label="Custom wake word" spellcheck="false"></label><button type="button" class="btn s sm" data-act="waketry">${ic('mic', 13)}Try it</button></div>` : ''}</div></div>` },
@@ -167,9 +176,9 @@ const STEPS = [
   { id: 'perms', t: 'Permissions', ok: () => true, quip: () => 'Only what you choose.',
     h: () => `<div class="build"><div class="kicker">macOS</div><h1>A few permissions</h1><p class="lead">macOS asks once for each. You can turn any of them off in System Settings.</p>
       <div class="blk rows">${PERMS.map(([k, n, d, i]) => `<div class="row"><div class="ri">${ic(i, 16)}</div><div class="tx"><b>${n}</b><span>${d}</span></div>${S.perms[k] ? `<span class="ok">${drawChk(13)}Allowed</span>` : `<button type="button" class="btn s sm" data-act="perm" data-v="${k}">Allow</button>`}</div>`).join('')}</div></div>` },
-  { id: 'you', t: 'About you', opt: true, ok: () => true, quip: () => 'Three quick questions.',
+  { id: 'you', t: 'About you', opt: true, ok: () => true, quip: () => 'Four quick questions.',
     h: () => { const Q = QUESTIONS(first() || 'friend'), q = Q[S.ci];
-      return `<div class="build"><div class="kicker">Getting to know you · ${Math.min(S.ci + 1, 3)} of 3</div><h1>Three quick questions</h1><p class="lead">So my first drafts already sound right. Answer by tapping, typing, or holding <span class="kbd">⌃⌥</span>.</p></div>
+      return `<div class="build"><div class="kicker">Getting to know you · ${Math.min(S.ci + 1, Q.length)} of ${Q.length}</div><h1>Four quick questions</h1><p class="lead">So my language and first drafts already sound right. Answer by tapping, typing, or holding <span class="kbd">⌃⌥</span>.</p></div>
       <div class="chat" id="chat">${S.chat.map(([who, tx]) => `<div class="msg ${who === 'me' ? 'me' : ''}">${who === 'me' ? '' : `<span class="av" style="color:rgb(var(--orb))">${RING(26)}</span>`}<p>${esc(tx)}</p></div>`).join('')}</div>
       ${q ? `<div class="blk"><div class="chips">${q[1].map((a) => `<button type="button" class="chip" data-act="answer" data-v="${esc(a)}">${esc(a)}</button>`).join('')}</div><label class="field sm" style="margin-top:10px"><input id="in-answer" placeholder="Or type your answer and press Enter" aria-label="Your answer" maxlength="200"></label></div>` : ''}
       ${S.facts.length ? `<div class="facts"><span class="lbl">What I'll remember</span>${S.facts.map((f) => `<div class="fact">${ic('brain', 13)}${esc(f)}</div>`).join('')}</div>` : ''}`; } },
@@ -229,12 +238,14 @@ const A = {
   signin: async (v) => {
     const sub = S.subscriptions.find(row => v === 'claude' ? row.cli?.startsWith('claude') : row.cli === 'codex');
     if (!sub) throw new Error('Sign-in is unavailable.');
+    clearError();
     S.pending = v;
+    S.pendingText = 'Starting sign-in…';
     refresh();
     try { await request('auth.login', { provider: sub.k }); }
-    catch (e) { S.pending = null; refresh(); throw e; }
+    catch (e) { S.pending = null; S.pendingText = ''; refresh(); throw e; }
   },
-  cancel: async () => { await request('auth.cancel'); S.pending = null; refresh(); },
+  cancel: async () => { await request('auth.cancel'); S.pending = null; S.pendingText = ''; refresh(); },
   code: async () => { const code = $('#auth-code').value.trim(); if (code) await request('auth.code', { code }); },
   gkey: () => { S.gkeyOpen = true; refresh(); setTimeout(() => $('#in-gkey')?.focus(), 0); },
   'gkey-save': async () => {
@@ -263,7 +274,25 @@ const A = {
   local: async () => { await loadIntegrationState(); },
   lite: () => { S.lite = !S.lite; refresh(); },
   voice: (v) => { if (v === 'live' && !S.keys.gemini) return go(2); S.voice = v; refresh(); },
-  reply: (v) => { S.reply = v; refresh(); say(`Hi ${first() || 'there'}, I'm ${v}.`, 1800); },
+  reply: (v) => {
+    const line = `Hi ${first() || 'there'}, I'm ${v}.`;
+    S.reply = v;
+    S.playingVoice = v;
+    refresh();
+    say(line, 2400);
+    clearTimeout(window._vpT);
+    window._vpT = setTimeout(() => { if (S.playingVoice === v) { S.playingVoice = null; if (STEPS[S.step]?.id === 'voice') refresh(); } }, 2400);
+    if (window.__TAURI__) {
+      native('sidecar_send', { msg: { type: 'ob_voice_preview', voice: v, text: line } }).catch(() => {});
+    } else if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(line);
+        u.onend = u.onerror = () => { if (S.playingVoice === v) { S.playingVoice = null; if (STEPS[S.step]?.id === 'voice') refresh(); } };
+        window.speechSynthesis.speak(u);
+      } catch {}
+    }
+  },
   autolisten: () => { S.autolisten = !S.autolisten; refresh(); },
   wake: () => { S.wake = !S.wake; refresh(); },
   waketry: () => say('Try your wake word after setup with microphone access enabled.'),
@@ -284,6 +313,10 @@ function applySize() { $('#orbwrap').dataset.size = S.size; $('#szcap').textCont
 function segMove() { const y = $('#scroll').scrollTop; $$('.seg').forEach((s) => { const k = s.dataset.seg, cur = k === 'size' ? S.size : S.mainLbl; $$('button', s).forEach((b) => { const on = b.dataset.v === cur; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }); }); placePills(true); $('#scroll').scrollTop = y; }
 async function answer(v) {
   const Q = QUESTIONS(first() || 'friend'), q = Q[S.ci]; if (!q || !v.trim()) return;
+  if (S.ci === 0) {
+    S.language = speechLangFor(v);
+    native('sidecar_send', { msg: { type: 'ob_lang', lang: S.language } }).catch(() => {});
+  }
   await request('memory.note', { text: q[2](v), source: 'onboarding' });
   if (!S.chat.length) S.chat.push(['ai', q[0]]);
   S.chat.push(['me', v]); S.facts.push(q[2](v)); S.ci++; mode = 'think'; refresh();
@@ -356,9 +389,21 @@ $('#skip').onclick = () => go(S.step + 1);
 document.documentElement.dataset.theme = new URLSearchParams(location.search).get('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
 const setApp = (n) => { S.app = n; $$('.pn').forEach((e) => { e.textContent = n; }); document.title = `Welcome to ${n}`; };
 $('#logo').innerHTML = RING(18);
-on('auth', ({ phase }) => {
+on('auth', ({ phase, text, error }) => {
+  if (phase === 'status' && text) {
+    S.pendingText = text;
+    if (STEPS[S.step]?.id === 'ai') refresh();
+    return;
+  }
+  if (phase === 'browser') {
+    S.pendingText = 'Waiting for your browser…';
+    if (STEPS[S.step]?.id === 'ai') refresh();
+    return;
+  }
   if (!['done', 'error'].includes(phase)) return;
   S.pending = null;
+  S.pendingText = '';
+  if (phase === 'error' && error) showError(error);
   loadIntegrationState().catch(e => showError(e.message));
 });
 const q = new URLSearchParams(location.search);

@@ -38,7 +38,7 @@ test('ported onboarding keeps its 10-step flow and preview interactions', async 
   await page.click('#next');
   await page.click('[data-act="perm"][data-v="mic"]');
   await page.click('#next');
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     await page.click('[data-act="answer"]');
     await expect(page.locator('#next')).toBeEnabled();
   }

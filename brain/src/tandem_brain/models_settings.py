@@ -36,14 +36,17 @@ class ModelSettings:
 
     def resolve(self, available: Iterable[str]) -> tuple[dict[str, str], list[str]]:
         choices = list(available)
-        values = {**{role: "deepagents" for role in sorted(ROLES)}, **self.roles()}
+        saved = self.roles()
+        default = choices[0] if choices else ""
+        values = {role: saved.get(role, default) for role in sorted(ROLES)}
         notices = []
         if not choices:
             return values, notices
         for role, model in tuple(values.items()):
             if model not in choices:
                 values[role] = choices[0]
-                notices.append(f"{role} now uses {choices[0]} because {model} is unavailable")
+                if role in saved:
+                    notices.append(f"{role} now uses {choices[0]} because {model} is unavailable")
         if notices:
             self._write(values)
         return values, notices

@@ -32,3 +32,12 @@ console.log('harness tests: passed');
 const signedOut = await probe(harnessProbes({ codex: async () => ({ path: 'codex', version: '1.0.0', ok: false }) }), 'codex');
 assert.equal(signedOut.installed, true);
 assert.equal(signedOut.signedIn, false);
+
+// Falls back to an already-installed system `claude` CLI when the app-managed binary isn't downloaded yet.
+assert.deepEqual(await probe(fake({
+  binary: () => null,
+  system: async () => ({ path: '/Users/test/.local/bin/claude', version: '2.1.346', signedIn: true }),
+}), 'claude-code'), {
+  name: 'claude-code', installed: true, version: '2.1.346', path: '/Users/test/.local/bin/claude', signedIn: true,
+  env: { CLAUDE_CONFIG_DIR: '/app/claude-code/config', DISABLE_AUTOUPDATER: '1' },
+});

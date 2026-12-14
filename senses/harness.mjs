@@ -1,20 +1,71 @@
 // GET /harness/probe?name= (CONTRACTS §3, §8): what the brain needs to run a CLI harness — is it installed, where,
 // which version, is it signed in, and which environment makes it use the app's own sign-in. One probe per harness
 // name; what each probe reads is passed in, so the tests use fakes.
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { HttpError } from './server.mjs';
+
+const run = (bin, args, env, timeout = 5_000) => new Promise((resolve) => {
+  execFile(bin, args, { env, timeout, windowsHide: true }, (error, stdout, stderr) => {
+    resolve({ error, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
+  });
+});
+
+/** Finds an already-installed `claude` CLI on PATH or in standard user bin directories. */
+export function resolveSystemClaude({ env = process.env, home = os.homedir(), existsSync = fs.existsSync } = {}) {
+  const names = process.platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
+  const pathDirs = String(env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean);
+  const extraDirs = process.platform === 'win32'
+    ? []
+    : [path.join(home, '.local', 'bin'), path.join(home, '.claude', 'local'), '/opt/homebrew/bin', '/usr/local/bin'];
+  const seen = new Set();
+  for (const dir of [...pathDirs, ...extraDirs]) {
+    if (!dir || seen.has(dir)) continue;
+    seen.add(dir);
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      try {
+        if (existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+/** Probes a system-installed `claude` binary without downloading anything. */
+export async function probeSystemClaude({ binary = resolveSystemClaude(), env = {}, exec = run } = {}) {
+  if (!binary) return null;
+  const childEnv = { ...process.env, ...env };
+  const v = await exec(binary, ['--version'], childEnv);
+  if (v.error?.code === 'ENOENT' || (v.error && !v.stdout)) return null;
+  const version = v.stdout.match(/\d+\.\d+\.\d+/)?.[0] ?? null;
+  const st = await exec(binary, ['auth', 'status'], childEnv);
+  let signedIn = false;
+  try { signedIn = !!JSON.parse(st.stdout).loggedIn; } catch { signedIn = false; }
+  return { path: binary, version, signedIn, env };
+}
 
 export function harnessProbes({ claudeCode, codex }) {
   return {
     codex: async () => {
-      const { path, ok, version } = await codex();
-      return { installed: !!version, version: version || null, path: version ? path : null, signedIn: ok, env: {} };
+      const { path: binPath, ok, version } = await codex();
+      return { installed: !!version, version: version || null, path: version ? binPath : null, signedIn: ok, env: {} };
     },
-    // The app-managed Claude Code: its own binary and config folder (CLAUDE_CONFIG_DIR), never ~/.claude.
-    // Probing only looks: `binary()` must not start the download.
+    // Prefers the app-managed Claude Code binary, and falls back to an already-installed system `claude` CLI.
+    // Probing only looks: `binary()` must not start a download.
     'claude-code': async () => {
-      const path = claudeCode.binary() ?? null;
-      const signedIn = path ? await claudeCode.authStatus().then((s) => !!s?.loggedIn, () => false) : false;
-      return { installed: !!path, version: path ? claudeCode.version : null, path, signedIn, env: claudeCode.env() };
+      const binPath = claudeCode.binary() ?? null;
+      if (binPath) {
+        const signedIn = await claudeCode.authStatus().then((s) => !!s?.loggedIn, () => false);
+        return { installed: true, version: claudeCode.version, path: binPath, signedIn, env: claudeCode.env() };
+      }
+      const sys = await claudeCode.system?.();
+      if (sys?.path) {
+        return { installed: true, version: sys.version ?? null, path: sys.path, signedIn: !!sys.signedIn, env: sys.env ?? claudeCode.env() };
+      }
+      return { installed: false, version: null, path: null, signedIn: false, env: claudeCode.env() };
     },
   };
 }

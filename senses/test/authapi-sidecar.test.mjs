@@ -85,6 +85,13 @@ try {
   assert.equal(listedKeys[0].id, 'gemini', 'Gemini is listed first');
   assert.deepEqual(listedKeys.find((key) => key.id === 'openai'), { id: 'openai', name: 'OpenAI', logo: 'openai', last4: '1234' });
   assert.ok(listedKeys.every((key) => !('value' in key) && !('accessToken' in key)), 'only last4 reaches the Models page');
+  // Gemini stores under its variant key (`gemini-api`); /keys/list and /keys/delete must resolve that storage key.
+  r = await post('/keys/set', { id: 'gemini', value: 'AIzaSyTestKey9876' });
+  assert.deepEqual(await r.json(), { id: 'gemini', last4: '9876' });
+  assert.equal((await get('/keys/list')).find((key) => key.id === 'gemini')?.last4, '9876');
+  r = await post('/keys/delete', { id: 'gemini' });
+  assert.equal(r.status, 200);
+  assert.equal((await get('/keys/list')).find((key) => key.id === 'gemini')?.last4, null);
   assert.deepEqual((await get('/models/local')).map(({ k, state }) => [k, state]), [['ollama', 'off'], ['lmstudio', 'off']]);
   r = await post('/keys/set', { id: 'nope', value: 'sk-test-0000' });
   assert.equal(r.status, 400);
