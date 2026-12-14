@@ -33,7 +33,7 @@ from tandem_brain.store import Store
 from tandem_brain.store.commands import store_commands
 from tandem_brain.tools.registry import create_registry
 from tandem_brain.workspace import load as load_workspace
-from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates, workspace_commands
+from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates, sync_second_brain_projects, workspace_commands
 
 
 @dataclass
@@ -50,6 +50,11 @@ class BrainModules:
 def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: Senses | None = None) -> BrainModules:
     """Construct the shared modules and callable tuple used by Harness and MCP."""
     from tandem_brain.chat import Chat
+
+    second_brain = store.settings_get().get("secondBrain") or load_workspace(config.home).second_brain
+    sb_projects = (second_brain.get("projects") or second_brain.get("root")) if isinstance(second_brain, dict) else None
+    if isinstance(sb_projects, str) and sb_projects.strip():
+        sync_second_brain_projects(Path(sb_projects).expanduser(), store)
 
     tool_registry = create_registry(store)
     async def resume_card(card: dict[str, Any]) -> dict[str, Any]:
@@ -143,7 +148,11 @@ def _model_commands(home: Path, senses: Senses | None) -> dict[str, Any]:
             if isinstance(data, dict):
                 model_ids = [item["id"] for item in data.get("data", []) if isinstance(item, dict) and isinstance(item.get("id"), str)]
         harnesses = load_workspace(home).harnesses
-        return list(dict.fromkeys([*model_ids, *(entry["id"] for entry in harnesses if not entry.get("error"))]))
+        cli_harnesses = [
+            entry["id"] for entry in harnesses
+            if not entry.get("error") and entry.get("adapter") != "deepagents" and entry.get("protocol") != "in-process"
+        ]
+        return list(dict.fromkeys([*model_ids, *cli_harnesses]))
 
     async def set_role(args: dict[str, Any]) -> dict[str, str]:
         return settings.set_role(args.get("role"), args.get("model"), await available())

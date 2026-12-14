@@ -4,6 +4,7 @@ import { watchErrors } from './helpers.mjs';
 test('Mission Control uses empty Store states without sample totals', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/?page=home');
+  await expect(page.locator('#stage')).not.toBeEmpty();
   await page.evaluate(async () => {
     const { apply, read } = await import('/brain.js');
     const entities = ['event', 'health', 'workout', 'fitness_goals', 'fitness_profile', 'meal_item', 'invoice', 'subscription', 'thread', 'card', 'run', 'automation_suggestion', 'recent_file'];

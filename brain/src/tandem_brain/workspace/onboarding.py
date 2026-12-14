@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -27,13 +29,167 @@ def workspace_commands(
         owner = Path(home) / "_config" / "owner.md"
         owner.parent.mkdir(parents=True, exist_ok=True)
         existing = owner.read_text(encoding="utf-8") if owner.exists() else "# Owner\n"
-        if not any(line.strip().startswith("Name:") and line.strip()[5:].strip() for line in existing.splitlines()):
+        match = _OWNER_NAME_RE.search(existing)
+        if not (match and _has_alnum(match.group(1))):
             owner.write_text(f"{existing.rstrip()}\n\nName: {name.strip()}\n", encoding="utf-8")
         return {"completed": True}
 
     return {
         "workspace.create": lambda args: create_workspace(home, store, args, desktop_root=desktop_root, template_root=template_root),
+        "workspace.profile": lambda _args: load_profile(home, store),
         "onboarding.finish": finish,
+    }
+
+
+_OWNER_NAME_RE = re.compile(r"(?im)^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?name(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*(.+?)[ \t]*$")
+
+
+def _has_alnum(text: str) -> bool:
+    return any(ch.isalnum() for ch in text)
+
+
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+        return parsed if isinstance(parsed, dict) else {}
+    except (OSError, UnicodeError, ValueError):
+        return {}
+
+
+def _display_path(raw: str) -> str:
+    text = raw.strip()
+    if not text:
+        return ""
+    if text.startswith("~"):
+        return text
+    try:
+        resolved = Path(text).expanduser().resolve()
+        user_home = Path.home().resolve()
+        if resolved == user_home:
+            return "~"
+        if resolved.is_relative_to(user_home):
+            return f"~/{resolved.relative_to(user_home).as_posix()}"
+        return str(resolved)
+    except OSError:
+        return text
+
+
+def _derive_initials(name: str) -> tuple[str, str]:
+    parts = [part for part in re.split(r"[\s-]+", name.strip()) if _has_alnum(part)]
+    if not parts:
+        return "TA", "T"
+    letters = [[ch for ch in part if ch.isalnum()] for part in parts]
+    first_char = letters[0][0].upper()[:1]
+    if len(letters) >= 2:
+        return (first_char + letters[-1][0].upper()[:1]), first_char
+    second_char = letters[0][1].upper()[:1] if len(letters[0]) >= 2 else ""
+    return (first_char + second_char) or "TA", first_char
+
+
+def _pick_str(sources: tuple[dict[str, Any], ...], key: str) -> str:
+    for settings in sources:
+        val = settings.get(key)
+        if isinstance(val, str) and val.strip():
+            return " ".join(val.split())
+    return ""
+
+
+def load_profile(home: str | Path, store: Store | None = None) -> dict[str, Any]:
+    """Return the workspace's central owner identity without static sample fallbacks (CONTRACTS §10)."""
+    home_path = Path(home).expanduser().resolve()
+    store_settings = store.settings_get() if store is not None else {}
+    file_settings = _read_json_dict(home_path / "Data" / "settings.json")
+    sources = (store_settings, file_settings)
+
+    owner_name = ""
+    owner_file = home_path / "_config" / "owner.md"
+    if owner_file.is_file():
+        try:
+            for match in _OWNER_NAME_RE.finditer(owner_file.read_text(encoding="utf-8")):
+                candidate = " ".join(match.group(1).split())
+                if _has_alnum(candidate):
+                    owner_name = candidate
+                    break
+        except (OSError, UnicodeError):
+            pass
+
+    if not owner_name:
+        direct = _pick_str(sources, "ownerName")
+        if _has_alnum(direct):
+            owner_name = direct
+        else:
+            for settings in sources:
+                onboarding = settings.get("onboarding")
+                if isinstance(onboarding, dict) and isinstance(onboarding.get("name"), str):
+                    candidate = " ".join(onboarding["name"].split())
+                    if _has_alnum(candidate):
+                        owner_name = candidate
+                        break
+
+    raw_sb = store_settings.get("secondBrain") or file_settings.get("secondBrain")
+    override_sb_root = _pick_str(sources, "secondBrainRoot")
+    sb_root = ""
+    sb_projects = ""
+    if isinstance(raw_sb, str) and raw_sb.strip():
+        sb_root = raw_sb.strip()
+        sb_projects = sb_root
+    elif isinstance(raw_sb, dict):
+        if isinstance(raw_sb.get("root"), str) and raw_sb["root"].strip():
+            sb_root = raw_sb["root"].strip()
+        if isinstance(raw_sb.get("projects"), str) and raw_sb["projects"].strip():
+            sb_projects = raw_sb["projects"].strip()
+        else:
+            sb_projects = sb_root
+    if override_sb_root:
+        sb_root = override_sb_root
+        sb_projects = sb_projects or override_sb_root
+
+    display_root = _display_path(sb_root)
+    display_projects = _display_path(sb_projects)
+
+    # Check if the Second Brain folder itself carries an explicit "<Name> OS" title (e.g. "Benedikt OS").
+    explicit_ws_title = _pick_str(sources, "workspaceTitle")
+    if not explicit_ws_title and sb_root:
+        root_path = Path(sb_root).expanduser()
+        for candidate in (root_path.name, root_path.parent.name if root_path.name.casefold() in {"projekte", "projects"} else ""):
+            if candidate and candidate.endswith(" OS") and _has_alnum(candidate[:-3]):
+                explicit_ws_title = candidate
+                break
+
+    if owner_name:
+        initials, ws_initial = _derive_initials(owner_name)
+        first_word = next((w for w in owner_name.split() if _has_alnum(w)), owner_name.split()[0])
+        ws_title = explicit_ws_title or f"{first_word} OS"
+        if not display_projects:
+            try:
+                display_projects = f"~/Desktop/{_folder_name(owner_name)}/Projekte"
+            except CommandError:
+                display_projects = ""
+    elif explicit_ws_title and explicit_ws_title.endswith(" OS") and _has_alnum(explicit_ws_title[:-3]):
+        derived_name = explicit_ws_title[:-3].strip()
+        owner_name = derived_name
+        initials, ws_initial = _derive_initials(derived_name)
+        ws_title = explicit_ws_title
+    else:
+        owner_name = "Tandem"
+        initials, ws_initial = "TA", "T"
+        ws_title = explicit_ws_title or "Tandem"
+
+    override_initials = _pick_str(sources, "ownerInitials")
+    if override_initials and _has_alnum(override_initials):
+        cleaned_init = "".join(ch for ch in override_initials if ch.isalnum()).upper()[:2]
+        if cleaned_init:
+            initials = cleaned_init
+            ws_initial = cleaned_init[0]
+
+    return {
+        "name": owner_name,
+        "initials": initials,
+        "workspaceInitial": ws_initial,
+        "workspaceTitle": ws_title,
+        "secondBrainRoot": display_root,
+        "projectsRoot": display_projects,
+        "configured": bool(sb_root),
     }
 
 
@@ -86,7 +242,103 @@ def create_workspace(
     _save_settings(home_path / "Data" / "settings.json", locations)
     if store.settings_get().get("secondBrain") != locations:
         store.settings_set({"secondBrain": locations}, by="you")
+    sync_second_brain_projects(Path(locations["projects"]), store)
     return {"root": str(root), "projects": projects}
+
+
+_SKIP_PROJECT_DIRS = {"_context", "_research", "_raw", "skills", "code", ".git", "node_modules"}
+_SKIP_WALK_DIRS = {".git", "node_modules", "__pycache__", ".venv"}
+
+
+def _project_slug(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+    return slug or "project"
+
+
+def _project_mono(name: str) -> str:
+    words = [w for w in re.split(r"[\s_-]+", name.strip()) if w]
+    if len(words) >= 2:
+        return (words[0][0] + words[1][0]).upper()
+    return name.strip()[:2].upper() or "PR"
+
+
+def _file_kind(path: Path) -> str:
+    if path.name == "SKILL.md":
+        return "skill"
+    ext = path.suffix.lower()
+    if ext == ".pdf":
+        return "pdf"
+    if ext in {".md", ".markdown", ".txt"}:
+        return "md"
+    return "code"
+
+
+def sync_second_brain_projects(root: Path, store: Store) -> None:
+    """Ensure folders inside the Second Brain root are represented in the store's project tables."""
+    if not root.is_dir():
+        return
+    existing_projects = {row["id"]: row for row in store.read({"entity": "project"})}
+    existing_by_name = {row["name"].casefold(): row["id"] for row in existing_projects.values()}
+    existing_files = {row["id"] for row in store.read({"entity": "project_file"})}
+
+    for entry in sorted(root.iterdir(), key=lambda p: p.name.casefold()):
+        if not entry.is_dir() or entry.name.startswith(".") or entry.name in _SKIP_PROJECT_DIRS:
+            continue
+        project_id = existing_by_name.get(entry.name.casefold())
+        if project_id is None:
+            base = _project_slug(entry.name)
+            project_id = base
+            suffix = 2
+            while project_id in existing_projects:
+                project_id = f"{base}-{suffix}"
+                suffix += 1
+            row = {"id": project_id, "name": entry.name, "mono": _project_mono(entry.name), "kw": [entry.name], "agent": None}
+            store.apply({"entity": "project", "op": "insert", "data": row}, by="system")
+            existing_projects[project_id] = row
+            existing_by_name[entry.name.casefold()] = project_id
+
+        for dirpath, dirs, filenames in os.walk(entry):
+            dirs[:] = sorted(
+                [
+                    d for d in dirs
+                    if not (d.startswith(".") and d not in {"_context", "_research", "_raw"})
+                    and d not in _SKIP_WALK_DIRS
+                ],
+                key=str.casefold,
+            )
+            current_dir = Path(dirpath)
+            for d in dirs:
+                sub = current_dir / d
+                rel = sub.relative_to(entry).as_posix().rstrip("/") + "/"
+                file_id = f"{project_id}:{rel}"
+                if file_id in existing_files:
+                    continue
+                store.apply({
+                    "entity": "project_file", "op": "insert",
+                    "data": {"id": file_id, "project": project_id, "path": rel, "k": "dir", "t": None, "lock": rel.startswith("_raw/")},
+                }, by="system")
+                existing_files.add(file_id)
+            for fname in sorted(filenames, key=str.casefold):
+                if fname.startswith("."):
+                    continue
+                item = current_dir / fname
+                rel = item.relative_to(entry).as_posix()
+                file_id = f"{project_id}:{rel}"
+                if file_id in existing_files:
+                    continue
+                kind = _file_kind(item)
+                if kind == "pdf":
+                    text = f"PDF file on disk: {item.name}"
+                else:
+                    try:
+                        text = item.read_text(encoding="utf-8", errors="replace")[:64_000]
+                    except OSError:
+                        text = ""
+                store.apply({
+                    "entity": "project_file", "op": "insert",
+                    "data": {"id": file_id, "project": project_id, "path": rel, "k": kind, "t": text, "lock": rel.startswith("_raw/")},
+                }, by="system")
+                existing_files.add(file_id)
 
 
 def _projects(value: Any) -> list[str]:

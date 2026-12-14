@@ -155,8 +155,15 @@ try {
     await expect(page.locator('#next')).toHaveText('Open Tandem');
     await page.click('#next');
     await expect(page.locator('#stage')).not.toBeEmpty();
+    await expect(page.locator('.side-h .ws')).toContainText('Ada OS');
+    await expect(page.locator('.side-f .me')).toContainText('Ada Proof');
+    await expect(page.locator('.side-f .me .av')).toContainText('AP');
+    await expect(page.locator('#side')).not.toContainText('Alex');
+    await page.click('[data-act="ws-menu"]');
+    await expect(page.locator('#pop')).toContainText('3 projects · 1 agent');
+    await page.keyboard.press('Escape');
     assert.match(await readFile(join(home, '_config/owner.md'), 'utf8'), /Name: Ada Proof/);
-    console.log('PASS onboarding step 5 reload, project files, memory note, owner and workspace');
+    console.log('PASS onboarding step 5 reload, project files, memory note, owner, live profile and workspace');
   } else {
     if (process.argv.includes('--shots')) {
       const design = await browser.newPage({ viewport: page.viewportSize() });

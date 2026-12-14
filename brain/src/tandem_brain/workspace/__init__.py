@@ -272,12 +272,12 @@ def _signature(root: Path) -> tuple[tuple[str, int, int], ...]:
                     pass
         except OSError:
             continue
-    settings = root / "Data" / "settings.json"
-    try:
-        stat = settings.stat()
-        files.append((str(settings), stat.st_mtime_ns, stat.st_size))
-    except OSError:
-        pass
+    for extra in (root / "Data" / "settings.json", root / "_config" / "owner.md"):
+        try:
+            stat = extra.stat()
+            files.append((str(extra), stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            pass
     return tuple(sorted(files))
 
 

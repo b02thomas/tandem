@@ -164,7 +164,11 @@ J.dialog = (k, d) => {
 J.closeDlg = () => {
   const m = $('#modal'), dlg = $('#dlg');
   if (m.classList.contains('open') && !RM()) {
-    const r = dlg.getBoundingClientRect(), ghost = m.cloneNode(true); ghost.removeAttribute('id'); ghost.querySelector('#dlg')?.removeAttribute('id'); ghost.style.pointerEvents = 'none'; ghost.style.animation = 'none'; document.body.append(ghost);
+    const r = dlg.getBoundingClientRect(), ghost = m.cloneNode(true);
+    ghost.removeAttribute('id'); ghost.setAttribute('aria-hidden', 'true');
+    ghost.querySelector('#dlg')?.removeAttribute('id');
+    ghost.querySelectorAll('[data-act],[data-go],[data-dlg],[data-k]').forEach((n) => { delete n.dataset.act; delete n.dataset.go; delete n.dataset.dlg; delete n.dataset.k; });
+    ghost.style.pointerEvents = 'none'; ghost.style.animation = 'none'; document.body.append(ghost);
     const g = ghost.querySelector('.dlg'), to = dlgFrom && document.elementFromPoint(dlgFrom.left + 2, dlgFrom.top + 2) ? dlgFrom : null;
     const kf = to ? [{ transform: 'none', opacity: 1 }, { transform: `translate(${to.left + to.width / 2 - (r.left + r.width / 2)}px,${to.top + to.height / 2 - (r.top + r.height / 2)}px) scale(.18)`, opacity: 0 }] : [{ transform: 'none', opacity: 1 }, { transform: 'scale(.97)', opacity: 0 }];
     g.animate(kf, { duration: 180, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' });

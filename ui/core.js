@@ -1,6 +1,6 @@
 /* Tandem workspace — core: state, shell, dialogs, notifications, orb, ask bar, palette, PRD drawer.
    Data comes only from ui/brain.js: J.agents, J.lanes and J.notifs read its cache, writes go through commands. */
-import { apply, on, read, refresh, request, setSettings, setting, watch } from './brain.js';
+import { apply, getProfile, on, read, refresh, request, setSettings, setting, watch } from './brain.js';
 
 export const J = {};
 const $ = J.$ = (s, r = document) => r.querySelector(s);
@@ -171,10 +171,11 @@ function displayAgent(entry) {
     unread: entry.unread || 0,
   };
 }
+Object.defineProperty(J, 'profile', { get: () => getProfile() });
 Object.defineProperty(J, 'agents', { get: () => read('agent').filter((a) => !a.error && !a.draft).map(displayAgent).sort((a, b) => Number(b.pinned) - Number(a.pinned)) });
 J.avatar = (a, s = 20, st = J.S.jarvisAv) => {
   if (!a) return `<span class="av" style="width:${s}px;height:${s}px;font-size:${Math.round(s * .36)}px;border-radius:${Math.round(s * .3)}px">TN</span>`;
-  if (a.id === 'me') return `<span class="av" style="width:${s}px;height:${s}px;font-size:${Math.round(s * .36)}px;border-radius:${Math.round(s * .3)}px">AB</span>`;
+  if (a.id === 'me') return `<span class="av" style="width:${s}px;height:${s}px;font-size:${Math.round(s * .36)}px;border-radius:${Math.round(s * .3)}px">${esc(J.profile.initials || 'TA')}</span>`;
   if (a.av === 'orb') {
     if (st === 'mono') return `<span class="agv" style="width:${s}px;height:${s}px;border-radius:${Math.round(s * .3)}px;background:var(--cta-bg);color:var(--cta-fg);font-size:${Math.round(s * .5)}px">J</span>`;
     if (st === 'bot') return `<span class="agv" style="width:${s}px;height:${s}px;border-radius:${Math.round(s * .3)}px;background:var(--accent);">${J.ic('bot', Math.round(s * .62))}</span>`;
@@ -218,7 +219,7 @@ J.go = (page, opts = {}) => {
   hideReply();
 };
 J.render = (anim) => { renderTop(); renderRail(); renderSide(); renderHead(); J.renderStage(false, anim); renderRight(); renderAsk(); };
-J.refresh = () => { renderSide(); renderHead(); J.renderStage(true); renderRight(); };
+J.refresh = () => { renderRail(); renderSide(); renderHead(); J.renderStage(true); renderRight(); };
 
 function renderTop() {
   const unread = J.notifs.filter((n) => !n.read).length;
@@ -233,13 +234,13 @@ function renderRail() {
   const q = [['home', 'Mission Control', 'home'], ['chat', 'Agent Chat', 'chat'], ['inbox', 'Inbox', 'inbox'], ['calendar', 'Calendar', 'calendar'], ['fitness', 'Fitness', 'dumbbell'], ['projects', 'Projects', 'folder']];
   $('#rail').innerHTML = `<button class="rail-logo" data-act="toggle-side" title="Toggle sidebar">${J.orbSvg(26)}</button>
     ${q.map(([id, t, i]) => `<button class="ib ${J.S.page === id ? 'on' : ''}" data-go="${id}" data-tip="${t}">${J.ic(i, 18)}</button>`).join('')}
-    <div class="rail-foot"><button class="ib only-off" data-go="settings" data-tip="Settings">${J.ic('gear', 18)}</button><button class="only-off" data-go="settings" data-tab="profile" title="Profile"><span class="av on">AB</span></button></div>`;
+    <div class="rail-foot"><button class="ib only-off" data-go="settings" data-tip="Settings">${J.ic('gear', 18)}</button><button class="only-off" data-go="settings" data-tab="profile" title="Profile"><span class="av on">${esc(J.profile.initials || 'TA')}</span></button></div>`;
 }
 function renderSide() {
-  const S = J.S, pg = S.page;
+  const S = J.S, pg = S.page, prof = J.profile;
   const it = (id, label, icon, extra = '', attrs = '') => `<button class="si ${pg === id && !attrs ? 'on' : ''}" data-go="${id}" ${attrs}>${J.ic(icon, 16)}<span class="nm">${label}</span>${extra}</button>`;
   const badge = (id) => { const b = J.pages[id]?.badge?.(); return b ? `<span class="cnt ${b.hot ? 'hot' : ''}">${b.v}</span>` : ''; };
-  let h = `<div class="side-h"><button class="ws" data-act="ws-menu" title="Workspace menu"><span class="ws-t">A</span>Alex OS ${J.ic('chevd', 13)}</button><button class="ib sm" data-act="palette" title="Search (⌘K)">${J.ic('search', 14)}</button></div><div class="side-b">`;
+  let h = `<div class="side-h"><button class="ws" data-act="ws-menu" title="Workspace menu"><span class="ws-t">${esc(prof.workspaceInitial || 'T')}</span>${esc(prof.workspaceTitle || 'Tandem')} ${J.ic('chevd', 13)}</button><button class="ib sm" data-act="palette" title="Search (⌘K)">${J.ic('search', 14)}</button></div><div class="side-b">`;
   h += it('home', 'Mission Control', 'home', badge('home'));
   h += it('ready', 'Prepared for you', 'sparkles', badge('ready'));
   h += `<div class="sec"><span class="lbl">Agents</span><button class="ib sm" data-dlg="agent" ${J.canCreateAgents ? '' : 'disabled'} title="${J.canCreateAgents ? 'New agent' : 'Agent files are managed under Agents/ until M8'}">${J.ic('plus', 14)}</button></div>`;
@@ -258,7 +259,7 @@ function renderSide() {
   }).join('');
   h += `<div class="sec"><span class="lbl">Workspace</span></div>`;
   h += it('apps', 'Connected Apps', 'plug', badge('apps')) + it('settings', 'Settings', 'gear');
-  h += `</div><div class="side-f"><button class="me" data-act="me-menu" title="Status and devices"><span class="av on">AB<i class="pres ${PRES[S.presence][1]}"></i></span><span style="min-width:0"><b style="font-size:12.5px;display:block">Alex</b><small>${S.paused ? 'Tandem paused · 1 h' : PRES[S.presence][0] + ' · Mac + iPhone'}</small></span></button><button class="ib" data-go="settings" title="Settings">${J.ic('gear', 16)}</button></div>`;
+  h += `</div><div class="side-f"><button class="me" data-act="me-menu" title="Status and devices"><span class="av on">${esc(prof.initials || 'TA')}<i class="pres ${PRES[S.presence][1]}"></i></span><span style="min-width:0"><b style="font-size:12.5px;display:block">${esc(prof.name || 'Tandem')}</b><small>${S.paused ? 'Tandem paused · 1 h' : PRES[S.presence][0] + ' · Mac'}</small></span></button><button class="ib" data-go="settings" title="Settings">${J.ic('gear', 16)}</button></div>`;
   $('#side').innerHTML = h;
 }
 function renderHead() {
@@ -529,32 +530,40 @@ J.pop = (anchor, html, up = false) => {
 };
 J.popClose = () => { const p = $('#pop'); if (p) { p.classList.remove('open'); p._a = null; } };
 const pi = (act, icon, label, extra = '', attrs = '') => `<button class="pi" data-act="${act}" ${attrs}>${J.ic(icon, 14)}<span class="sp">${label}</span>${extra}</button>`;
-J.act['ws-menu'] = (el) => J.pop(el, `<div class="pop-h"><span class="ws-t lg">A</span><div class="sp"><b>Alex OS</b><small>~/Desktop/Alex OS · 8 projects · 3 agents</small></div></div>
+J.act['ws-menu'] = (el) => {
+  const prof = J.profile;
+  const pCount = read('project').length;
+  const aCount = J.agents.length;
+  const folder = prof.secondBrainRoot || '~/Tandem';
+  J.pop(el, `<div class="pop-h"><span class="ws-t lg">${esc(prof.workspaceInitial || 'T')}</span><div class="sp"><b>${esc(prof.workspaceTitle || 'Tandem')}</b><small>${esc(folder)} · ${pCount} project${pCount === 1 ? '' : 's'} · ${aCount} agent${aCount === 1 ? '' : 's'}</small></div></div>
   <div class="pop-l">Workspaces</div>
-  ${pi('ws-switch', 'check', 'Alex OS', '<span class="tiny muted">Personal</span>', 'data-v="me"')}
-  ${pi('ws-switch', 'users', 'Verein Weichs', '<span class="pill">later · shared</span>', 'data-v="verein"')}
+  ${pi('ws-switch', 'check', esc(prof.workspaceTitle || 'Tandem'), '<span class="tiny muted">Personal</span>', 'data-v="me"')}
   ${pi('ws-new', 'plus', 'New workspace from a folder…')}
   <div class="pop-s"></div>
   ${pi('ws-pause', J.S.paused ? 'play' : 'pause', J.S.paused ? 'Resume all agents' : 'Pause all agents', '<span class="kbd">⇧⌘P</span>')}
   ${pi('ws-finder', 'folder', 'Open Second Brain in Finder')}
-  ${pi('ws-sync', 'refresh', 'Sync now', '<span class="tiny muted">iPhone · 2 min ago</span>')}
   <div class="pop-s"></div>
   ${pi('ws-keys', 'keyboard', 'Keyboard shortcuts', '<span class="kbd">⌘/</span>')}
   ${pi('close-win', 'minimize', 'Hide workspace', '<span class="kbd">⌃⌥J</span>')}
   ${pi('ws-quit', 'power', 'Quit Tandem', '<span class="kbd">⌘Q</span>')}`);
-J.act['me-menu'] = (el) => J.pop(el, `<div class="pop-h"><span class="av on" style="width:34px;height:34px">AB</span><div class="sp"><b>Alex</b><small>Europe/Berlin · 10:41</small></div></div>
+};
+J.act['me-menu'] = (el) => {
+  const prof = J.profile;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
+  const hm = new Date().toTimeString().slice(0, 5);
+  J.pop(el, `<div class="pop-h"><span class="av on" style="width:34px;height:34px">${esc(prof.initials || 'TA')}</span><div class="sp"><b>${esc(prof.name || 'Tandem')}</b><small>${esc(tz)} · ${hm}</small></div></div>
   <div class="pop-l">Status · tells Tandem how to treat you</div>
   ${Object.entries(PRES).map(([k, [l, c, d]]) => `<button class="pi" data-act="set-pres" data-v="${k}"><span class="dot ${c}"></span><span class="sp">${l}<small>${d}</small></span>${J.S.presence === k ? J.ic('check', 13, 2.4) : ''}</button>`).join('')}
   <div class="pop-s"></div><div class="pop-l">Devices</div>
-  <div class="pi ro">${J.ic('monitor', 14)}<span class="sp">MacBook Pro<small>This device · sidecar running</small></span><span class="dot g"></span></div>
-  <div class="pi ro">${J.ic('phone', 14)}<span class="sp">iPhone 16 Pro<small>Tailscale · synced 2 min ago</small></span><span class="dot g"></span></div>
+  <div class="pi ro">${J.ic('monitor', 14)}<span class="sp">This Mac<small>Local workspace · active</small></span><span class="dot g"></span></div>
   <div class="pop-s"></div>
   ${pi('ws-pause', J.S.paused ? 'play' : 'pause', J.S.paused ? 'Resume Tandem' : 'Pause Tandem for 1 hour')}`, true);
-J.act['set-pres'] = async (el) => { await J.set({ presence: el.dataset.v }); J.popClose(); renderSide(); J.toast({ kind: 'ok', title: `Status: ${PRES[el.dataset.v][0]}`, body: PRES[el.dataset.v][2] + '. Synced to iPhone.' }); };
+};
+J.act['set-pres'] = async (el) => { await J.set({ presence: el.dataset.v }); J.popClose(); renderSide(); J.toast({ kind: 'ok', title: `Status: ${PRES[el.dataset.v][0]}`, body: PRES[el.dataset.v][2] + '.' }); };
 J.act['ws-pause'] = () => { J.S.paused = !J.S.paused; J.popClose(); renderSide(); J.toast({ kind: J.S.paused ? 'warn' : 'ok', title: J.S.paused ? 'All agents paused' : 'Agents resumed', body: J.S.paused ? 'Scheduled jobs and automations wait. Talk still works.' : 'Missed runs are caught up now.' }); };
 J.act['ws-switch'] = (el) => { J.popClose(); if (el.dataset.v !== 'me') J.toast({ kind: 'ok', title: 'Shared workspaces come later', body: 'A workspace is one Second Brain folder with its own agents, sources and memory.' }); };
 J.act['ws-new'] = () => { J.popClose(); J.toast({ kind: 'ok', title: 'New workspace', body: 'Pick a folder. Tandem writes an AGENTS.md and CONTEXT.md and asks what it is for.' }); };
-J.act['ws-finder'] = () => { J.popClose(); J.toast({ kind: 'ok', title: 'Opened in Finder', body: '~/Desktop/Alex OS' }); };
+J.act['ws-finder'] = () => { J.popClose(); J.toast({ kind: 'ok', title: 'Opened in Finder', body: J.profile.secondBrainRoot || '~/Tandem' }); };
 J.act['ws-sync'] = () => { J.popClose(); J.toast({ kind: 'ok', title: 'Synced', body: 'iPhone is up to date.' }); };
 J.act['ws-quit'] = () => { J.popClose(); J.confirm({ title: 'Quit Tandem?', body: 'The orb and voice stop. Scheduled jobs and automations do not run until you start Tandem again.', tool: 'quit_app()', ok_label: 'Quit', ok() { J.toast({ kind: 'warn', title: 'Prototype', body: 'In the app this quits; here nothing happens.' }); } }); };
 J.act['proj-nav'] = () => { if (J.S.page === 'projects') { J.S.projTree = J.S.projTree === false; renderSide(); } else { J.S.projTree = true; J.go('projects'); } };

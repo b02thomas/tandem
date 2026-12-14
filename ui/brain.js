@@ -9,6 +9,29 @@ let adapter = null;
 const rows = new Map();
 const watchers = new Set();
 let settings = Object.freeze({});
+let settingsSeq = 0;
+let profileSeq = 0;
+let profile = Object.freeze({
+  name: 'Tandem',
+  initials: 'TA',
+  workspaceInitial: 'T',
+  workspaceTitle: 'Tandem',
+  secondBrainRoot: '',
+  projectsRoot: '',
+  configured: false,
+});
+
+async function refreshSettings() {
+  const seq = ++settingsSeq;
+  const next = freeze(await request('settings.get'));
+  if (seq === settingsSeq) settings = next;
+}
+
+async function refreshProfile() {
+  const seq = ++profileSeq;
+  const next = freeze(await request('workspace.profile'));
+  if (seq === profileSeq) profile = next;
+}
 
 // Pages subscribe while their module loads, before main.js has picked the adapter; those wait here.
 const early = [];
@@ -47,25 +70,37 @@ async function reload(entity) {
 
 // Loads the given entities and the settings, then keeps them current from `changed` events.
 export async function load(entities) {
-  await Promise.all(entities.map(reload));
-  settings = freeze(await request('settings.get'));
+  await Promise.all([...entities.map(reload), refreshSettings(), refreshProfile()]);
   on('changed', async ({ entity }) => {
     if (writing.get(entity)) return; // this window's own write: apply() / setSettings() re-read it when it lands
-    if (entity === 'setting') settings = freeze(await request('settings.get'));
-    else if (rows.has(entity)) await reload(entity);
-    else return;
+    if (entity === 'setting') {
+      await Promise.all([refreshSettings(), refreshProfile()]);
+      for (const fn of watchers) { fn('setting'); fn('profile'); }
+      return;
+    }
+    if (entity === 'profile') {
+      await refreshProfile();
+    } else if (rows.has(entity)) {
+      await reload(entity);
+    } else {
+      return;
+    }
     for (const fn of watchers) fn(entity);
   });
   on('workspace', async () => {
-    if (!rows.has('agent')) return;
-    await reload('agent');
-    for (const fn of watchers) fn('agent');
+    const tasks = [refreshSettings(), refreshProfile()];
+    const hasAgent = rows.has('agent');
+    if (hasAgent) tasks.push(reload('agent'));
+    await Promise.all(tasks);
+    const updated = ['setting', 'profile', ...(hasAgent ? ['agent'] : [])];
+    for (const ent of updated) for (const fn of watchers) fn(ent);
   });
 }
 
 export const read = (entity) => rows.get(entity) ?? [];
 export const one = (entity, id) => read(entity).find((r) => r.id === id);
 export const setting = (key) => settings[key] ?? DEFAULTS[key];
+export const getProfile = () => profile;
 
 // After a command of this page changed data, re-read what it changed.
 export const refresh = (...entities) => Promise.all(entities.map(reload));
@@ -74,9 +109,8 @@ export const refresh = (...entities) => Promise.all(entities.map(reload));
 // answers only after the UI started on the fake).
 export async function reloadAll() {
   const entities = [...rows.keys()];
-  await refresh(...entities);
-  settings = freeze(await request('settings.get'));
-  for (const entity of [...entities, 'setting']) for (const fn of watchers) fn(entity);
+  await Promise.all([refresh(...entities), refreshSettings(), refreshProfile()]);
+  for (const entity of [...entities, 'setting', 'profile']) for (const fn of watchers) fn(entity);
 }
 
 // Writes of this window still in flight, per entity: their `changed` echo is not re-read twice.
@@ -98,7 +132,7 @@ export function apply(change) {
 export function setSettings(values) {
   return own('setting', async () => {
     await request('settings.set', { values });
-    settings = freeze(await request('settings.get'));
+    await Promise.all([refreshSettings(), refreshProfile()]);
   });
 }
 

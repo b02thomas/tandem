@@ -29,6 +29,7 @@ from tandem_brain.errors import CommandError  # re-exported: commands raise it, 
 from tandem_brain.server.mcp import create_mcp
 from tandem_brain.server.run_tokens import RunTokens
 from tandem_brain.workspace import create_agent, load as load_workspace, watch as watch_workspace
+from tandem_brain.workspace.onboarding import load_profile
 
 log = logging.getLogger("tandem_brain.server")
 
@@ -91,7 +92,11 @@ def create_app(
     table: dict[str, Handler] = dict(commands or {})
     table["agents.create"] = lambda args: create_agent(config.home, args)
     table["agents.list"] = lambda _args: {"agents": load_workspace(config.home).agents}
-    table["hello"] = lambda _args: {"version": __version__, "commands": sorted(table)}
+    table["hello"] = lambda _args: {
+        "version": __version__,
+        "commands": sorted(table),
+        "profile": table["workspace.profile"]({}) if "workspace.profile" in table else load_profile(config.home),
+    }
     # Signed-in sockets, each with a lock so an event and a command's answer are never written at the same time.
     sockets: dict[WebSocket, asyncio.Lock] = {}
 

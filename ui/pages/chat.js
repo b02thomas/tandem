@@ -9,7 +9,7 @@ Object.defineProperty(J, 'threads', { get: () => Object.groupBy(read('message'),
 J.typing = null;
 J.chatStreams = Object.create(null);
 J.chatRunThreads = Object.create(null);
-const nameOf = (id) => id === 'me' ? 'Alex' : (J.agents.find((a) => a.id === id) || { name: id }).name;
+const nameOf = (id) => id === 'me' ? (J.profile?.name || 'You') : (J.agents.find((a) => a.id === id) || { name: id }).name;
 function msgHtml(m) {
   if (m.day) return `<div class="daysep">${esc(m.day)}</div>`;
   const a = m.who === 'me' ? { id: 'me' } : J.agents.find((x) => x.id === m.who) || J.agents[0];
@@ -74,7 +74,7 @@ function handleRunEvent(event) {
 on('run', handleRunEvent);
 watch((entity) => { if (entity === 'message' && !Object.keys(J.chatStreams).length) J.renderStage(true); });
 J.page('chat', {
-  title: () => nameOf(J.S.agent), icon: 'chat', flush: true,
+  title: () => esc(nameOf(J.S.agent)), icon: 'chat', flush: true,
   sub: () => { const a = J.agents.find((x) => x.id === J.S.agent); return a ? esc(a.role) : ''; },
   onGo: (o) => { if (o.agent) J.S.agent = o.agent; const a = J.agents.find((x) => x.id === J.S.agent); if (a?.unread) apply({ entity: 'agent', op: 'update', id: a.id, data: { unread: 0 } }).then(J.refresh); },
   actions: () => `<button class="btn sm" data-dlg="agent" ${J.canCreateAgents ? '' : 'disabled'} title="${J.canCreateAgents ? 'New agent' : 'Agent files are managed under Agents/ until M8'}">${ic('plus', 13)}New agent</button>`,

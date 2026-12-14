@@ -62,8 +62,75 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       return { ...SETTINGS, ...saved };
     },
     'memory.note': () => ({ id: uid() }),
-    'workspace.create': ({ name, projects, existing }) => ({ root: existing || `~/Desktop/${name.trim().split(/\s+/)[0]}/Projekte`, projects }),
-    'onboarding.finish': () => ({ completed: true }),
+    'workspace.profile': () => {
+      const merged = { ...SETTINGS, ...saved };
+      const hasAlnum = (s) => /[\p{L}\p{N}]/u.test(String(s || ''));
+      const alnumChars = (s) => [...String(s || '')].filter((c) => /[\p{L}\p{N}]/u.test(c));
+      const deriveInit = (name) => {
+        const parts = name.trim().split(/[\s-]+/).filter(hasAlnum);
+        if (!parts.length) return ['TA', 'T'];
+        const letters = parts.map(alnumChars);
+        const f = letters[0][0].toUpperCase()[0];
+        if (letters.length >= 2) return [f + letters.at(-1)[0].toUpperCase()[0], f];
+        const s2 = letters[0][1] ? letters[0][1].toUpperCase()[0] : '';
+        return [f + s2 || 'TA', f];
+      };
+      const ob = merged.onboarding || {};
+      const rawCand = [merged.ownerName, ob.name].map((v) => String(v || '').trim().replace(/\s+/g, ' ')).find(hasAlnum) || '';
+      const rawSb = merged.secondBrain;
+      let sbRoot = typeof rawSb === 'string' ? rawSb.trim() : (rawSb?.root || '').trim();
+      let sbProjects = typeof rawSb === 'string' ? rawSb.trim() : (rawSb?.projects || rawSb?.root || '').trim();
+      if (merged.secondBrainRoot && String(merged.secondBrainRoot).trim()) {
+        sbRoot = String(merged.secondBrainRoot).trim();
+        sbProjects = sbProjects || sbRoot;
+      }
+      let explicitTitle = String(merged.workspaceTitle || '').trim();
+      if (!explicitTitle && sbRoot) {
+        const segs = sbRoot.replace(/\/+$/, '').split('/');
+        const leaf = segs.at(-1) || '', parent = ['projekte', 'projects'].includes(leaf.toLowerCase()) ? (segs.at(-2) || '') : '';
+        for (const c of [leaf, parent]) {
+          if (c.endsWith(' OS') && hasAlnum(c.slice(0, -3))) { explicitTitle = c; break; }
+        }
+      }
+      let name = rawCand, initials = 'TA', wsInitial = 'T', wsTitle = explicitTitle || 'Tandem';
+      if (name) {
+        [initials, wsInitial] = deriveInit(name);
+        const firstWord = name.split(/\s+/).find(hasAlnum) || name.split(/\s+/)[0];
+        wsTitle = explicitTitle || `${firstWord} OS`;
+        if (!sbProjects) sbProjects = `~/Desktop/${firstWord}/Projekte`;
+      } else if (explicitTitle && explicitTitle.endsWith(' OS') && hasAlnum(explicitTitle.slice(0, -3))) {
+        name = explicitTitle.slice(0, -3).trim();
+        [initials, wsInitial] = deriveInit(name);
+      } else {
+        name = 'Tandem';
+      }
+      if (merged.ownerInitials && hasAlnum(merged.ownerInitials)) {
+        const ci = alnumChars(merged.ownerInitials).join('').toUpperCase().slice(0, 2);
+        if (ci) { initials = ci; wsInitial = ci[0]; }
+      }
+      return {
+        name,
+        initials,
+        workspaceInitial: wsInitial,
+        workspaceTitle: wsTitle,
+        secondBrainRoot: sbRoot,
+        projectsRoot: sbProjects,
+        configured: Boolean(sbRoot),
+      };
+    },
+    'workspace.create': ({ name, projects, existing }) => {
+      const root = existing || `~/Desktop/${name.trim().split(/\s+/)[0]}/Projekte`;
+      saved = { ...saved, ownerName: name.trim(), secondBrain: { root, projects: root } };
+      changed('profile', 'owner');
+      return { root, projects };
+    },
+    'onboarding.finish': ({ name } = {}) => {
+      if (name?.trim()) {
+        saved = { ...saved, ownerName: name.trim() };
+        changed('profile', 'owner');
+      }
+      return { completed: true };
+    },
     'agents.create': ({ name, role, color }) => {
       if (!name?.trim() || !role?.trim()) fail('bad_args', 'Enter an agent name and role');
       return insert('agent', { name, role, color, harness: 'deepagents' }, 'you');
