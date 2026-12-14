@@ -21,33 +21,30 @@
 
   const LINE = 18, LINES = 5;
   const css = `
-.ab { --ink: #e8fffa; --ink-2: #b4d8d1; --ink-3: #8ab8b0; --accent: #78ffe2; --line-hi: #2f7c74; --line-hot: #4fbfa9; --s: 2px;
-  --notch: polygon(
-    calc(var(--s) * 2) 0, calc(100% - var(--s) * 2) 0, calc(100% - var(--s) * 2) var(--s), calc(100% - var(--s)) var(--s),
-    calc(100% - var(--s)) calc(var(--s) * 2), 100% calc(var(--s) * 2), 100% calc(100% - var(--s) * 2),
-    calc(100% - var(--s)) calc(100% - var(--s) * 2), calc(100% - var(--s)) calc(100% - var(--s)),
-    calc(100% - var(--s) * 2) calc(100% - var(--s)), calc(100% - var(--s) * 2) 100%, calc(var(--s) * 2) 100%,
-    calc(var(--s) * 2) calc(100% - var(--s)), var(--s) calc(100% - var(--s)), var(--s) calc(100% - var(--s) * 2),
-    0 calc(100% - var(--s) * 2), 0 calc(var(--s) * 2), var(--s) calc(var(--s) * 2), var(--s) var(--s), calc(var(--s) * 2) var(--s));
-  position: fixed; left: 0; top: 0; z-index: 6; width: 320px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 2px;
-  background: var(--line-hot); color: #051214; clip-path: var(--notch); cursor: text; will-change: transform;
+.ab { --ink: #EDEDED; --ink-2: #D4D4D8; --ink-3: #71717A; --accent: var(--tandem-orb, #0070F3); --line-hi: rgba(255,255,255,.16); --bg: rgba(14, 14, 18, .96);
+  position: fixed; left: 0; top: 0; z-index: 6; width: 328px; max-width: calc(100vw - 16px); box-sizing: border-box;
+  border-radius: 12px; background: var(--bg); color: var(--ink); cursor: text; will-change: transform;
+  box-shadow: 0 0 0 1px var(--line-hi), 0 14px 36px rgba(0,0,0,.46), inset 0 1px 0 rgba(255,255,255,.06);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
   opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .14s cubic-bezier(.2, .8, .2, 1), visibility 0s .14s; }
+html[data-theme="light"] .ab { --ink: #171717; --ink-2: #3F3F46; --ink-3: #8A8A92; --line-hi: rgba(0,0,0,.13); --bg: rgba(255, 255, 255, .97);
+  box-shadow: 0 0 0 1px var(--line-hi), 0 12px 30px rgba(0,0,0,.14); }
 .ab.on { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .14s cubic-bezier(.2, .8, .2, 1); }
-.ab-in { display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; background: rgba(5, 18, 20, .97); color: var(--ink); clip-path: var(--notch); }
-.ab-mark { flex: none; width: 6px; height: 6px; margin-top: 6px; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.ab-in { display: flex; align-items: flex-start; gap: 9px; padding: 9px 13px; border-radius: 12px; color: var(--ink); }
+.ab-mark { flex: none; width: 7px; height: 7px; margin-top: 5.5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .ab-in .ab-text { display: block; flex: 1; min-width: 0; height: 18px; box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: 0;
   resize: none; overflow-x: hidden; overflow-y: hidden; overflow-wrap: anywhere; overscroll-behavior: contain;
   scrollbar-width: thin; scrollbar-color: var(--line-hi) transparent; appearance: none; -webkit-appearance: none;
   background-color: transparent; color: var(--ink); caret-color: var(--accent);
-  font: 500 13.5px/18px "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace; cursor: text; }
+  font: 500 13.5px/18px -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif, "Martian Mono", "Jarvis Arabic"; cursor: text; }
 /* Focus shows as the caret. The see-through outline is the ring forced-colours modes draw instead. */
 .ab-in .ab-text:focus-visible { outline: 2px solid transparent; outline-offset: 0; }
 .ab-in .ab-text::placeholder { color: var(--ink-3); opacity: 1; }
 /* 12.5px, as in the capsule: at 13.5px the dots under a final ي fall outside the 18px line and are cut off. */
-.ab-in .ab-text:dir(rtl) { font-size: 12.5px; font-family: "Jarvis Arabic RTL", "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace; }
-.ab-in .ab-text::selection { background: #1f5f58; color: #e8fffa; }
+.ab-in .ab-text:dir(rtl) { font-size: 12.5px; font-family: "Jarvis Arabic RTL", -apple-system, BlinkMacSystemFont, "Inter", sans-serif, "Martian Mono", "Jarvis Arabic"; }
+.ab-in .ab-text::selection { background: rgba(0, 112, 243, .32); color: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .ab, .ab.on { transition: none; } }
-@media (forced-colors: active) { .ab { clip-path: none; padding: 0; border: 2px solid CanvasText; } .ab-in { clip-path: none; } .ab-mark { background: CanvasText; box-shadow: none; } }
+@media (forced-colors: active) { .ab { border: 2px solid CanvasText; box-shadow: none; } .ab-mark { background: CanvasText; box-shadow: none; } }
 `;
   const style = document.createElement('style');
   style.textContent = css;

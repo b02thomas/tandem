@@ -82,8 +82,8 @@
   // and key repeat all just work. Type to ask (m.bar) shows its own field beside the cursor instead (ask-bar.js).
   const field = document.createElement('input');
   Object.assign(field.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' });
-  // Its name is its look's (the sidecar's LOOKS).
-  const NAMES = { jarvis: 'JARVIS', glayos: 'GlayOS', ultren: 'Ultren', sarah: 'Sarah', adrian: 'Adrian', rita: 'Rita X' };
+  // Its name is Tandem for the LED globe, or a custom character's name when selected.
+  const NAMES = { jarvis: 'Tandem', glayos: 'GlayOS', ultren: 'Ultren', sarah: 'Sarah', adrian: 'Adrian', rita: 'Rita X' };
   field.setAttribute('aria-label', 'Message for Tandem');
   field.autocomplete = 'off'; field.spellcheck = false;
   document.addEventListener('DOMContentLoaded', () => document.body.appendChild(field));
@@ -611,6 +611,62 @@
     if (on !== escUp) { escUp = on; invoke('esc_watch', { on }).catch(() => { escUp = null; }); }
   }, 150);
 
+  // Sync orb color, size and theme live from the Tandem Python brain over WebSocket (M10 · T10.2).
+  function syncBrainPrefs() {
+    if (typeof WebSocket !== 'function') return;
+    let sock = null, retry = 0;
+    const applyPrefs = (s) => {
+      if (!s || typeof s !== 'object') return;
+      const ob = s.onboarding && typeof s.onboarding === 'object' ? s.onboarding : {};
+      const orbTheme = s.orbTheme || ob.color || 'amber';
+      const orbSize = s.orbSize || ob.size || 'Default';
+      const uiTheme = s.theme === 'light' ? 'light' : 'dark';
+      Jarvis.setOrbTheme?.(orbTheme);
+      Jarvis.setOrbSize?.(orbSize);
+      Jarvis.glass?.setTheme?.(uiTheme);
+      if (typeof document !== 'undefined' && document.documentElement?.dataset) {
+        document.documentElement.dataset.theme = uiTheme;
+      }
+    };
+    const connect = async () => {
+      let info;
+      try { info = await invoke('bridge_info'); } catch { return; }
+      if (!info?.port || !info?.token) {
+        setTimeout(connect, Math.min(10000, 1000 * ++retry));
+        return;
+      }
+      let s;
+      try { s = new WebSocket(`ws://127.0.0.1:${info.port}/bridge`); } catch { return; }
+      sock = s;
+      let nextId = 1;
+      const settingsIds = new Set();
+      const askSettings = () => {
+        if (s.readyState !== 1) return;
+        const id = nextId++;
+        settingsIds.add(id);
+        s.send(JSON.stringify({ id, cmd: 'settings.get', args: {} }));
+      };
+      s.onopen = () => {
+        retry = 0;
+        s.send(JSON.stringify({ token: info.token }));
+        s.send(JSON.stringify({ id: nextId++, cmd: 'hello', args: {} }));
+        askSettings();
+      };
+      s.onmessage = (ev) => {
+        let frame;
+        try { frame = JSON.parse(ev.data); } catch { return; }
+        if (frame?.ok && settingsIds.delete(frame.id) && frame.result && typeof frame.result === 'object') {
+          applyPrefs(frame.result);
+        } else if ((frame?.event === 'changed' && frame.data?.entity === 'setting') || frame?.event === 'workspace') {
+          askSettings();
+        }
+      };
+      s.onclose = () => { if (sock === s) setTimeout(connect, Math.min(10000, 1000 * ++retry)); };
+      s.onerror = () => {};
+    };
+    connect();
+  }
+
   // Start hidden in auto mode and tell the brain we're listening. It replies with the sound setting,
   // and a greeting wave unless the setup guide is about to open.
   const ready = () => {
@@ -619,6 +675,7 @@
     a.setAuto(true);
     a.hide({ instant: true });
     send({ type: 'ui_ready' });
+    syncBrainPrefs();
   };
   ready();
 })();

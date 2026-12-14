@@ -360,7 +360,7 @@ J.dialog = (key, data = {}) => {
     <div class="row" style="justify-content:flex-end"><button class="btn" data-act="dlg-x">Cancel</button><button class="btn p" data-act="dlg-ok">${esc(d.ok_label || 'Save')}</button></div>`;
   $('#modal').classList.add('open');
   updateLive();
-  const first = $('#dlg input, #dlg textarea'); if (first && !data._nofocus) setTimeout(() => first.focus(), 30);
+  const first = $('#dlg input, #dlg textarea'); if (first && !data._nofocus) setTimeout(() => { if (first.isConnected && !$('#dlg')?.contains(document.activeElement)) first.focus(); }, 30);
 };
 J.dlgVals = () => {
   const o = {};

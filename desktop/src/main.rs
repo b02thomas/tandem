@@ -678,43 +678,49 @@ fn intro_at_tray(app: &AppHandle, tray: Option<tauri::Rect>, text: &str) {
 
 // ---------- menu bar icon ----------
 
-/// The "Wave" icon: the Sidekick waving a floating mitt, as a 12×12 LED grid.
-const TRAY_ART: [&str; 12] = [
-    "............",
-    "..........#.",
-    ".........###",
-    "..........#.",
-    "..####......",
-    ".######.....",
-    "##.##.##....",
-    "##.##.##....",
-    "########....",
-    ".######.....",
-    "..####......",
-    "............",
-];
+/// Signed distance in [0, 100] brand coordinates to the Tandem Open Ring + upper-right dot (`ui/motion/index.js:14`).
+fn tandem_mark_sdf(x: f64, y: f64) -> f64 {
+    let dot = (x - 73.33).hypot(y - 26.67) - 9.6;
+    let dx = x - 50.0;
+    let dy = y - 50.0;
+    let theta = dy.atan2(dx).to_degrees();
+    // Gap sits in the upper-right quadrant between -82 deg (54.59, 17.32) and -8 deg (82.68, 45.41).
+    let ring = if theta > -82.0 && theta < -8.0 {
+        let cap_a = (x - 54.59).hypot(y - 17.32);
+        let cap_b = (x - 82.68).hypot(y - 45.41);
+        cap_a.min(cap_b) - 7.0
+    } else {
+        (dx.hypot(dy) - 33.0).abs() - 7.0
+    };
+    dot.min(ring)
+}
 
-/// Renders the grid as LED dots (2 px on a 3 px pitch, 36 px = 18 pt at 2x). Black on transparent, used
-/// as a template image so macOS tints it for light, dark and highlighted menu bars.
+/// Renders the Tandem Open Ring + dot at 36×36 px (18 pt @ 2x) with 4×4 supersampling.
+/// Black on transparent, used as a macOS template image so the system tints it for light, dark and active menu bars.
 fn tray_image() -> tauri::image::Image<'static> {
-    const PITCH: usize = 3;
-    const DOT: usize = 2;
-    let n = TRAY_ART.len() * PITCH;
-    let mut rgba = vec![0u8; n * n * 4];
-    for (y, row) in TRAY_ART.iter().enumerate() {
-        for (x, c) in row.chars().enumerate() {
-            if c != '#' {
-                continue;
-            }
-            for dy in 0..DOT {
-                for dx in 0..DOT {
-                    let i = ((y * PITCH + dy) * n + x * PITCH + dx) * 4;
-                    rgba[i + 3] = 255;
+    const N: usize = 36;
+    const SUB: usize = 4;
+    let scale = 100.0 / (N as f64);
+    let mut rgba = vec![0u8; N * N * 4];
+    for py in 0..N {
+        for px in 0..N {
+            let mut hits = 0usize;
+            for sy in 0..SUB {
+                for sx in 0..SUB {
+                    let x = (px as f64 + (sx as f64 + 0.5) / SUB as f64) * scale;
+                    let y = (py as f64 + (sy as f64 + 0.5) / SUB as f64) * scale;
+                    if tandem_mark_sdf(x, y) <= 0.0 {
+                        hits += 1;
+                    }
                 }
+            }
+            if hits > 0 {
+                let i = (py * N + px) * 4;
+                rgba[i + 3] = ((hits * 255 + (SUB * SUB / 2)) / (SUB * SUB)) as u8;
             }
         }
     }
-    tauri::image::Image::new_owned(rgba, n as u32, n as u32)
+    tauri::image::Image::new_owned(rgba, N as u32, N as u32)
 }
 
 // ---------- panel ----------
@@ -2175,5 +2181,21 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.join("Tandem").join("Data").join("settings.json")).unwrap(), "{\"from\":\"jarvis\"}");
         assert!(home.join("Roamies").is_dir() && !home.join("Jarvis").exists(), "Roamies is left alone");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn tray_icon_renders_tandem_open_ring_with_hollow_center_and_dot() {
+        let img = tray_image();
+        assert_eq!((img.width(), img.height()), (36, 36));
+        let rgba = img.rgba();
+        let alpha = |px: usize, py: usize| rgba[(py * 36 + px) * 4 + 3];
+        // Center of the ring (18, 18) is transparent (hollow ring, not the old filled Sidekick blob).
+        assert_eq!(alpha(18, 18), 0);
+        // Left arc of the ring (~x=6, y=18) is opaque.
+        assert_eq!(alpha(6, 18), 255);
+        // Bottom arc of the ring (~x=18, y=30) is opaque.
+        assert_eq!(alpha(18, 30), 255);
+        // Upper-right dot (~x=26, y=9) is opaque.
+        assert_eq!(alpha(26, 9), 255);
     }
 }

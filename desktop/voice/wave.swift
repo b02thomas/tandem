@@ -51,21 +51,24 @@ final class Wave {
         view.wantsLayer = true
         let root = view.layer!
         let pill = CAShapeLayer()
-        pill.path = Self.pixelPill(CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5))
-        pill.fillColor = CGColor(srgbRed: 0x05 / 255, green: 0x12 / 255, blue: 0x14 / 255, alpha: 0.94)
-        pill.strokeColor = CGColor(srgbRed: 0x4f / 255, green: 0xbf / 255, blue: 0xa9 / 255, alpha: 1)
+        let pillRect = CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
+        let corner = min(pillRect.height / 2, 12)
+        pill.path = CGPath(roundedRect: pillRect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        pill.fillColor = CGColor(srgbRed: 0x0e / 255, green: 0x0e / 255, blue: 0x12 / 255, alpha: 0.95)
+        pill.strokeColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16)
         pill.lineWidth = 1
         root.addSublayer(pill)
         let host = CALayer()
         host.frame = root.bounds
-        host.shadowColor = CGColor(srgbRed: 0x78 / 255, green: 1, blue: 0xe2 / 255, alpha: 1)
-        host.shadowOpacity = 0.8
-        host.shadowRadius = 3
+        host.shadowColor = CGColor(srgbRed: 0x00 / 255, green: 0x70 / 255, blue: 0xf3 / 255, alpha: 0.85)
+        host.shadowOpacity = 0.55
+        host.shadowRadius = 4
         host.shadowOffset = .zero
         root.addSublayer(host)
         let bars: [CALayer] = (0 ..< Self.shape.count).map { _ in
             let b = CALayer()
-            b.backgroundColor = CGColor(srgbRed: 0x78 / 255, green: 1, blue: 0xe2 / 255, alpha: 1)
+            b.backgroundColor = CGColor(srgbRed: 0x00 / 255, green: 0x70 / 255, blue: 0xf3 / 255, alpha: 1)
+            b.cornerRadius = Self.barW / 2
             host.addSublayer(b)
             return b
         }
