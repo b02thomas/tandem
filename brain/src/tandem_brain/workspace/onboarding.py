@@ -407,3 +407,24 @@ def _save_settings(path: Path, locations: dict[str, str]) -> None:
         temp.replace(path)
     except (OSError, UnicodeError, ValueError) as error:
         raise CommandError("settings_write_failed", f"Could not save Second Brain locations: {error}") from error
+
+
+MAIL_APPROVALS_MARK = "<!-- tandem:mail-tools -->"
+
+
+def ensure_approval_tools(home: Path, names: list[str]) -> list[str]:
+    """Add the mail write tools to an existing `_config/approvals.md` once.
+
+    The marker records that Tandem offered them, so a tool the owner later removes is never added back.
+    Returns the names that were added."""
+    path = Path(home) / "_config" / "approvals.md"
+    if not path.is_file():
+        return []
+    text = path.read_text(encoding="utf-8")
+    if MAIL_APPROVALS_MARK in text:
+        return []
+    listed = set(re.findall(r"^\s*[-*]\s*`?([A-Za-z][A-Za-z0-9_.-]*)`?\s*$", text, re.M))
+    missing = [name for name in names if name not in listed]
+    section = "\n\n## Mail\n\n" + MAIL_APPROVALS_MARK + "\nSending, moving and deleting mail waits for an Approval-Card.\n\n" + "".join(f"- `{name}`\n" for name in missing)
+    path.write_text(text.rstrip("\n") + section, encoding="utf-8")
+    return missing

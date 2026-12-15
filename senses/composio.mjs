@@ -11,9 +11,8 @@ const ALLOWED_TOOLKITS = new Set([
   'outlook',
   'gmail',
   'googlecalendar',
-  'outlookcalendar',
   'googledrive',
-  'onedrive',
+  'one_drive',
   'slack',
   'github',
   'linear',
@@ -83,6 +82,48 @@ export function composioRoutes(secrets, request = fetch) {
     return createdId;
   };
 
+  const listAccounts = async (key, userId) => {
+    const qs = userId ? `?user_ids=${encodeURIComponent(userId)}` : '';
+    const response = await request(`${COMPOSIO_BASE}/connected_accounts${qs}`, {
+      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
+      headers: { 'x-api-key': key },
+    });
+    const data = response.ok ? await response.json().catch(() => null) : null;
+    if (!data) throw new HttpError(502, 'accounts_failed', 'Could not list Composio accounts');
+    const items = Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : [];
+    return items.map((item) => ({
+      id: item.id,
+      toolkit: String(item.toolkit?.slug || item.toolkit || '').toLowerCase(),
+      status: String(item.status || '').toUpperCase(),
+      alias: String(item.alias || ''),
+    }));
+  };
+
+  const deleteAccount = async (key, id) => {
+    const response = await request(`${COMPOSIO_BASE}/connected_accounts/${encodeURIComponent(id)}`, {
+      method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(15_000),
+      headers: { 'x-api-key': key },
+    });
+    if (!response.ok) throw new HttpError(502, 'disconnect_failed', 'Could not disconnect Composio account');
+  };
+
+  const startLink = async (key, payload) => {
+    const response = await request(`${COMPOSIO_BASE}/connected_accounts/link`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+      headers: { 'x-api-key': key, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => null);
+    const redirectUrl = data?.redirect_url || data?.redirectUrl || '';
+    const requestId = data?.id || data?.connected_account_id || data?.request_id || '';
+    const detail = data?.error?.message || data?.message || response.statusText || 'unknown error';
+    return { ok: response.ok && !!redirectUrl && !!requestId, redirectUrl, requestId, detail };
+  };
+
+  // Composio keeps an alias reserved by an unfinished sign-in, and by a finished one Tandem never recorded.
+  const STALE = new Set(['INITIATED', 'INITIALIZING', 'FAILED', 'EXPIRED']);
+  const ALIAS_TAKEN = /alias.{0,80}(already|in use|taken|exists)/i;
+
   return {
     'POST /composio/link': async (_req, { body }) => {
       const { toolkit, alias = '', user_id } = body || {};
@@ -95,25 +136,27 @@ export function composioRoutes(secrets, request = fetch) {
       }
       const key = await requireKey();
       const authConfigId = await resolveAuthConfigId(tk, key);
+      const label = String(alias || '').trim();
       const payload = { auth_config_id: authConfigId, user_id, allow_multiple: true };
-      if (String(alias || '').trim()) payload.alias = String(alias).trim();
-      const response = await request(`${COMPOSIO_BASE}/connected_accounts/link`, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
-        headers: { 'x-api-key': key, 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await response.json().catch(() => null);
-      const redirectUrl = data?.redirect_url || data?.redirectUrl || '';
-      const requestId = data?.id || data?.connected_account_id || data?.request_id || '';
-      if (!response.ok || !redirectUrl || !requestId) {
-        const detail = data?.error?.message || data?.message || response.statusText || 'unknown error';
-        throw new HttpError(502, 'link_failed', `Composio could not start account linking: ${detail}`);
+      if (label) payload.alias = label;
+      let link = await startLink(key, payload);
+      if (!link.ok && label && ALIAS_TAKEN.test(link.detail)) {
+        const mine = (await listAccounts(key, user_id)).filter((a) => a.toolkit === tk);
+        const active = mine.find((a) => a.status === 'ACTIVE' && a.alias.toLowerCase() === label.toLowerCase());
+        if (active) {
+          return { already_connected: true, status: 'ACTIVE', connected_account_id: active.id, request_id: active.id, toolkit: tk, alias: label, auth_config_id: authConfigId };
+        }
+        for (const stale of mine.filter((a) => STALE.has(a.status))) await deleteAccount(key, stale.id);
+        link = await startLink(key, payload);
       }
-      const verdict = checkLink(redirectUrl);
+      if (!link.ok) {
+        throw new HttpError(502, 'link_failed', `Composio could not start account linking: ${link.detail}`);
+      }
+      const verdict = checkLink(link.redirectUrl);
       if (verdict.level !== SAFE) {
         throw new HttpError(403, 'unsafe_redirect', `Blocked unsafe OAuth redirect: ${verdict.reason}`);
       }
-      return { redirect_url: redirectUrl, request_id: requestId, toolkit: tk, alias: String(alias || '').trim(), auth_config_id: authConfigId };
+      return { redirect_url: link.redirectUrl, request_id: link.requestId, toolkit: tk, alias: label, auth_config_id: authConfigId };
     },
 
     'GET /composio/tools': async (_req, { query }) => {
@@ -155,21 +198,7 @@ export function composioRoutes(secrets, request = fetch) {
     'GET /composio/accounts': async (_req, { query }) => {
       const userId = String(query?.get?.('user_id') || '').trim();
       const key = await requireKey();
-      const qs = userId ? `?user_ids=${encodeURIComponent(userId)}` : '';
-      const response = await request(`${COMPOSIO_BASE}/connected_accounts${qs}`, {
-        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
-        headers: { 'x-api-key': key },
-      });
-      const data = response.ok ? await response.json().catch(() => null) : null;
-      if (!data) throw new HttpError(502, 'accounts_failed', 'Could not list Composio accounts');
-      const items = Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : [];
-      return {
-        accounts: items.map((item) => ({
-          id: item.id,
-          toolkit: item.toolkit?.slug || item.toolkit || '',
-          status: String(item.status || '').toUpperCase(),
-        })),
-      };
+      return { accounts: await listAccounts(key, userId) };
     },
 
     'DELETE /composio/accounts/:id': async (_req, { params }) => {
@@ -177,12 +206,7 @@ export function composioRoutes(secrets, request = fetch) {
       if (!id.startsWith('ca_') || !/^[A-Za-z0-9_-]{4,128}$/.test(id)) {
         throw new HttpError(400, 'bad_account', 'Invalid connected account id');
       }
-      const key = await requireKey();
-      const response = await request(`${COMPOSIO_BASE}/connected_accounts/${encodeURIComponent(id)}`, {
-        method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(15_000),
-        headers: { 'x-api-key': key },
-      });
-      if (!response.ok) throw new HttpError(502, 'disconnect_failed', 'Could not disconnect Composio account');
+      await deleteAccount(await requireKey(), id);
       return { disconnected: true, id };
     },
 

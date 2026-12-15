@@ -1,18 +1,142 @@
 {
-  "OUTLOOK_LIST_MESSAGES": { "version": "20261208_00", "mode": "read" },
-  "OUTLOOK_GET_MESSAGE": { "version": "20261208_00", "mode": "read" },
-  "OUTLOOK_SEND_EMAIL": { "version": "20261208_00", "mode": "write" },
-  "OUTLOOK_REPLY_EMAIL": { "version": "20261208_00", "mode": "write" },
-  "GMAIL_FETCH_EMAILS": { "version": "20261208_00", "mode": "read" },
-  "GMAIL_FETCH_MESSAGE_BY_THREAD_ID": { "version": "20261208_00", "mode": "read" },
-  "GMAIL_SEND_EMAIL": { "version": "20261208_00", "mode": "write" },
-  "GMAIL_REPLY_TO_THREAD": { "version": "20261208_00", "mode": "write" },
-  "GOOGLECALENDAR_EVENTS_LIST": { "version": "20261208_00", "mode": "read" },
-  "GOOGLECALENDAR_CREATE_EVENT": { "version": "20261208_00", "mode": "write" },
-  "OUTLOOK_LIST_EVENTS": { "version": "20261208_00", "mode": "read" },
-  "OUTLOOK_CREATE_EVENT": { "version": "20261208_00", "mode": "write" },
-  "GOOGLEDRIVE_FIND_FILE": { "version": "20261208_00", "mode": "read" },
-  "GOOGLEDRIVE_GET_FILE_METADATA": { "version": "20261208_00", "mode": "read" },
-  "ONEDRIVE_SEARCH_ITEMS": { "version": "20261208_00", "mode": "read" },
-  "ONEDRIVE_GET_ITEM_CONTENT": { "version": "20261208_00", "mode": "read" }
+  "OUTLOOK_LIST_MESSAGES": {
+    "version": "20261211_00",
+    "mode": "read"
+  },
+  "OUTLOOK_GET_MESSAGE": {
+    "version": "20261211_00",
+    "mode": "read"
+  },
+  "OUTLOOK_SEND_EMAIL": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "OUTLOOK_REPLY_EMAIL": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "GMAIL_FETCH_EMAILS": {
+    "version": "20261208_00",
+    "mode": "read"
+  },
+  "GMAIL_FETCH_MESSAGE_BY_THREAD_ID": {
+    "version": "20261208_00",
+    "mode": "read"
+  },
+  "GMAIL_SEND_EMAIL": {
+    "version": "20261208_00",
+    "mode": "write"
+  },
+  "GMAIL_REPLY_TO_THREAD": {
+    "version": "20261208_00",
+    "mode": "write"
+  },
+  "GOOGLECALENDAR_EVENTS_LIST": {
+    "version": "20261207_00",
+    "mode": "read"
+  },
+  "GOOGLECALENDAR_CREATE_EVENT": {
+    "version": "20261207_00",
+    "mode": "write"
+  },
+  "OUTLOOK_LIST_EVENTS": {
+    "version": "20261211_00",
+    "mode": "read"
+  },
+  "OUTLOOK_CALENDAR_CREATE_EVENT": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "GOOGLEDRIVE_FIND_FILE": {
+    "version": "20261208_00",
+    "mode": "read"
+  },
+  "GOOGLEDRIVE_GET_FILE_METADATA": {
+    "version": "20261208_00",
+    "mode": "read"
+  },
+  "ONE_DRIVE_SEARCH_ITEMS": {
+    "version": "20261211_00",
+    "mode": "read"
+  },
+  "ONE_DRIVE_DOWNLOAD_FILE": {
+    "version": "20261211_00",
+    "mode": "read"
+  },
+  "OUTLOOK_SEARCH_MESSAGES": {
+    "version": "20261211_00",
+    "mode": "read"
+  },
+  "GMAIL_LIST_LABELS": {
+    "version": "20261208_00",
+    "mode": "read"
+  },
+  "OUTLOOK_LIST_MAIL_FOLDERS": {
+    "version": "20261211_00",
+    "mode": "read"
+  },
+  "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": {
+    "version": "20261208_00",
+    "mode": "read"
+  },
+  "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS": {
+    "version": "20261211_00",
+    "mode": "read"
+  },
+  "GMAIL_SEARCH_PEOPLE": {
+    "version": "20261208_00",
+    "mode": "read"
+  },
+  "OUTLOOK_SEARCH_PEOPLE": {
+    "version": "20261211_00",
+    "mode": "read"
+  },
+  "GMAIL_WHO_AM_I": {
+    "version": "20261208_00",
+    "mode": "read"
+  },
+  "OUTLOOK_WHO_AM_I": {
+    "version": "20261211_00",
+    "mode": "read"
+  },
+  "GMAIL_CREATE_EMAIL_DRAFT": {
+    "version": "20261208_00",
+    "mode": "draft"
+  },
+  "OUTLOOK_CREATE_DRAFT": {
+    "version": "20261211_00",
+    "mode": "draft"
+  },
+  "GMAIL_FORWARD_MESSAGE": {
+    "version": "20261208_00",
+    "mode": "write"
+  },
+  "OUTLOOK_FORWARD_MESSAGE": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "GMAIL_BATCH_MODIFY_MESSAGES": {
+    "version": "20261208_00",
+    "mode": "write"
+  },
+  "OUTLOOK_BATCH_MOVE_MESSAGES": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "GMAIL_MOVE_TO_TRASH": {
+    "version": "20261208_00",
+    "mode": "write"
+  },
+  "OUTLOOK_MOVE_MESSAGE": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "GMAIL_CREATE_LABEL": {
+    "version": "20261208_00",
+    "mode": "write"
+  },
+  "OUTLOOK_CREATE_MAIL_FOLDER": {
+    "version": "20261211_00",
+    "mode": "write"
+  }
 }

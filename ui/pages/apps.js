@@ -16,9 +16,9 @@ const TOOLKIT_MAP = {
   outlook: 'outlook',
   gmail: 'gmail',
   gcal: 'googlecalendar',
-  ocal: 'outlookcalendar',
+  ocal: 'outlook',
   drive: 'googledrive',
-  onedrive: 'onedrive',
+  onedrive: 'one_drive',
   slack: 'slack',
   github: 'github',
   linear: 'linear',
@@ -26,6 +26,45 @@ const TOOLKIT_MAP = {
   dropbox: 'dropbox',
 };
 const PRIORITY_ORDER = ['outlook', 'gmail', 'gcal', 'drive', 'acal'];
+// Outlook Calendar shares the Outlook toolkit and account; a linked Outlook account belongs to the Outlook app.
+const APP_BY_TOOLKIT = Object.entries(TOOLKIT_MAP).reduce((m, [app, tk]) => (m[tk] ? m : { ...m, [tk]: app }), {});
+// What `connectors.sync` runs for an app: its toolkit, except calendars, which sync events rather than mail.
+const SYNC_KIND = { gcal: 'googlecalendar', ocal: 'outlookcalendar' };
+
+// Composio is the source of truth for linked accounts: adopt ACTIVE accounts of this installation that Tandem never
+// recorded (a sign-in finished after the dialog gave up) as read-only, and flag recorded ones that are no longer ACTIVE.
+let reconciled = false;
+async function reconcileAccounts() {
+  if (!desktop || reconciled) return false;
+  reconciled = true;
+  let accounts;
+  try { ({ accounts } = await request('connectors.accounts')); } catch { reconciled = false; return false; }
+  if (!Array.isArray(accounts)) return false;
+  const status = new Map(accounts.map((a) => [a.id, a.status]));
+  const tracked = new Set(Object.values(J.conn).flatMap((c) => c.accts.map((x) => x.connectedAccountId).filter(Boolean)));
+  const adopt = {};
+  for (const a of accounts) {
+    const appId = APP_BY_TOOLKIT[a.toolkit];
+    if (a.status !== 'ACTIVE' || tracked.has(a.id) || !appId || !J.APPS[appId]) continue;
+    (adopt[appId] ||= []).push({ n: a.alias || 'Primary', d: J.APPS[appId].name, on: true, connectedAccountId: a.id });
+  }
+  let changed = false;
+  for (const [appId, c] of Object.entries(J.conn)) {
+    const accts = c.accts.map((x) => (x.connectedAccountId ? { ...x, lost: status.has(x.connectedAccountId) && status.get(x.connectedAccountId) !== 'ACTIVE' } : x));
+    const flagsMoved = accts.some((x, i) => !!x.lost !== !!c.accts[i].lost);
+    if (adopt[appId] || flagsMoved) {
+      await connApply('update', appId, { accts: [...accts, ...(adopt[appId] || [])] });
+      changed = true;
+    }
+    delete adopt[appId];
+  }
+  for (const [appId, accts] of Object.entries(adopt)) {
+    await connApply('insert', undefined, { id: appId, access: 'read', accts });
+    if (J.APPS[appId]?.inbox && !J.S.sources.includes(appId)) await setSources([...J.S.sources, appId]);
+    changed = true;
+  }
+  return changed;
+}
 
 let composioLast4 = null;
 let composioLoaded = false;
@@ -68,6 +107,7 @@ J.page('apps', {
   render() {
     J.setCtx({ activeView: 'apps', selection: null });
     if (!composioLoaded) loadComposioKey().then(() => { if (J.S.page === 'apps') J.refresh(); });
+    else if (composioLast4 && !reconciled) reconcileAccounts().then((changed) => { if (changed && J.S.page === 'apps') J.refresh(); });
     const ids = Object.keys(J.conn);
     const byokCard = `<div class="card" style="margin-bottom:14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
       <div class="sp" style="min-width:220px">
@@ -82,7 +122,7 @@ J.page('apps', {
       const a = J.APPS[id] || { name: id, cat: 'App', inbox: false }, c = J.conn[id];
       const syncable = id === 'outlook' || id === 'gmail' || id === 'gcal';
       return `<div class="appc"><div class="row" style="gap:12px">${J.tile(id, 38)}<div class="sp"><b style="font-size:13.5px">${esc(a.name)}</b><div class="tiny muted">${esc(J.acctLbl(c))} · ${esc(a.cat)}</div></div><span class="pill g"><span class="dot g"></span>Connected</span></div>
-      <div class="col" style="gap:4px">${c.accts.map((x, idx) => `<div class="row tiny"><span class="dot ${x.on ? 'g' : ''}"></span><b>${esc(x.n)}</b><span class="muted sp">${esc(x.d || '')}</span>${syncable && x.on && x.connectedAccountId ? `<button class="btn xs" data-act="conn-sync" data-app="${esc(id)}" data-account="${esc(x.connectedAccountId)}">Sync</button>` : ''}<button class="btn xs ghost" data-act="acct-tog" data-a="${esc(id)}" data-i="${idx}" title="Toggle account">${x.on ? 'On' : 'Off'}</button></div>`).join('')}<button class="btn xs ghost" style="align-self:flex-start" data-dlg="account" data-app="${esc(id)}">${ic('plus', 11)}Add account</button></div>
+      <div class="col" style="gap:4px">${c.accts.map((x, idx) => `<div class="row tiny"><span class="dot ${x.on ? 'g' : ''}"></span><b>${esc(x.n)}</b>${x.lost ? '<span class="pill a" title="Composio no longer reports this account as active. Remove it and add it again.">Needs sign-in</span>' : ''}<span class="muted sp">${esc(x.d || '')}</span>${syncable && x.on && x.connectedAccountId ? `<button class="btn xs" data-act="conn-sync" data-app="${esc(id)}" data-account="${esc(x.connectedAccountId)}">Sync</button>` : ''}<button class="btn xs ghost" data-act="acct-tog" data-a="${esc(id)}" data-i="${idx}" title="Toggle account">${x.on ? 'On' : 'Off'}</button></div>`).join('')}<button class="btn xs ghost" style="align-self:flex-start" data-dlg="account" data-app="${esc(id)}">${ic('plus', 11)}Add account</button></div>
       <div class="row"><span class="small sub sp">Access</span><div class="seg sm"><button class="${c.access === 'read' ? 'on' : ''}" data-act="app-acc" data-a="${esc(id)}" data-v="read">Read only</button><button class="${c.access === 'actions' ? 'on' : ''}" data-act="app-acc" data-a="${esc(id)}" data-v="actions">Allow actions</button></div></div>
       ${a.inbox ? `<div class="row"><span class="small sub sp">Show in Inbox</span><button class="tog ${J.S.sources.includes(id) ? 'on' : ''}" data-act="src-tog" data-a="${esc(id)}"></button></div>` : `<div class="row"><span class="small sub sp">Used by</span><span class="tiny">${a.cat === 'Calendar' ? 'Calendar, Mission Control' : a.cat === 'Health' ? 'Health & Sleep, Fitness' : 'Projects'}</span></div>`}
       <div class="row"><span class="tiny muted sp">${c.access === 'actions' ? 'Writes require Approval-Card' : 'Tandem can only read'}</span><button class="btn xs ghost danger" data-act="app-off" data-a="${esc(id)}">Disconnect</button></div></div>`;
@@ -111,6 +151,7 @@ J.act['comp-key-save'] = async () => {
     if (input) input.value = '';
     composioLast4 = res?.last4 || value.slice(-4);
     composioEditing = false;
+    reconciled = false;
     J.refresh();
     J.toast({ kind: 'ok', title: 'Composio key saved', body: `Stored in Keychain (•••• ${composioLast4})` });
   } catch (e) {
@@ -129,7 +170,7 @@ J.act['src-tog'] = async (el) => { const id = el.dataset.a, s = J.S.sources; awa
 J.act['app-off'] = (el) => { const id = el.dataset.a; J.confirm({ title: `Disconnect ${J.APPS[id].name}?`, body: 'The account tokens are removed. Cached messages stay until you clear them.', tool: `disconnect_app("${id}")`, ok_label: 'Disconnect', async ok() { for (const a of J.conn[id]?.accts || []) if (a.connectedAccountId) await request('connectors.disconnect', { account: a.connectedAccountId }).catch(() => {}); await connApply('delete', id); await setSources(J.S.sources.filter((x) => x !== id)); J.refresh(); } }); };
 J.act['conn-sync'] = async (el) => {
   const appId = el.dataset.app, account = el.dataset.account;
-  const toolkit = TOOLKIT_MAP[appId] || appId;
+  const toolkit = SYNC_KIND[appId] || TOOLKIT_MAP[appId] || appId;
   el.disabled = true;
   el.textContent = 'Syncing…';
   try {
@@ -152,22 +193,31 @@ async function finishDesktopLink(appId, label, kind) {
   const setMsg = (msg) => { if (host && host.isConnected) host.innerHTML = `<div class="step on"><span class="m-spin" style="display:inline-block;margin-right:8px"></span>${esc(msg)}</div>`; };
   setMsg(`Starting ${J.APPS[appId]?.name || appId} sign-in via Composio…`);
   const link = await request('connectors.link', { toolkit, alias: label || 'Primary' });
-  if (link?.redirect_url && globalThis.__TAURI__?.core?.invoke) {
-    await globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'open_link', url: link.redirect_url } }).catch(() => {});
+  let st = link?.already_connected ? { status: 'ACTIVE', connected_account_id: link.connected_account_id } : null;
+  if (!st) {
+    if (link?.redirect_url && globalThis.__TAURI__?.core?.invoke) {
+      await globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'open_link', url: link.redirect_url } }).catch(() => {});
+    }
+    setMsg('Browser opened — finish signing in there, then return to Tandem…');
+    // Keeps polling after the dialog closes, so a sign-in finished later is still recorded. MFA sign-ins take minutes.
+    const deadline = Date.now() + 300_000;
+    let lastError = null;
+    while (Date.now() < deadline) {
+      try {
+        st = await request('connectors.status', { request_id: link.request_id });
+        lastError = null;
+      } catch (e) { lastError = e; }
+      if (st?.status === 'ACTIVE') break;
+      if (st?.status === 'FAILED') throw new Error('Composio reported sign-in failed. Please try again.');
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    if (st?.status !== 'ACTIVE') {
+      throw new Error(lastError ? `Could not confirm the sign-in: ${lastError.message || lastError}` : 'Timed out waiting for browser sign-in. If you finished it, the app appears here on its own.');
+    }
   }
-  setMsg('Browser opened — finish signing in there, then return to Tandem…');
-  let st = null;
-  const deadline = Date.now() + 120_000;
-  while (Date.now() < deadline) {
-    if (host && !host.isConnected) throw new Error('Sign-in cancelled.');
-    st = await request('connectors.status', { request_id: link.request_id });
-    if (st?.status === 'ACTIVE') break;
-    if (st?.status === 'FAILED') throw new Error('Composio reported sign-in failed. Please try again.');
-    await new Promise((r) => setTimeout(r, 2000));
-  }
-  if (st?.status !== 'ACTIVE') throw new Error('Timed out waiting for browser sign-in.');
   const acct = { n: label || 'Primary', d: kind || J.APPS[appId].name, on: true, connectedAccountId: st?.connected_account_id || link.request_id };
   const existing = J.conn[appId];
+  if (existing?.accts.some((x) => x.connectedAccountId === acct.connectedAccountId)) return;
   if (existing) await connApply('update', appId, { accts: [...existing.accts, acct] });
   else await connApply('insert', undefined, { id: appId, access: 'read', accts: [acct] });
   if (J.APPS[appId]?.inbox && !J.S.sources.includes(appId)) await setSources([...J.S.sources, appId]);
@@ -179,8 +229,9 @@ J.dlg('connect', { page: 'apps', title: 'Connect an app', wide: true, sub: 'Sign
     if (!pick || J.conn[pick]) return false;
     const id = pick;
     if (desktop && TOOLKIT_MAP[id]) {
+      const host = $('#oauth');
       finishDesktopLink(id, 'Primary', J.APPS[id].name)
-        .then(() => { pick = null; J.closeDlg(); J.S.page === 'apps' ? J.refresh() : J.go('apps'); J.toast({ kind: 'ok', title: `${J.APPS[id].name} connected`, body: 'Read-only access active.' }); })
+        .then(() => { pick = null; if (host?.isConnected) J.closeDlg(); if (J.S.page === 'apps') J.refresh(); else if (host?.isConnected) J.go('apps'); J.toast({ kind: 'ok', title: `${J.APPS[id].name} connected`, body: 'Read-only access active.' }); })
         .catch((e) => J.toast({ kind: 'warn', title: 'Connect failed', body: e.message || String(e) }));
       return false;
     }
@@ -201,8 +252,9 @@ J.dlg('account', { page: 'apps', title: (d) => `Add a ${J.APPS[d.app || 'outlook
     const id = d.app || 'outlook';
     const label = v.label || 'Account ' + ((J.conn[id]?.accts?.length || 0) + 1);
     if (desktop && TOOLKIT_MAP[id]) {
+      const host = $('#oauth');
       finishDesktopLink(id, label, v.kind)
-        .then(() => { J.closeDlg(); J.refresh(); J.toast({ kind: 'ok', title: `${J.APPS[id].name} · ${label} added` }); })
+        .then(() => { if (host?.isConnected) J.closeDlg(); J.refresh(); J.toast({ kind: 'ok', title: `${J.APPS[id].name} · ${label} added` }); })
         .catch((e) => J.toast({ kind: 'warn', title: 'Add account failed', body: e.message || String(e) }));
       return false;
     }

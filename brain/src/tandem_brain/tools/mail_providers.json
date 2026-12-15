@@ -1,0 +1,73 @@
+{
+  "_doc": "Mail tool -> Composio slug per app. args maps a Composio parameter to a tool parameter; const adds fixed values; chunk splits one list parameter into batches. Pinned against brain/tests/fixtures/composio_tools.json.",
+  "mail_search": {
+    "write": false,
+    "gmail": { "slug": "GMAIL_FETCH_EMAILS", "args": { "query": "query", "max_results": "limit", "page_token": "page" } },
+    "outlook": { "slug": "OUTLOOK_SEARCH_MESSAGES", "args": { "query": "query", "size": "limit_25", "page_token": "page" } }
+  },
+  "mail_history": {
+    "write": false,
+    "gmail": { "slug": "GMAIL_FETCH_EMAILS", "args": { "query": "gmail_range", "max_results": "limit", "page_token": "page" } },
+    "outlook": { "slug": "OUTLOOK_LIST_MESSAGES", "args": { "received_date_time_ge": "after", "received_date_time_lt": "before", "top": "limit", "page_token": "page" } }
+  },
+  "mail_read_thread": {
+    "write": false,
+    "gmail": { "slug": "GMAIL_FETCH_MESSAGE_BY_THREAD_ID", "args": { "thread_id": "thread_id" } },
+    "outlook": { "slug": "OUTLOOK_LIST_MESSAGES", "args": { "conversation_id": "thread_id" } }
+  },
+  "mail_list_folders": {
+    "write": false,
+    "gmail": { "slug": "GMAIL_LIST_LABELS", "args": {} },
+    "outlook": { "slug": "OUTLOOK_LIST_MAIL_FOLDERS", "args": {} }
+  },
+  "mail_attachments": {
+    "write": false,
+    "gmail": { "slug": "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", "args": { "message_id": "message_id" }, "const": { "format": "full" } },
+    "outlook": { "slug": "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS", "args": { "message_id": "message_id" } }
+  },
+  "contacts_search": {
+    "write": false,
+    "gmail": { "slug": "GMAIL_SEARCH_PEOPLE", "args": { "query": "query" } },
+    "outlook": { "slug": "OUTLOOK_SEARCH_PEOPLE", "args": { "search": "query" } }
+  },
+  "account_whoami": {
+    "write": false,
+    "gmail": { "slug": "GMAIL_WHO_AM_I", "args": {} },
+    "outlook": { "slug": "OUTLOOK_WHO_AM_I", "args": {} }
+  },
+  "mail_draft": {
+    "write": false,
+    "gmail": { "slug": "GMAIL_CREATE_EMAIL_DRAFT", "args": { "recipient_email": "to", "subject": "subject", "body": "body", "thread_id": "thread_id" } },
+    "outlook": { "slug": "OUTLOOK_CREATE_DRAFT", "args": { "to_recipients": "to_list", "subject": "subject", "body": "body" } }
+  },
+  "mail_send": {
+    "write": true,
+    "gmail": { "slug": "GMAIL_SEND_EMAIL", "args": { "recipient_email": "to", "subject": "subject", "body": "body" } },
+    "outlook": { "slug": "OUTLOOK_SEND_EMAIL", "args": { "to": "to", "subject": "subject", "body": "body" } }
+  },
+  "mail_reply": {
+    "write": true,
+    "gmail": { "slug": "GMAIL_REPLY_TO_THREAD", "args": { "thread_id": "reply_to", "message_body": "body" } },
+    "outlook": { "slug": "OUTLOOK_REPLY_EMAIL", "args": { "message_id": "reply_to", "comment": "body" } }
+  },
+  "mail_forward": {
+    "write": true,
+    "gmail": { "slug": "GMAIL_FORWARD_MESSAGE", "args": { "message_id": "message_id", "recipients": "to_list", "additional_text": "note" } },
+    "outlook": { "slug": "OUTLOOK_FORWARD_MESSAGE", "args": { "message_id": "message_id", "to_recipients": "to_list", "comment": "note" } }
+  },
+  "mail_organize": {
+    "write": true,
+    "gmail": { "slug": "GMAIL_BATCH_MODIFY_MESSAGES", "args": { "messageIds": "message_ids", "addLabelIds": "destination_list", "removeLabelIds": "archive_list" }, "chunk": { "param": "messageIds", "size": 1000 } },
+    "outlook": { "slug": "OUTLOOK_BATCH_MOVE_MESSAGES", "args": { "message_ids": "message_ids", "destination_id": "destination" }, "chunk": { "param": "message_ids", "size": 20 } }
+  },
+  "mail_trash": {
+    "write": true,
+    "gmail": { "slug": "GMAIL_MOVE_TO_TRASH", "args": { "message_id": "message_id" } },
+    "outlook": { "slug": "OUTLOOK_MOVE_MESSAGE", "args": { "message_id": "message_id" }, "const": { "destination_id": "deleteditems" } }
+  },
+  "mail_create_folder": {
+    "write": true,
+    "gmail": { "slug": "GMAIL_CREATE_LABEL", "args": { "label_name": "name" } },
+    "outlook": { "slug": "OUTLOOK_CREATE_MAIL_FOLDER", "args": { "display_name": "name" }, "const": { "return_existing_if_exists": true } }
+  }
+}

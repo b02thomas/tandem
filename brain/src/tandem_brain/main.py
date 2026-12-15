@@ -17,12 +17,13 @@ import uvicorn
 
 from tandem_brain import config as config_mod
 from tandem_brain import harness, logs
-from tandem_brain.connectors.composio import connector_commands
+from tandem_brain.connectors.composio import SensesComposioClient, connector_commands
 from tandem_brain.events import Hub
 from tandem_brain.harness.detection import detection_commands
 from tandem_brain.models import Models
 from tandem_brain.models_settings import ModelSettings
 from tandem_brain.cards import Cards, create_tool as cards_tool
+from tandem_brain.cards.ask_bridge import ask_to_card, reject_from_card, resume_from_card
 from tandem_brain.memory import Memory, create_tools as memory_tools
 from tandem_brain.mcp_tools import create_tools as user_mcp_tools
 from tandem_brain.scheduler import LoopClock, Scheduler
@@ -31,10 +32,11 @@ from tandem_brain.server.app import create_app
 from tandem_brain.server.run_tokens import RunTokens
 from tandem_brain.store import Store
 from tandem_brain.store.commands import store_commands
+from tandem_brain.tools.mail import WRITE_TOOLS as MAIL_WRITE_TOOLS, create_tools as mail_tools, describe_ask
 from tandem_brain.tools.registry import create_registry
 from tandem_brain.voice import VoiceBridge
 from tandem_brain.workspace import load as load_workspace
-from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates, sync_second_brain_projects, workspace_commands
+from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates, ensure_approval_tools, sync_second_brain_projects, workspace_commands
 
 
 @dataclass
@@ -59,28 +61,11 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         sync_second_brain_projects(Path(sb_projects).expanduser(), store)
 
     tool_registry = create_registry(store)
-    async def resume_card(card: dict[str, Any]) -> dict[str, Any]:
-        run_id = card.get("run")
-        if not isinstance(run_id, str) or not run_id:
-            raise RuntimeError("The approval card has no parked run id")
-        run = harness_runner.runs.get(run_id) or await harness_runner.restore(run_id)
-        if not run.ask:
-            raise RuntimeError("The parked run has no pending approval")
-        fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
-        edited_action = fields.get("edited_action")
-        if edited_action is None and isinstance(card.get("draft"), str):
-            edited_action = {"draft": card["draft"]}
-        decision = {"type": "edit", "edited_action": edited_action} if edited_action is not None else "yes"
-        await run.answer(run.ask["askId"], decision)
-        result = None
-        async for event in run.events():
-            if event.get("kind") == "result":
-                result = event.get("data")
-        if isinstance(result, dict) and result.get("status") == "failed":
-            raise RuntimeError(result.get("error") or "The approved run failed")
-        return result or {"status": run.state}
-
-    cards = Cards(config.home, store, resume_run=resume_card)
+    cards = Cards(
+        config.home, store,
+        resume_run=lambda card: resume_from_card(harness_runner, card),
+        reject_run=lambda card: reject_from_card(harness_runner, card),
+    )
     settings = ModelSettings(config.home)
 
     def resolve_dream_model() -> tuple[str | None, str | None]:
@@ -91,7 +76,8 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
 
     memory = Memory(config.home, store, dream_model=resolve_dream_model)
     user_tools = user_mcp_tools(senses) if senses else ()
-    functions = (*tool_registry.functions, cards_tool(cards), *memory_tools(memory), *user_tools)
+    mail = mail_tools(store, SensesComposioClient(store, senses), cards=cards) if senses else ()
+    functions = (*tool_registry.functions, cards_tool(cards), *memory_tools(memory), *user_tools, *mail)
     run_tokens = RunTokens()
     harness_runner = harness.Harness(
         config.home,
@@ -102,7 +88,13 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         mcp_url=f"http://127.0.0.1:{config.brain_port}/mcp",
     )
     chat = Chat(harness_runner, store, hub.publish)
-    harness_runner.on_event = chat.on_run_event
+    ask_card = ask_to_card(cards, lambda tool, args: describe_ask(store, tool, args))
+
+    def on_run_event(event: dict[str, Any]) -> None:
+        chat.on_run_event(event)
+        ask_card(event)
+
+    harness_runner.on_event = on_run_event
 
     async def dispatch_job(job: dict[str, Any] | None) -> str:
         if not isinstance(job, dict):
@@ -294,6 +286,10 @@ def main() -> None:
     commands = {**store_commands(store, home=config.home), **(relay_commands(senses) if senses else {}), **_model_commands(config.home, senses)}
     modules = compose_modules(config, store, hub, senses=senses)
     commands["memory.dream"] = lambda _args: modules.memory.dream()
+    added = ensure_approval_tools(config.home, sorted(MAIL_WRITE_TOOLS))
+    if added:
+        log.info("approvals.md: added mail write tools %s", ", ".join(added))
+        hub.publish("notify", {"kind": "ok", "title": "Mail actions now ask first", "body": "Added to _config/approvals.md: " + ", ".join(added)})
     if senses:
         commands.update(connector_commands(store, senses))
     commands.update(detection_commands(config.home, senses, hub.publish))
