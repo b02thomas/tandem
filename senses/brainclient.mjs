@@ -1,18 +1,22 @@
-// senses' client for the brain's HTTP endpoints (CONTRACTS §4), with the launch token. Unused until M5, when Node
-// code that still needs agent definitions reads them from the Workspace snapshot.
+// senses' client for the brain's HTTP endpoints (CONTRACTS §4, §12), with the launch token.
 
 /** `port` the brain's (TANDEM_BRAIN_PORT), `token` the launch token. Every call throws on anything but a 200. */
 export function brainClient({ port, token }) {
   if (!port) throw new Error('brainClient needs the brain port');
-  const get = async (path) => {
-    const r = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+  const get = async (path, timeoutMs = 10_000) => {
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     if (!r.ok) throw new Error(`brain ${path} answered ${r.status}`);
     return r.json();
   };
-  const post = async (path, body) => {
+  const post = async (path, body, timeoutMs = 10_000) => {
     const r = await fetch(`http://127.0.0.1:${port}${path}`, {
-      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!r.ok) throw new Error(`brain ${path} answered ${r.status}`);
     return r.json();
@@ -22,5 +26,15 @@ export function brainClient({ port, token }) {
     workspaceSnapshot: () => get('/workspace/snapshot'),
     /** Save one learned note in the brain's canonical memory. */
     memoryNote: (text, source) => post('/memory/note', { text, source }),
+    /** Tandem voice context (AGENTS.md + _config/voice.md + Memory/AGENTS.md + tool schemas, CONTRACTS §12). */
+    voiceContext: (page = '') => get(page ? `/voice/context?page=${encodeURIComponent(page)}` : '/voice/context'),
+    /** Execute a Tandem brain tool (or tandem.delegate) from Gemini Live (CONTRACTS §12). */
+    voiceTool: (name, args = {}, timeoutMs = 120_000) => post('/voice/tool', { name, args }, timeoutMs),
+    /** Persist a completed voice turn into main chat + Memory/buffer.md (CONTRACTS §12). */
+    voiceTurn: ({ user = '', assistant = '', via = 'gemini-live' }) => post('/voice/turn', { user, assistant, via }),
+    /** Run a spoken turn through main chat on Claude/ChatGPT/Ollama (parakeet+chat, CONTRACTS §12). */
+    voiceChat: ({ agent = 'main', text, via = 'voice' }, timeoutMs = 120_000) => post('/voice/chat', { agent, text, via }, timeoutMs),
+    /** Publish unified voice.state event (listening | thinking | executing | speaking | idle). */
+    voiceState: ({ state, ...rest }) => post('/voice/state', { state, ...rest }),
   };
 }

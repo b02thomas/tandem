@@ -23,6 +23,7 @@ class Run:
         self.manager, self.id, self.folder = manager, run_id, folder
         self.agent, self.task, self.adapter = agent, task, adapter
         self.state, self.ask = state, ask
+        self.last_result: dict[str, Any] | None = None
         self._queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         self._task: asyncio.Task[None] | None = None
 
@@ -51,16 +52,19 @@ class Run:
                 await self._queue.put(emitted)
                 await self.manager._write_event(emitted)
                 if kind == "result":
+                    self.last_result = event.get("data") if isinstance(event.get("data"), dict) else {"text": str(event.get("data") or "")}
                     self.state = "done"
                     self.ask = None
                     self._save()
         except asyncio.CancelledError:
+            self.last_result = {"status": "cancelled"}
             self.state = "cancelled"
             self.ask = None
             self._save()
             await self._queue.put({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}})
             raise
         except Exception as exc:
+            self.last_result = {"status": "failed", "error": str(exc)}
             self.state = "failed"
             self.ask = None
             self._save()

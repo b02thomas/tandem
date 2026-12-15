@@ -90,12 +90,20 @@
   if (document.body) document.body.appendChild(field);
 
   let ask = null;
+  let onboardingOpen = false;
+  let brainSock = null, brainReady = false, brainNextId = 1;
   const bar = Jarvis.askBar;
   const focusField = () => { typing(true); setTimeout(() => (ask?.bar ? bar.focus() : field.focus()), 30); ask?.h.focus(true); };
   // Enter sends and Esc closes, in the bubble's hidden input and in the field (where Shift+Enter adds a line).
   const askKey = (e, text, lines = false) => {
     if (e.key === 'Enter' && !e.isComposing && !(lines && e.shiftKey)) { e.preventDefault(); finishAsk(text); }
     else if (e.key === 'Escape') { e.preventDefault(); finishAsk(null); }
+  };
+  const sendBrainChat = (text) => {
+    const clean = String(text || '').trim();
+    if (!clean || !brainSock || brainSock.readyState !== 1 || !brainReady) return false;
+    brainSock.send(JSON.stringify({ id: brainNextId++, cmd: 'chat.send', args: { agent: 'main', text: clean, via: 'overlay' } }));
+    return true;
   };
   const finishAsk = (text) => {
     if (!ask) return;
@@ -106,9 +114,10 @@
     field.blur(); field.value = '';
     typing(false);
     h.close();
-    if (id) send({ type: 'answer', id, text });
+    const sentToBrain = !!(ask0?.bar && text && text.trim() && sendBrainChat(text));
+    if (id) send(sentToBrain ? { type: 'answer', id, text: null, via: 'brain' } : { type: 'answer', id, text });
     // A typed request: the capsule comes out now, not when the brain gets round to starting the turn.
-    if (id && text && ask0?.bar && notchOn()) N().begin();
+    if ((id || sentToBrain) && text && ask0?.bar && notchOn()) N().begin();
   };
   const openAsk = (m) => {
     const a = getAgent();
@@ -538,7 +547,20 @@
       if (Jarvis.notch) { Jarvis.notch.name = NAMES[m.look] ?? NAMES.jarvis; Jarvis.notch.look = m.look; }
       return;
     }
+    if (m.kind === 'onboarding') {
+      onboardingOpen = !!m.open;
+      const a = getAgent();
+      if (onboardingOpen) {
+        if (ask) finishAsk(null);
+        endTalk(); listen?.close(); listen = null;
+        Jarvis.panel?.close?.();
+        Jarvis.notch?.close?.();
+        a?.hide?.({ instant: true });
+      }
+      return;
+    }
     if (!getAgent()) return;
+    if (onboardingOpen && (m.kind === 'greet' || m.kind === 'summon' || m.kind === 'intro' || m.kind === 'say' || m.kind === 'agent' || m.kind === 'ask')) return;
     if (m.kind === 'agents') {
       // A launch flies out of the visible Jarvis (or from the cursor); the hatch, when there is one, wins.
       const a = getAgent();
@@ -611,10 +633,13 @@
     if (on !== escUp) { escUp = on; invoke('esc_watch', { on }).catch(() => { escUp = null; }); }
   }, 150);
 
-  // Sync orb color, size and theme live from the Tandem Python brain over WebSocket (M10 · T10.2).
-  function syncBrainPrefs() {
+  // Sync orb preferences, shared main chat runs, and unified voice.state live with the Tandem Python brain (M10 · M11).
+  function connectBrainBridge() {
     if (typeof WebSocket !== 'function') return;
     let sock = null, retry = 0;
+    const activeRuns = new Map(); // runId -> { started, shown }
+    const voiceStateHistory = [];
+    let lastReplyText = '';
     const applyPrefs = (s) => {
       if (!s || typeof s !== 'object') return;
       const ob = s.onboarding && typeof s.onboarding === 'object' ? s.onboarding : {};
@@ -628,9 +653,76 @@
         document.documentElement.dataset.theme = uiTheme;
       }
     };
+    const applyVoiceState = (data) => {
+      if (!data || typeof data !== 'object' || !data.state) return;
+      voiceStateHistory.push(data.state);
+      if (voiceStateHistory.length > 40) voiceStateHistory.shift();
+      Jarvis.voiceState = data.state;
+      if (onboardingOpen) return;
+      const a = getAgent();
+      if (!a) return;
+      if (data.state === 'listening') {
+        if (capR()) N().listen();
+        else a.show?.();
+      } else if (data.state === 'thinking') {
+        if (capR()) N().think(data.step || 'Thinking');
+      } else if (data.state === 'executing') {
+        if (capR()) N().tool(data.step || data.tool || 'Working');
+      } else if (data.state === 'idle' && data.waitingApproval) {
+        const msg = 'Freigabe-Karte in Tandem bereit.';
+        if (capR()) N().say(msg);
+        else a.say?.(msg);
+      }
+    };
+    const applyRunEvent = (ev) => {
+      if (onboardingOpen || !ev || typeof ev !== 'object') return;
+      const target = ev.thread || ev.agent;
+      if (target !== 'main') return;
+      const id = ev.runId;
+      if (!id) return;
+      let st = activeRuns.get(id);
+      if (!st) { st = { started: false, shown: '' }; activeRuns.set(id, st); }
+      const ensureStart = () => {
+        if (!st.started) {
+          st.started = true;
+          onAgent({ type: 'start' });
+        }
+      };
+      const kind = ev.kind, data = ev.data && typeof ev.data === 'object' ? ev.data : {};
+      if (kind === 'step') {
+        ensureStart();
+        const label = data.name || data.tool || data.step || 'Working';
+        const toolKey = /web|search|fetch/i.test(label) ? 'web' : /write|prepare|card|create|save/i.test(label) ? 'write' : /read|memory|recall|calendar|inbox/i.test(label) ? 'read' : 'run';
+        onAgent({ type: 'tool', id: `${id}:${label}`, anim: { tool: toolKey, label } });
+      } else if (kind === 'progress' && typeof data.text === 'string' && data.text) {
+        ensureStart();
+        const chunk = data.text.startsWith(st.shown) ? data.text.slice(st.shown.length) : data.text;
+        st.shown = data.text;
+        if (chunk) onAgent({ type: 'text', text: chunk });
+      } else if (kind === 'ask') {
+        ensureStart();
+        onAgent({ type: 'text', text: st.shown ? '\n\nFreigabe-Karte in Tandem bereit.' : 'Freigabe-Karte in Tandem bereit.' });
+        onAgent({ type: 'done' });
+        activeRuns.delete(id);
+      } else if (kind === 'result') {
+        ensureStart();
+        const text = typeof data.text === 'string' ? data.text : (data.error ? `Fehler: ${data.error}` : '');
+        if (text) {
+          lastReplyText = text;
+          const chunk = text.startsWith(st.shown) ? text.slice(st.shown.length) : text;
+          if (chunk) onAgent({ type: 'text', text: chunk });
+        }
+        onAgent({ type: 'done' });
+        activeRuns.delete(id);
+      }
+    };
+    const resolveInfo = async () => {
+      if (window.TANDEM_BRIDGE?.port && window.TANDEM_BRIDGE?.token) return window.TANDEM_BRIDGE;
+      return invoke('bridge_info');
+    };
     const connect = async () => {
       let info;
-      try { info = await invoke('bridge_info'); } catch { return; }
+      try { info = await resolveInfo(); } catch { return; }
       if (!info?.port || !info?.token) {
         setTimeout(connect, Math.min(10000, 1000 * ++retry));
         return;
@@ -638,31 +730,53 @@
       let s;
       try { s = new WebSocket(`ws://127.0.0.1:${info.port}/bridge`); } catch { return; }
       sock = s;
-      let nextId = 1;
+      brainSock = s;
+      brainReady = false;
       const settingsIds = new Set();
+      let helloId = null;
       const askSettings = () => {
         if (s.readyState !== 1) return;
-        const id = nextId++;
+        const id = brainNextId++;
         settingsIds.add(id);
         s.send(JSON.stringify({ id, cmd: 'settings.get', args: {} }));
       };
       s.onopen = () => {
         retry = 0;
         s.send(JSON.stringify({ token: info.token }));
-        s.send(JSON.stringify({ id: nextId++, cmd: 'hello', args: {} }));
+        helloId = brainNextId++;
+        s.send(JSON.stringify({ id: helloId, cmd: 'hello', args: {} }));
         askSettings();
       };
       s.onmessage = (ev) => {
         let frame;
         try { frame = JSON.parse(ev.data); } catch { return; }
-        if (frame?.ok && settingsIds.delete(frame.id) && frame.result && typeof frame.result === 'object') {
+        if (frame?.id === helloId && frame?.ok) {
+          brainReady = true;
+        } else if (frame?.ok && settingsIds.delete(frame.id) && frame.result && typeof frame.result === 'object') {
           applyPrefs(frame.result);
         } else if ((frame?.event === 'changed' && frame.data?.entity === 'setting') || frame?.event === 'workspace') {
           askSettings();
+        } else if (frame?.event === 'voice.state') {
+          applyVoiceState(frame.data);
+        } else if (frame?.event === 'run') {
+          applyRunEvent(frame.data);
         }
       };
-      s.onclose = () => { if (sock === s) setTimeout(connect, Math.min(10000, 1000 * ++retry)); };
+      s.onclose = () => {
+        if (sock === s) {
+          brainReady = false;
+          if (brainSock === s) brainSock = null;
+          setTimeout(connect, Math.min(10000, 1000 * ++retry));
+        }
+      };
       s.onerror = () => {};
+    };
+    Jarvis.brainBridge = {
+      get connected() { return !!(brainSock && brainSock.readyState === 1 && brainReady); },
+      get onboardingOpen() { return onboardingOpen; },
+      get voiceStates() { return [...voiceStateHistory]; },
+      get lastReply() { return lastReplyText; },
+      sendChat: (text) => sendBrainChat(text),
     };
     connect();
   }
@@ -675,7 +789,7 @@
     a.setAuto(true);
     a.hide({ instant: true });
     send({ type: 'ui_ready' });
-    syncBrainPrefs();
+    connectBrainBridge();
   };
   ready();
 })();

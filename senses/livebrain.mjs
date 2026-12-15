@@ -19,8 +19,10 @@ export const LIVE_GUIDANCE = `You're in a live voice call: everything you say is
 export function liveDeclarations(tools, slow = SLOW_TOOLS) {
   const functionDeclarations = [];
   for (const t of tools) {
-    let schema;
-    try { schema = resolveToolSchema(t); } catch { continue; } // unconvertible schema: left out
+    let schema = t.parametersJsonSchema;
+    if (!schema) {
+      try { schema = resolveToolSchema(t); } catch { continue; } // unconvertible schema: left out
+    }
     functionDeclarations.push({ name: t.name, description: t.description, parametersJsonSchema: schema, ...(slow.has(t.name) ? { behavior: 'NON_BLOCKING' } : {}) });
   }
   return [{ functionDeclarations }];
@@ -29,6 +31,7 @@ export function liveDeclarations(tools, slow = SLOW_TOOLS) {
 const stripNulls = (v) => (Array.isArray(v) ? v.map(stripNulls)
   : v !== null && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => [k, stripNulls(x)])) : v);
 const parse = (tool, args) => {
+  if (!tool.parameters?.parse) return stripNulls(args ?? {});
   try { return tool.parameters.parse(args); } catch (first) {
     try { return tool.parameters.parse(stripNulls(args)); } catch { throw first; }
   }
@@ -124,4 +127,33 @@ export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speech
     pushAudio: (pcm) => live.pushAudio(pcm),
     pushImage: (data, mimeType) => live.pushImage(data, mimeType),
   };
+}
+
+/**
+ * Tandem-backed Gemini Live brain (Phase 2 M11 · CONTRACTS §12): loads the canonical workspace prompt
+ * (AGENTS.md + _config/voice.md + Memory/AGENTS.md) and tool schemas from Python Brain's GET /voice/context,
+ * forwards tool calls (including tandem_delegate) to POST /voice/tool, and keeps native local screen tools available.
+ */
+export async function createTandemLiveBrain({ brainClient, localTools = [], page = '', slow = SLOW_TOOLS, ...liveOpts }) {
+  const ctx = await brainClient.voiceContext(page);
+  const brainTools = (ctx.tools || []).map((schema) => ({
+    name: schema.name,
+    description: schema.description || '',
+    parametersJsonSchema: schema.inputSchema || { type: 'object', properties: {} },
+    execute: async (args) => {
+      const res = await brainClient.voiceTool(schema.canonicalName || schema.name, args || {});
+      return typeof res?.output === 'string' ? res.output : JSON.stringify(res);
+    },
+  }));
+  const brainNames = new Set(brainTools.map((t) => t.name));
+  const extraLocal = (typeof localTools === 'function' ? localTools() : localTools)
+    .filter((t) => t && !brainNames.has(t.name));
+  const combinedTools = [...brainTools, ...extraLocal];
+  const combinedSlow = new Set([...slow, 'tandem_delegate', 'tandem.delegate']);
+  return createLiveBrain({
+    ...liveOpts,
+    system: ctx.system || '',
+    tools: combinedTools,
+    slow: combinedSlow,
+  });
 }

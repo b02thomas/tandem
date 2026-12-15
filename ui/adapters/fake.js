@@ -137,7 +137,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     },
     // Your message is stored at once; the agent answers a moment later (canned replies, or a handoff to the agent
     // named with @). The brain streams the same rows as `changed` events.
-    'chat.send': ({ agent, text }) => {
+    'chat.send': ({ agent, text, via = 'workspace' }) => {
       const a = table('agent').find((x) => x.id === agent) || fail('not_found', `No agent ${agent}`);
       const t = now();
       const msg = insert('message', { agent, who: 'me', t, text }, 'you');
@@ -147,19 +147,30 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
         const run = insert('run', { name: `${target.name} · Handoff`, agent: target.name, status: 'running', pct: 4, note: task.slice(0, 60) || 'Working on your request', sandbox: 'Strands Box', done: `${target.name} finished: result posted in its DM`, speed: 10 }, 'agent');
         handoffs.set(run.id, { target: target.id, source: agent });
         insert('message', { agent, who: agent, t, text: '', card: { agent: target.id, lane: run.id, title: task || 'Task', go: 'chat' } }, 'agent');
+        emit('voice.state', { state: 'thinking', runId: run.id, agent: target.id, via });
         return { runId: run.id, id: msg.id };
       }
       const runId = `run_${uid()}`;
+      emit('voice.state', { state: 'thinking', runId, agent, via });
       const response = reply(a, text);
       const pieces = response.text.match(/.{1,24}(?:\s|$)/g) || [response.text];
       pieces.forEach((piece, index) => setTimeout(() => emit('run', {
-        runId, agent, thread: agent, kind: 'progress', data: { text: pieces.slice(0, index + 1).join('') },
+        runId, agent, thread: agent, via, kind: 'progress', data: { text: pieces.slice(0, index + 1).join('') },
       }), 100 + index * 90));
       setTimeout(() => {
         insert('message', { agent, who: agent, t, ...response }, 'agent');
-        emit('run', { runId, agent, thread: agent, kind: 'result', data: { text: response.text } });
+        emit('run', { runId, agent, thread: agent, via, kind: 'result', data: { text: response.text } });
+        emit('voice.state', { state: via === 'voice' ? 'speaking' : 'idle', runId, agent, via, text: response.text });
       }, 1100);
       return { runId, id: msg.id };
+    },
+    'chat.voice_state': ({ state, ...rest }) => {
+      if (!['listening', 'thinking', 'executing', 'speaking', 'idle'].includes(state)) {
+        fail('bad_args', 'state must be listening, thinking, executing, speaking, or idle');
+      }
+      const payload = { state, ...rest };
+      emit('voice.state', payload);
+      return payload;
     },
     'chat.mention': ({ agent, target, text }) => {
       const selected = table('agent').find((item) => item.id === target) || fail('not_found', `No agent ${target}`);

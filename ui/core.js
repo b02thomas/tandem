@@ -197,6 +197,13 @@ J.watchRuns = () => {
     if (['failed', 'cancelled'].includes(data?.status)) return;
     fn();
   });
+  J.voiceState = 'idle';
+  on('voice.state', (ev) => {
+    if (!ev || typeof ev.state !== 'string') return;
+    J.voiceState = ev.state;
+    document.documentElement.dataset.voiceState = ev.state;
+    if (J.S.page === 'chat') renderHead();
+  });
   on('notify', (n) => J.banner(n));
   let shown = '';
   watch((entity) => {

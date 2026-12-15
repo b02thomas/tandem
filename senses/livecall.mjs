@@ -49,7 +49,7 @@ const frameLevel = (data) => {
  * the tools and what they returned), for the memory pass Classic runs when a conversation ends; only when he said
  * enough (MIN_LEARN_CHARS), and never when the app quits.
  */
-export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now }) {
+export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, onTurn = () => {}, onState = () => {}, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now }) {
   let brain = null, call = 0, capturing = false, opening = false;
   let ready = false, pending = []; // ready: the call is up; pending: crops waiting for it
   let turn = null; // her reply on screen: { shown, speech }
@@ -63,6 +63,13 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
   // The call's words, for the memory pass at hang-up. A caption is the whole turn so far; kept: how much of it is in
   // messages already (a tool call keeps his words up to it, so his turn comes before the tool it led to).
   let messages = [], words = { user: { text: '', kept: 0 }, jarvis: { text: '', kept: 0 } };
+  let turnPair = { user: '', assistant: '' };
+  const flushTurnPair = () => {
+    const user = turnPair.user.trim(), assistant = turnPair.assistant.trim();
+    turnPair = { user: '', assistant: '' };
+    if (!user && !assistant) return;
+    try { Promise.resolve(onTurn({ user, assistant })).catch((err) => console.error('[live] onTurn', err?.message)); } catch (err) { console.error('[live] onTurn', err?.message); }
+  };
   const keep = (who) => {
     const w = words[who], t = w.text.slice(w.kept).trim();
     w.kept = w.text.length;
@@ -92,6 +99,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     turn = null;
   };
   const closed = () => {
+    flushTurnPair();
     flushDraws();
     ready = false; pending = [];
     capture(false);
@@ -99,6 +107,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     endTurn();
     speechId = null;
     ui({ kind: 'live', state: 'closed' });
+    try { onState('idle'); } catch {}
   };
 
   function onEvent(me, e) {
@@ -113,6 +122,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
         if (e.state !== 'connecting') { ready = true; for (const [d, m] of pending.splice(0)) brain?.pushImage(d, m); }
         if (e.state === 'listening') { capture(true); flushDraws(); if (turn && !speechId) endTurn(); }
         if (e.state !== 'speaking') ui({ kind: 'live', state: e.state, hint: e.state === 'listening' ? `Live · Listening… ${typeof hangUpHint === 'function' ? hangUpHint() : hangUpHint}`.trim() : undefined });
+        if (e.state === 'listening' || e.state === 'thinking' || e.state === 'speaking') { try { onState(e.state); } catch {} }
         return;
       case 'audio':
         stats.voice++;
@@ -137,6 +147,8 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
         return;
       case 'caption':
         words[e.who === 'user' ? 'user' : 'jarvis'].text = e.text;
+        if (e.who === 'user') turnPair.user = e.text;
+        else turnPair.assistant = e.text;
         if (e.done) turnDone(e.who === 'user' ? 'user' : 'jarvis');
         if (e.who === 'user') stats.heard = Math.max(stats.heard, e.text.length);
         if (e.who === 'user') { if (!e.done) ui({ kind: 'live', heard: e.text }); return; }
@@ -145,13 +157,14 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
           ui({ kind: 'agent', e: { type: 'text', text: e.text.slice(turn.shown.length) } });
           turn.shown = e.text;
         }
-        if (e.done) endTurn();
+        if (e.done) { endTurn(); flushTurnPair(); }
         return;
       case 'tool':
         log('tool', toolLog({ turn: request, id: e.id, name: e.name, args: e.args }));
         keepAll();
         messages.push({ role: 'assistant', content: [{ type: 'tool_call', name: e.name, args: e.args }] });
         startTurn();
+        try { onState('executing', { tool: e.name }); } catch {}
         ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim(e.name) } });
         return;
       case 'toolEnd':

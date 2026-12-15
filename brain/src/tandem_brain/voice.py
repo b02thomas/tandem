@@ -1,0 +1,256 @@
+"""Voice <-> Brain protocol (Phase 2 CONTRACTS §12): context, tool bridge, turn history, and state sync."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from datetime import datetime
+import inspect
+import json
+from pathlib import Path
+import re
+from typing import Any
+import uuid
+
+from tandem_brain.cards import TOOL_SCHEMA as CARDS_TOOL_SCHEMA
+from tandem_brain.errors import CommandError
+from tandem_brain.memory import TOOL_SCHEMAS as MEMORY_TOOL_SCHEMAS
+from tandem_brain.workspace.onboarding import load_profile
+
+VOICE_STATES = frozenset({"listening", "thinking", "executing", "speaking", "idle"})
+
+DELEGATE_SCHEMA: dict[str, Any] = {
+    "name": "tandem.delegate",
+    "description": (
+        "Delegate a multi-step, project-scoped, or complex request to a Tandem workspace agent "
+        "(default 'main') running on the configured main model (Claude, ChatGPT, or Ollama)."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "task": {"type": "string", "description": "Clear instruction for the Tandem workspace agent."},
+            "agent": {"type": "string", "description": "Target workspace agent id (defaults to 'main')."},
+        },
+        "required": ["task"],
+        "additionalProperties": False,
+    },
+}
+
+
+def _safe_alias(name: str) -> str:
+    """Gemini Live function declarations require [A-Za-z_][A-Za-z0-9_.-]*; expose both canonical and underscore names."""
+    return re.sub(r"[^A-Za-z0-9_]", "_", name)
+
+
+def _read_optional(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+class VoiceBridge:
+    """Bridges Gemini Live and local Parakeet STT voice turns directly into the Tandem main agent."""
+
+    def __init__(
+        self,
+        home: str | Path,
+        *,
+        store: Any,
+        chat: Any,
+        harness: Any,
+        memory: Any = None,
+        tool_schemas: Sequence[dict[str, Any]] = (),
+        tool_functions: Sequence[Callable[..., Any]] = (),
+        publish_event: Callable[[str, dict[str, Any]], None] | None = None,
+    ):
+        self.home = Path(home).expanduser().resolve()
+        self.store = store
+        self.chat = chat
+        self.harness = harness
+        self.memory = memory
+        self.publish_event = publish_event or (lambda _ev, _data: None)
+        self._state: str = "idle"
+
+        all_schemas = [*tool_schemas, CARDS_TOOL_SCHEMA, *MEMORY_TOOL_SCHEMAS, DELEGATE_SCHEMA]
+        self._schemas: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for schema in all_schemas:
+            name = schema.get("name")
+            if isinstance(name, str) and name not in seen:
+                seen.add(name)
+                self._schemas.append(schema)
+
+        self._tools: dict[str, Callable[..., Any]] = {}
+        for fn in tool_functions:
+            raw_name = getattr(fn, "__name__", "")
+            if not raw_name:
+                continue
+            self._tools[raw_name] = fn
+            self._tools[_safe_alias(raw_name)] = fn
+            # Support dotted names for MCP/Brain tools whose Python function uses underscores (e.g. prepare_card -> cards.prepare).
+            if raw_name == "prepare_card":
+                self._tools["cards.prepare"] = fn
+                self._tools["cards_prepare"] = fn
+            elif raw_name == "memory_note":
+                self._tools["memory.note"] = fn
+            elif raw_name == "memory_recall":
+                self._tools["memory.recall"] = fn
+
+    def set_state(self, state: str, **extra: Any) -> dict[str, Any]:
+        norm = str(state or "").strip().lower()
+        if norm not in VOICE_STATES:
+            raise CommandError("bad_args", f"voice state must be one of {sorted(VOICE_STATES)}")
+        self._state = norm
+        payload = {"state": norm, **{k: v for k, v in extra.items() if v is not None}}
+        self.publish_event("voice.state", payload)
+        return payload
+
+    def context(self, active_page: str | None = None) -> dict[str, Any]:
+        profile = load_profile(self.home, self.store)
+        sections: list[str] = [
+            f"# Tandem Assistant ({profile['workspaceTitle']})",
+            f"Owner: {profile['name']}"
+            + (f" · Projects folder: {profile['secondBrainRoot']}" if profile.get("secondBrainRoot") else ""),
+        ]
+        if active_page and str(active_page).strip():
+            sections.append(f"Active workspace page: {str(active_page).strip()}")
+
+        for label, rel in (
+            ("Workspace Rules (AGENTS.md)", Path("AGENTS.md")),
+            ("Owner Profile (_config/owner.md)", Path("_config") / "owner.md"),
+            ("Voice & Tone (_config/voice.md)", Path("_config") / "voice.md"),
+            ("Memory Rules (Memory/AGENTS.md)", Path("Memory") / "AGENTS.md"),
+        ):
+            content = _read_optional(self.home / rel)
+            if content:
+                sections.append(f"## {label}\n{content}")
+
+        if self.memory is not None:
+            recent = _read_optional(self.home / "Memory" / "buffer.md")
+            if recent:
+                tail = "\n".join(recent.splitlines()[-30:]).strip()
+                if tail:
+                    sections.append(f"## Recent Memory Buffer\n{tail}")
+
+        exported_tools = [
+            {
+                "name": _safe_alias(schema["name"]),
+                "canonicalName": schema["name"],
+                "description": schema.get("description", ""),
+                "inputSchema": schema.get("inputSchema", {"type": "object", "properties": {}}),
+            }
+            for schema in self._schemas
+        ]
+        return {
+            "system": "\n\n".join(sections),
+            "profile": profile,
+            "tools": exported_tools,
+        }
+
+    async def execute_tool(self, name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
+        if not isinstance(name, str) or not name.strip():
+            raise CommandError("bad_args", "tool name must be a non-empty string")
+        if args is not None and not isinstance(args, dict):
+            raise CommandError("bad_args", "tool args must be an object")
+        clean_name = name.strip()
+        call_args = dict(args or {})
+
+        if clean_name in {"tandem.delegate", "tandem_delegate"}:
+            return await self._delegate(call_args)
+
+        fn = self._tools.get(clean_name) or self._tools.get(_safe_alias(clean_name))
+        if fn is None:
+            raise CommandError("unknown_tool", f"Unknown voice tool {clean_name}")
+
+        self.set_state("executing", tool=clean_name, via="gemini-live")
+        try:
+            res = fn(**call_args)
+            if inspect.isawaitable(res):
+                res = await res
+            text = res if isinstance(res, str) else json.dumps(res, ensure_ascii=False)
+            return {"ok": True, "tool": clean_name, "result": res, "output": text}
+        finally:
+            self.set_state("thinking", via="gemini-live")
+
+    async def _delegate(self, args: dict[str, Any]) -> dict[str, Any]:
+        task = args.get("task")
+        if not isinstance(task, str) or not task.strip():
+            raise CommandError("bad_args", "tandem.delegate requires a non-empty task")
+        target = str(args.get("agent") or "main").strip() or "main"
+        self.set_state("executing", tool="tandem.delegate", agent=target, via="gemini-live")
+        outcome = await self.chat_turn(agent=target, text=task.strip(), via="voice")
+        return {
+            "ok": outcome["ok"],
+            "tool": "tandem.delegate",
+            "runId": outcome["runId"],
+            "status": outcome["status"],
+            "waitingApproval": outcome["waitingApproval"],
+            "output": outcome["text"],
+        }
+
+    async def chat_turn(self, *, agent: str = "main", text: str, via: str = "voice") -> dict[str, Any]:
+        started = await self.chat.send({"agent": agent, "text": text, "via": via})
+        run_id = started["runId"]
+        run = self.harness.runs.get(run_id)
+        if run is not None and run._task is not None:
+            await run._task
+        state = getattr(run, "state", "done")
+        last = getattr(run, "last_result", None)
+        waiting = state == "waiting"
+        if waiting:
+            reply_text = "Ich habe dafür eine Freigabe-Karte (Approval-Card) in Tandem vorbereitet."
+        elif isinstance(last, dict):
+            if last.get("status") == "failed":
+                state = "failed"
+                reply_text = str(last.get("error") or "Run failed")
+            elif last.get("status") == "cancelled":
+                state = "cancelled"
+                reply_text = "Run cancelled"
+            else:
+                reply_text = str(last.get("text") or "")
+        else:
+            row = next(iter(self.store.read({"entity": "run", "id": run_id})), None)
+            reply_text = str((row or {}).get("note") or "")
+        return {
+            "ok": state in {"done", "waiting"},
+            "runId": run_id,
+            "status": state,
+            "text": reply_text,
+            "waitingApproval": waiting,
+        }
+
+    def record_turn(self, *, user: str, assistant: str, via: str = "gemini-live") -> dict[str, Any]:
+        user_text = str(user or "").strip()
+        assistant_text = str(assistant or "").strip()
+        if not user_text and not assistant_text:
+            raise CommandError("bad_args", "voice turn requires user or assistant text")
+        now = datetime.now().astimezone().strftime("%H:%M")
+        inserted: list[str] = []
+        if user_text:
+            uid = "msg_" + uuid.uuid4().hex
+            self.store.apply(
+                {
+                    "entity": "message",
+                    "op": "insert",
+                    "data": {"id": uid, "agent": "main", "who": "me", "t": now, "text": user_text},
+                },
+                by="you",
+            )
+            inserted.append(uid)
+        if assistant_text:
+            aid = "msg_" + uuid.uuid4().hex
+            self.store.apply(
+                {
+                    "entity": "message",
+                    "op": "insert",
+                    "data": {"id": aid, "agent": "main", "who": "main", "t": now, "text": assistant_text},
+                },
+                by="agent",
+            )
+            inserted.append(aid)
+        memory_id = None
+        if self.memory is not None and user_text and assistant_text:
+            summary = f"Voice ({via}) — User: {user_text[:400]} | Tandem: {assistant_text[:500]}"
+            memory_id = self.memory.note(summary, f"voice:{via}")
+        self.set_state("idle", via=via)
+        return {"ok": True, "messages": inserted, "memoryId": memory_id}

@@ -122,11 +122,13 @@ pub(crate) fn show(app: &AppHandle) {
         crate::activate_window(app, WORKSPACE_LABEL);
         return;
     }
-    let url = crate::data_base()
+    let pending = crate::data_base()
         .map(|base| crate::data_root(&base))
-        .filter(|root| onboarding_pending(root))
-        .map(|_| "workspace/onboarding/index.html")
-        .unwrap_or("workspace/index.html");
+        .is_some_and(|root| onboarding_pending(&root));
+    if pending {
+        crate::set_onboarding_active(app, true);
+    }
+    let url = if pending { "workspace/onboarding/index.html" } else { "workspace/index.html" };
     let mut b = WebviewWindowBuilder::new(app, WORKSPACE_LABEL, WebviewUrl::App(url.into()))
         .title("Tandem")
         .inner_size(1440.0, 900.0)

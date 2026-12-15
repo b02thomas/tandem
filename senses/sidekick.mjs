@@ -76,7 +76,7 @@ import { aboutJarvis } from './about.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
 import { brainMcpRoutes } from './brainmcp.mjs';
-import { createLiveBrain } from './livebrain.mjs';
+import { createLiveBrain, createTandemLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
 import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, createBrainLocationCache, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
@@ -1563,6 +1563,13 @@ const liveSystem = () => { const l = livePrompt('', { live: true }); return `${s
 const liveCall = createLiveCall({
   makeBrain: async (emit) => {
     const [key] = await voiceKey('gemini').catch(() => [null]);
+    if (BRAIN_CLIENT) {
+      try {
+        return await createTandemLiveBrain({ brainClient: BRAIN_CLIENT, localTools: tools, emit, key, model: config.liveModel || DEFAULT_LIVE_MODEL, voice: liveVoiceOf(config, geminiVoice()), speechLang: speechLangId });
+      } catch (e) {
+        console.error('[live] brain context unavailable, falling back:', e?.message);
+      }
+    }
     return createLiveBrain({ emit, key, model: config.liveModel || DEFAULT_LIVE_MODEL, voice: liveVoiceOf(config, geminiVoice()), tools, system: liveSystem, speechLang: speechLangId });
   },
   ui, send, ask, anim: (name) => anim(name),
@@ -1571,6 +1578,8 @@ const liveCall = createLiveCall({
   newTurn: startRequest,
   log: logLine,
   inkStarted: (id, seg) => ink.started(id, seg),
+  onTurn: ({ user, assistant }) => BRAIN_CLIENT?.voiceTurn({ user, assistant, via: 'gemini-live' }).catch((e) => console.error('[live] voiceTurn', e?.message)),
+  onState: (state, extra = {}) => BRAIN_CLIENT?.voiceState({ state, via: 'gemini-live', ...extra }).catch(() => {}),
   // A hung-up call gets the memory pass a Classic conversation gets when it ends (logged as memory, why live_<how>).
   onEnd: (messages, why) => memoryPass({ id: 'live', messages }, `live_${why}`),
 });
@@ -2559,7 +2568,15 @@ const PRIVACY = { microphone: 'Privacy_Microphone', speech: 'Privacy_SpeechRecog
 let mics = { list: [], auto: '' };
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
 function onVoice(m) {
-  if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
+  if (m.type === 'voice_state') {
+    voiceBusy = m.state === 'listening' || m.state === 'processing';
+    stir();
+    if (BRAIN_CLIENT && !onboarding && !intro) {
+      if (m.state === 'listening') BRAIN_CLIENT.voiceState({ state: 'listening', via: 'voice' }).catch(() => {});
+      else if (m.state === 'processing') BRAIN_CLIENT.voiceState({ state: 'thinking', via: 'voice' }).catch(() => {});
+      else if (m.state === 'idle' && !busy) BRAIN_CLIENT.voiceState({ state: 'idle', via: 'voice' }).catch(() => {});
+    }
+  }
   if (m.type === 'voice_state' && m.state === 'listening') { interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); } // talking over it stops it
   else if (m.type === 'voice_state' && m.state === 'processing') frontSoon = { at: Date.now(), p: whereNow() };
   else if (m.type === 'voice' && m.text?.trim()) {
@@ -2917,9 +2934,42 @@ async function onHighlight(area) {
     say(problem('screen', e).text, 'concerned');
   } finally { snapping = false; fs.unlink(file).catch(() => {}); }
 }
+async function runBrainVoiceTurn(text) {
+  busy = true;
+  holdWake(true);
+  try {
+    const res = await BRAIN_CLIENT.voiceChat({ agent: 'main', text, via: 'voice' });
+    const answer = String(res?.text || '').trim();
+    if (answer && VOICE_ON()) {
+      const voice = speech.start();
+      turnVoice = voice;
+      const spoken = new SpeechText((t) => voice.say(t), speech.localOpts?.());
+      spoken.push(answer);
+      spoken.end();
+      voice.end();
+      if (turnVoice === voice) turnVoice = null;
+    } else {
+      await BRAIN_CLIENT.voiceState({ state: 'idle', via: 'voice' }).catch(() => {});
+    }
+  } catch (e) {
+    console.error('[voice] brain chat failed', e?.message || e);
+    await BRAIN_CLIENT.voiceState({ state: 'idle', via: 'voice' }).catch(() => {});
+    say(problem('chat', e).text, 'concerned');
+  } finally {
+    busy = false;
+    holdWake(false);
+    stir();
+  }
+}
 // Words said while the talk or highlight keys were held, maybe with an area circled with the highlight keys.
 async function onSpoken(text, area) {
-  if (!area?.file) return enqueue(text, { interrupt: true, image: takeSnap(), byVoice: true });
+  if (!area?.file) {
+    const pendingSnap = takeSnap();
+    if (BRAIN_CLIENT && !onboarding && !intro && !pendingSnap) {
+      return runBrainVoiceTurn(text);
+    }
+    return enqueue(text, { interrupt: true, image: pendingSnap, byVoice: true });
+  }
   try {
     await fitImage(area.file);
     const image = await imageBlock(area.file, 'image/png');
@@ -3088,8 +3138,8 @@ async function filesStatus(request) {
 
 let keysBefore = null;
 async function onGuide(m) {
-  if (m.type === 'ob_hello') { onboarding = true; await refreshAuth(); await voiceKeysLoaded; obState(); }
-  else if (m.type === 'ob_closed') { onboarding = false; endIntro(); stopShowcase(); if (tourPending) setTimeout(playTour, 800); }
+  if (m.type === 'ob_hello') { onboarding = true; ui({ kind: 'onboarding', open: true }); await refreshAuth(); await voiceKeysLoaded; obState(); }
+  else if (m.type === 'ob_closed') { onboarding = false; ui({ kind: 'onboarding', open: false }); endIntro(); stopShowcase(); if (tourPending) setTimeout(playTour, 800); }
   else if (m.type === 'ob_showcase') playShowcase();
   else if (m.type === 'ob_showcase_warm') warmShowcase();
   else if (m.type === 'ob_showcase_stop') stopShowcase();
@@ -3142,7 +3192,10 @@ async function onGuide(m) {
     ob({ kind: 'keys', keys: keys(), error: 'Another app already uses that shortcut. Try a different one.' });
     panelNote('Another app already uses that shortcut. Try a different one.', true);
   } else if (m.type === 'ob_done') {
+    onboarding = false;
     config.onboarded = true; config.onboardStep = 0; config.setupVersion = SETUP_VERSION; saveConfig();
+    ui({ kind: 'onboarding', open: false });
+    ui({ kind: 'greet' });
   }
 }
 
@@ -3163,7 +3216,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (m.type === 'panel_local_add' && typeof m.label === 'string' && typeof m.baseUrl === 'string') {
     addServer({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', images: m.images === true }).catch((e) => console.error('add server', e));
   } else if ((m.type === 'panel_fishkey' || m.type === 'panel_geminikey') && typeof m.key === 'string') voiceKeyLogin({ provider: m.type === 'panel_geminikey' ? 'gemini' : 'fish', given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
-  else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); }
+  else if (m.type === 'answer') { pending.get(m.id)?.(m.via === 'brain' ? null : (m.text ?? null)); pending.delete(m.id); }
   else if (m.type === 'ui_ready') {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
     ui({ kind: 'sound', on: config.sound });
@@ -3198,7 +3251,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     logLine('auto_listen', { turn: m.turn });
     send({ type: 'listen', wait: autoListenOn() ? listenSecs() : 8 });
   }
-  else if (m.type === 'reply_said') { if (!busy) { holdWake(false); saidPending = false; clearTimeout(saidCap); stir(); } }
+  else if (m.type === 'reply_said') { if (!busy) { holdWake(false); saidPending = false; clearTimeout(saidCap); stir(); BRAIN_CLIENT?.voiceState({ state: 'idle', via: 'voice' }).catch(() => {}); } }
   else if (m.type === 'listen_cancel') { autoTurn = null; send({ type: 'listen_cancel' }); } // Esc while the mic is on
   // A link clicked on the research card: web and mail links only.
   else if (m.type === 'open_link') { const v = checkLink(m.url); if (v.level === SAFE) openUrl(String(m.url)); else console.error('open_link blocked:', v.reason); }

@@ -32,6 +32,7 @@ from tandem_brain.server.run_tokens import RunTokens
 from tandem_brain.store import Store
 from tandem_brain.store.commands import store_commands
 from tandem_brain.tools.registry import create_registry
+from tandem_brain.voice import VoiceBridge
 from tandem_brain.workspace import load as load_workspace
 from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates, sync_second_brain_projects, workspace_commands
 
@@ -45,6 +46,7 @@ class BrainModules:
     harness: Any
     run_tokens: RunTokens
     chat: Any
+    voice: VoiceBridge
 
 
 def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: Senses | None = None) -> BrainModules:
@@ -130,7 +132,17 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         }}, by="agent")
 
     scheduler = Scheduler(config.home, LoopClock(), cards=cards, routes={"job": dispatch_job}, heartbeat=heartbeat, post=post_heartbeat, dream=memory.dream)
-    return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat)
+    voice = VoiceBridge(
+        config.home,
+        store=store,
+        chat=chat,
+        harness=harness_runner,
+        memory=memory,
+        tool_schemas=tool_registry.listing(),
+        tool_functions=functions,
+        publish_event=hub.publish,
+    )
+    return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat, voice)
 
 
 async def _drain_run(run: Any) -> None:
@@ -259,6 +271,7 @@ def main() -> None:
         harness=modules.harness,
         scheduler=modules.scheduler,
         memory=modules.memory,
+        voice=modules.voice,
         run_tokens=modules.run_tokens,
     )
     log.info("start port=%s home=%s", config.brain_port, config.home)

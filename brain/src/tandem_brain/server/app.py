@@ -84,6 +84,7 @@ def create_app(
     harness: Any = None,
     scheduler: Any = None,
     memory: Any = None,
+    voice: Any = None,
 ) -> ASGIApp:
     """`events`, when given, is read for the app's lifetime; each event it yields goes to every signed-in socket."""
     run_tokens = run_tokens if run_tokens is not None else RunTokens()
@@ -144,6 +145,70 @@ def create_app(
             return JSONResponse({"results": memory.recall(query, scope)})
         except CommandError as error:
             return JSONResponse({"error": str(error)}, status_code=400)
+
+    async def voice_context(request: Request) -> JSONResponse:
+        if voice is None:
+            return JSONResponse({"error": "voice bridge unavailable"}, status_code=503)
+        page = request.query_params.get("page")
+        return JSONResponse(voice.context(active_page=page))
+
+    async def voice_tool(request: Request) -> JSONResponse:
+        if voice is None:
+            return JSONResponse({"error": "voice bridge unavailable"}, status_code=503)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError
+            result = await voice.execute_tool(body.get("name", ""), body.get("args"))
+            return JSONResponse(result)
+        except (ValueError, TypeError, CommandError) as error:
+            code = 404 if isinstance(error, CommandError) and error.code == "unknown_tool" else 400
+            return JSONResponse({"ok": False, "error": str(error) or "expected {name, args}"}, status_code=code)
+
+    async def voice_turn(request: Request) -> JSONResponse:
+        if voice is None:
+            return JSONResponse({"error": "voice bridge unavailable"}, status_code=503)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError
+            result = voice.record_turn(
+                user=str(body.get("user") or ""),
+                assistant=str(body.get("assistant") or ""),
+                via=str(body.get("via") or "gemini-live"),
+            )
+            return JSONResponse(result)
+        except (ValueError, TypeError, CommandError) as error:
+            return JSONResponse({"ok": False, "error": str(error) or "expected {user, assistant}"}, status_code=400)
+
+    async def voice_chat(request: Request) -> JSONResponse:
+        if voice is None:
+            return JSONResponse({"error": "voice bridge unavailable"}, status_code=503)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError
+            result = await voice.chat_turn(
+                agent=str(body.get("agent") or "main"),
+                text=str(body.get("text") or ""),
+                via=str(body.get("via") or "voice"),
+            )
+            return JSONResponse(result)
+        except (ValueError, TypeError, CommandError) as error:
+            return JSONResponse({"ok": False, "error": str(error) or "expected {text}"}, status_code=400)
+
+    async def voice_state_endpoint(request: Request) -> JSONResponse:
+        if voice is None:
+            return JSONResponse({"error": "voice bridge unavailable"}, status_code=503)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError
+            state = str(body.get("state") or "")
+            extra = {k: v for k, v in body.items() if k != "state"}
+            return JSONResponse(voice.set_state(state, **extra))
+        except (ValueError, TypeError, CommandError) as error:
+            return JSONResponse({"ok": False, "error": str(error) or "expected {state}"}, status_code=400)
 
     async def bridge(ws: WebSocket) -> None:
         await ws.accept()
@@ -225,6 +290,11 @@ def create_app(
         Route("/workspace/snapshot", workspace_snapshot),
         Route("/memory/note", memory_note, methods=["POST"]),
         Route("/memory/recall", memory_recall),
+        Route("/voice/context", voice_context),
+        Route("/voice/tool", voice_tool, methods=["POST"]),
+        Route("/voice/turn", voice_turn, methods=["POST"]),
+        Route("/voice/chat", voice_chat, methods=["POST"]),
+        Route("/voice/state", voice_state_endpoint, methods=["POST"]),
         WebSocketRoute("/bridge", bridge),
         *mcp_routes,
     ]

@@ -38,7 +38,22 @@ static SIDEKICK_OVERLAY: Mutex<Option<String>> = Mutex::new(None);
 static ONBOARDING: AtomicBool = AtomicBool::new(false);
 
 fn onboarding_open() -> bool {
-    ONBOARDING.load(Ordering::Relaxed)
+    ONBOARDING.load(Ordering::SeqCst)
+}
+
+/// Synchronizes onboarding state across the Rust shell, desktop overlays (hides the orb while onboarding is open
+/// so two assistants never appear at once — M11 T11.4), and the senses sidecar.
+pub(crate) fn set_onboarding_active(app: &AppHandle, active: bool) {
+    let prev = ONBOARDING.swap(active, Ordering::SeqCst);
+    to_overlays(app, &json!({ "kind": "onboarding", "open": active }));
+    if prev != active {
+        to_sidecar(app, &json!({ "type": if active { "ob_hello" } else { "ob_closed" } }));
+    }
+}
+
+#[tauri::command]
+fn set_onboarding_open(app: AppHandle, open: bool) {
+    set_onboarding_active(&app, open);
 }
 const ONBOARDING_LABEL: &str = "onboarding";
 const PANEL_LABEL: &str = "panel";
@@ -330,6 +345,13 @@ fn to_sidekick_buddy(app: &AppHandle, msg: &Value) {
 
 #[tauri::command]
 fn sidecar_send(app: AppHandle, msg: Value) {
+    if let Some(kind) = msg.get("type").and_then(Value::as_str) {
+        if kind == "ob_hello" {
+            set_onboarding_active(&app, true);
+        } else if kind == "ob_done" || kind == "ob_closed" {
+            set_onboarding_active(&app, false);
+        }
+    }
     to_sidecar(&app, &msg);
 }
 
@@ -956,14 +978,13 @@ fn open_onboarding(app: &AppHandle, mode: Option<&str>) {
     }
     match b.build() {
         Ok(w) => {
-            ONBOARDING.store(true, Ordering::Relaxed);
+            set_onboarding_active(app, true);
             let app2 = app.clone();
             w.on_window_event(move |e| {
                 if let tauri::WindowEvent::Destroyed = e {
-                    ONBOARDING.store(false, Ordering::Relaxed);
+                    set_onboarding_active(&app2, false);
                     stop_perm_guide(&app2);
                     set_dock(&app2, workspace::visible(&app2));
-                    to_sidecar(&app2, &json!({ "type": "ob_closed" }));
                 }
             });
             activate_app(app);
@@ -1997,7 +2018,7 @@ fn main() {
         .manage(HighlightChord(Mutex::new(vec!["control".into(), "command".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide])
+        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_onboarding_open, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide])
         .on_menu_event(|app, e| match e.id.as_ref() {
             "quit" => app.exit(0),
             "restart" => spawn_sidecar(app),

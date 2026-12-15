@@ -377,6 +377,7 @@ $('#next').onclick = async () => {
     if (S.step === STEPS.length - 1) {
       await request('onboarding.finish', { name: S.name.trim() });
       await native('sidecar_send', { msg: { type: 'ob_done' } });
+      await native('set_onboarding_open', { open: false });
       location.href = '../index.html';
       return;
     }
@@ -410,4 +411,5 @@ const q = new URLSearchParams(location.search);
 if (q.get('name')) S.name = q.get('name');
 if (saved.step > 2) await loadIntegrationState().catch(e => showError(e.message));
 setApp('Tandem'); S.step = Math.min(STEPS.length - 1, +(q.get('step') ?? saved.step ?? 0)); S.seen = Math.max(S.step, saved.seen || 0); render(1);
+native('set_onboarding_open', { open: true }).catch(() => {});
 window.addEventListener('resize', () => placePills(false));
