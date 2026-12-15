@@ -458,8 +458,8 @@ $('#next').onclick = async () => {
     }
     if (S.step === STEPS.length - 1) {
       await request('onboarding.finish', { name: S.name.trim() });
-      await native('sidecar_send', { msg: { type: 'ob_done' } });
-      await native('set_onboarding_open', { open: false });
+      await native('sidecar_send', { msg: { type: 'ob_done' } }).catch(() => {});
+      await native('set_onboarding_open', { open: false }).catch(() => {});
       location.href = '../index.html';
       return;
     }

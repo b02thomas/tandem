@@ -98,15 +98,16 @@ try {
     if (!bundled) {
       await page.goto(url + 'apps');
       await page.click('.page-h [data-dlg="connect"]');
-      await expect(page.locator('#dlg')).toContainText('Gmail sign-in is unavailable');
-      await page.click('[data-act="dlg-ok"]');
+      await expect(page.locator('#dlg')).toContainText('Composio (BYOK)');
+      await expect(page.locator('#dlg')).toContainText('Outlook');
+      await page.click('[data-act="dlg-x"]');
       await page.evaluate(async () => {
         const { apply } = await import('/brain.js');
         await apply({ entity: 'connection', op: 'insert', data: { id: 'gmail', access: 'read',
           accts: [{ n: 'Work', d: 'Fixture', on: true, connectedAccountId: 'ca_work' }] } });
       });
       await page.reload();
-      await page.click('[data-act="gmail-sync"]');
+      await page.click('[data-act="conn-sync"]');
       await expect(page.getByText('Gmail synced', { exact: true })).toBeVisible();
       await page.goto(url + 'inbox');
       await page.click('[data-act="ib-tab"][data-v="all"]');
