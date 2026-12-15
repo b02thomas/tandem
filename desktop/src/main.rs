@@ -1860,7 +1860,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
                 to_panel(app, m);
             }
         }
-        Some("panel_show") => show_panel(app, None, false),
+        Some("panel_show") => workspace::show(app),
         Some("diagnostics") => {
             let app = app.clone();
             thread::spawn(move || to_sidecar(&app, &diagnostics(&app)));
@@ -1992,15 +1992,10 @@ fn cli_action(args: &[String]) -> Option<&'static str> {
 fn second_launch(app: &AppHandle, args: &[String]) {
     match cli_action(args) {
         Some("summon") => to_overlays(app, &json!({ "kind": "summon" })),
-        Some("panel") => show_panel(app, None, false),
+        Some("panel") | Some("workspace") => workspace::show(app),
         // The sidecar's to do: it knows whether voice is on and ready, and owns the ask bubble and the list.
         Some(action) => to_sidecar(app, &json!({ "type": "cli", "action": action })),
-        None if cfg!(target_os = "linux") => show_panel(app, None, false),
-        None if cfg!(windows) => {
-            to_overlays(app, &json!({ "kind": "summon" }));
-            show_panel(app, None, false);
-        }
-        None => to_overlays(app, &json!({ "kind": "summon" })),
+        None => workspace::show(app),
     }
 }
 
@@ -2046,8 +2041,8 @@ fn main() {
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, e| {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = e {
-                        show_panel(tray.app_handle(), Some(rect), true);
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                        workspace::toggle(tray.app_handle());
                     }
                 });
             #[cfg(target_os = "macos")]
@@ -2081,6 +2076,7 @@ fn main() {
             fullscreen::watch(app.handle().clone());
             spawn_sidecar(app.handle());
             supervisor::spawn_brain(app.handle());
+            workspace::show(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())

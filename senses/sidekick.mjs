@@ -2382,7 +2382,7 @@ function menu() {
   const items = [
     { id: 'status', label: status, enabled: false },
     { sep: true },
-    { id: 'panel', label: 'Open Panel…' },
+    { id: 'panel', label: 'Open Tandem Workspace' },
     { id: 'show', label: `Show ${lookName()}`, ...(HOTKEYS_OK ? { accel: keys().summon } : {}) },
     { id: 'ask', label: `Ask ${lookName()}…`, enabled: !busy },
     ...(SNAP_OK ? [{ id: 'snap', label: 'Ask About an Area…', accel: keys().snap }] : []),
