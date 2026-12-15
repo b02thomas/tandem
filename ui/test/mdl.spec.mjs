@@ -33,7 +33,9 @@ test('settings: models and sign-ins', async ({ page }) => {
     await p.click('[data-act="mdl-in"][data-v="chatgpt"]');
     await expect(p.locator('[data-act="mdl-cancel"]')).toBeVisible();
     await expect(p.locator('[data-act="mdl-code"]')).toHaveCount(0);
-    await p.click('[data-act="mdl-cancel"]');
+    // The real sign-in opens a separate browser window that never covers this button; the fake shows it in-page after
+    // 650 ms, so under load it can sit on top. Click the button itself: cancelling must also close that browser.
+    await p.locator('[data-act="mdl-cancel"]').dispatchEvent('click');
     await expect(p.locator('[data-act="mdl-in"][data-v="chatgpt"]')).toBeVisible();
     await p.waitForTimeout(900); // the cancelled sign-in must not open a browser window afterwards
     await expect(p.locator('.m-browser')).toHaveCount(0);

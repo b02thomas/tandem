@@ -276,7 +276,8 @@ function foldSteps(box, key, play) {
   setTimeout(() => { if (!box.isConnected) return; const h = box.offsetHeight; sum(); A(box, [{ height: h + 'px', opacity: .7 }, { height: box.offsetHeight + 'px', opacity: 1 }], { duration: 260, easing: OUT }); }, steps.length * 220 + 700);
 }
 function streamWords(el) {
-  if (RM()) return 0; let i = 0;
+  // A message may carry only a card (briefing, video) and no text block: nothing to stream then.
+  if (RM() || !el) return 0; let i = 0;
   const walk = (node) => { [...node.childNodes].forEach((c) => { if (c.nodeType === 3) { const frag = document.createDocumentFragment(); c.textContent.split(/(\s+)/).forEach((w) => { if (!w) return; if (/^\s+$/.test(w)) { frag.append(w); return; } const s = document.createElement('span'); s.className = 'm-w'; s.style.animationDelay = (i++ * 45) + 'ms'; s.textContent = w; frag.append(s); }); c.replaceWith(frag); } else if (c.nodeType === 1) { c.classList.add('m-w'); c.style.animationDelay = (i++ * 45) + 'ms'; } }); };
   walk(el); return i * 45 + 180;
 }
