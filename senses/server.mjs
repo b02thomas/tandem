@@ -41,20 +41,44 @@ function readBody(req) {
   });
 }
 
+/** Finds the handler for `method path`: an exact route first, else one whose `:name` segments capture the path's
+ * segments (same count, same literal segments). Returns `{ handler, params }` or null. */
+export function matchRoute(routes, method, pathname) {
+  const exact = routes[`${method} ${pathname}`];
+  if (exact) return { handler: exact, params: {} };
+  const parts = pathname.split('/');
+  for (const [key, handler] of Object.entries(routes)) {
+    const space = key.indexOf(' ');
+    if (key.slice(0, space) !== method || !key.includes('/:')) continue;
+    const pattern = key.slice(space + 1).split('/');
+    if (pattern.length !== parts.length) continue;
+    const params = {};
+    const ok = pattern.every((seg, i) => {
+      if (!seg.startsWith(':')) return seg === parts[i];
+      if (!parts[i]) return false;
+      try { params[seg.slice(1)] = decodeURIComponent(parts[i]); } catch { return false; }
+      return true;
+    });
+    if (ok) return { handler, params };
+  }
+  return null;
+}
+
 export function createServer({ token, routes, log = () => {} }) {
   if (!token) throw new Error('senses server: no token');
   return http.createServer(async (req, res) => {
     if (!tokenOk(req.headers.authorization, token)) return sendJson(res, 401, { error: { code: 'unauthorized', message: 'Unauthorized' } });
     const url = new URL(req.url, 'http://127.0.0.1');
-    const handler = routes[`${req.method} ${url.pathname}`];
-    if (!handler) return sendJson(res, 404, { error: { code: 'not_found', message: `No ${req.method} ${url.pathname}` } });
+    const match = matchRoute(routes, req.method, url.pathname);
+    if (!match) return sendJson(res, 404, { error: { code: 'not_found', message: `No ${req.method} ${url.pathname}` } });
+    const { handler, params } = match;
     try {
       const text = req.method === 'GET' || req.method === 'HEAD' ? '' : await readBody(req);
       let body = null;
       if (text) {
         try { body = JSON.parse(text); } catch { throw new HttpError(400, 'bad_json', 'The body is not JSON'); }
       }
-      const out = await handler(req, { body, url, res });
+      const out = await handler(req, { body, url, res, params, query: url.searchParams });
       if (out !== undefined && !res.headersSent) sendJson(res, 200, out);
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
