@@ -41,8 +41,8 @@ svg { flex-shrink:0; }
 .win { position:fixed; inset:0; display:flex; flex-direction:column; background:var(--bg); z-index:10; transform-origin:50% 100%;
   transition:transform .42s cubic-bezier(.2,.8,.2,1), opacity .32s ease, border-radius .3s, filter .3s; }
 .win.closed { transform:scale(.86) translateY(60px); opacity:0; pointer-events:none; border-radius:16px; filter:blur(2px); }
-.top { height:44px; background:var(--surface); box-shadow:0 1px 0 var(--line2); position:relative; z-index:5; display:flex; align-items:center; gap:12px; padding:0 12px 0 14px; flex-shrink:0; }
-.in-app #desktop { display:none; } .in-app .lights { visibility:hidden; }
+.top { height:44px; background:var(--surface); box-shadow:0 1px 0 var(--line2); position:relative; z-index:5; display:flex; align-items:center; gap:12px; padding:0 12px 0 14px; flex-shrink:0; -webkit-user-select:none; user-select:none; }
+.in-app #desktop { display:none; } .in-app .lights { width:68px; visibility:hidden; pointer-events:none; }
 .lights { display:flex; gap:8px; } .lights button { width:12px; height:12px; border-radius:50%; position:relative; }
 .lights .r{background:#FF5F57}.lights .y{background:#FEBC2E}.lights .g{background:#28C840}
 .lights:hover button:after { content:attr(data-g); position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:9px; font-weight:700; color:rgba(0,0,0,.55); }

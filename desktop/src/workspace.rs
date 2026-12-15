@@ -139,7 +139,10 @@ pub(crate) fn show(app: &AppHandle) {
         .background_color(tauri::window::Color(11, 12, 15, 255));
     #[cfg(target_os = "macos")]
     {
-        b = b.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+        b = b
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .traffic_light_position(LogicalPosition::new(16.0, 28.0));
     }
     let w = match b.build() {
         Ok(w) => w,

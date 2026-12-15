@@ -230,9 +230,19 @@ J.refresh = () => { renderRail(); renderSide(); renderHead(); J.renderStage(true
 
 function renderTop() {
   const unread = J.notifs.filter((n) => !n.read).length;
-  $('#top').innerHTML = `
+  const top = $('#top');
+  top.setAttribute('data-tauri-drag-region', '');
+  if (!top.dataset.dragWired) {
+    top.dataset.dragWired = '1';
+    top.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || e.detail !== 1) return;
+      if (e.target.closest('button, input, textarea, select, a, [data-act]')) return;
+      window.__TAURI__?.core?.invoke?.('drag_window')?.catch?.(() => {});
+    });
+  }
+  top.innerHTML = `
     <div class="lights"><button class="r" data-act="close-win" data-g="×" title="Close window (orb stays on your desktop)"></button><button class="y" data-act="close-win" data-g="–" title="Minimize"></button><button class="g" data-act="toggle-full" data-g="+" title="Zoom"></button></div>
-    <div class="top-title"><b>Tandem</b> · Workspace</div>
+    <div class="top-title" data-tauri-drag-region><b>Tandem</b> · Workspace</div>
     <button class="search" data-act="palette">${J.ic('search', 14)}<span class="sp">Search, jump or run a command…</span><span class="kbd">⌘K</span></button>
     <button class="ib" data-act="notif" title="Notifications">${J.ic('bell', 16)}${unread ? `<span class="pip">${unread}</span>` : ''}</button>
     <button class="ib ${J.S.rightOff ? '' : 'on'}" data-act="toggle-right" title="Toggle Parallel Subagent pane">${J.ic('pright', 16)}</button>`;
