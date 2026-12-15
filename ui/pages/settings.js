@@ -1,9 +1,18 @@
-// Settings: saved preferences (CONTRACTS settings.*) and the keyboard-shortcut sheet.
+// Settings: saved preferences (CONTRACTS settings.*, §11 hotkeys) and the keyboard-shortcut sheet.
 import { J } from '../core.js';
+import { formatHotkey, normalizeHotkeys } from '../preferences.js';
 
 const { ic, esc } = J;
 
-J.dlg('__keys', { page: 'settings', title: 'Keyboard shortcuts', sub: 'Global shortcuts work even when the workspace is closed.', tool: '', ok_label: 'Close', fields: () => [{ type: 'html', html: () => `<table class="tbl">${[['⌃⌥ (hold)', 'Talk to Tandem'], ['⌥⌘', 'Type to Tandem'], ['⌃⌥J', 'Open / hide workspace'], ['⌘K', 'Search, jump or run a command'], ['⌘/', 'This list'], ['⇧⌘P', 'Pause / resume all agents'], ['H', 'Hop field on the open event'], ['Esc', 'Close dialog or drawer']].map(([k, d]) => `<tr><td style="width:130px"><span class="kbd">${k}</span></td><td>${d}</td></tr>`).join('')}</table>` }], ok() {} });
+const TALK_PRESETS = [['control,option', '⌃⌥'], ['option,command', '⌥⌘'], ['control,shift', '⌃⇧']];
+const TYPE_PRESETS = [['option,shift', '⌥⇧'], ['option,command', '⌥⌘'], ['control,shift', '⌃⇧']];
+const AREA_PRESETS = [['control,command', '⌃⌘ + Drag'], ['control,option', '⌃⌥ + Drag'], ['option,shift', '⌥⇧ + Drag']];
+const WS_PRESETS = [['Control+Alt+KeyJ', '⌃⌥J'], ['Control+Alt+KeyT', '⌃⌥T'], ['Alt+Command+KeyJ', '⌥⌘J']];
+
+J.dlg('__keys', { page: 'settings', title: 'Keyboard shortcuts', sub: 'Global shortcuts work even when the workspace is closed.', tool: '', ok_label: 'Close', fields: () => [{ type: 'html', html: () => {
+  const hk = normalizeHotkeys(J.S.hotkeys);
+  return `<table class="tbl">${[[`${formatHotkey(hk.talk)} (hold)`, 'Talk to Tandem'], [formatHotkey(hk.type), 'Type to Tandem'], [formatHotkey(hk.area, { drag: true }), 'Ask about a screen area'], [formatHotkey(hk.workspace), 'Open / hide workspace'], ['⌘K', 'Search, jump or run a command'], ['⌘/', 'This list'], ['⇧⌘P', 'Pause / resume all agents'], ['H', 'Hop field on the open event'], ['Esc', 'Close dialog or drawer']].map(([k, d]) => `<tr><td style="width:140px"><span class="kbd">${esc(k)}</span></td><td>${esc(d)}</td></tr>`).join('')}</table>`;
+} }], ok() {} });
 
 /* =================== SETTINGS =================== */
 const ST = { tab: 'appearance' };
@@ -36,9 +45,19 @@ function settingsBody() {
     return `<div class="lbl" style="margin-bottom:10px">Chat style</div><div class="grid g2" style="margin-bottom:20px">${[['slack', 'Slack', 'Avatars, names, flat rows'], ['grok', 'Grok', 'Centered column, your messages as pills'], ['bubbles', 'Bubbles', 'Messenger bubbles, left and right'], ['compact', 'Compact', 'Dense log, tiny avatars']].map(([k, l, d]) => `<button class="style-card ${S.chat === k ? 'on' : ''}" data-act="chat-style" data-v="${k}"><div class="chatprev"><div class="msgs" data-chat="${k}">${sample.map(J.msgHtml).join('')}</div></div><div class="row"><b style="font-size:12.5px" class="sp">${l}</b>${S.chat === k ? ic('check', 14, 2.4) : ''}</div><span class="tiny muted">${d}</span></button>`).join('')}</div>
       <div class="lbl" style="margin-bottom:10px">Tandem avatar</div><div class="sw">${[['orb', 'Animated orb'], ['mono', 'Monogram'], ['bot', 'Robot glyph'], ['ring', 'Gradient ring']].map(([k, l]) => { const av = J.avatar(J.agents[0], 22, k); return `<button class="${S.jarvisAv === k ? 'on' : ''}" data-act="set-av" data-v="${k}" style="height:40px">${av}${l}</button>`; }).join('')}</div>`;
   }
-  if (ST.tab === 'orb') return `<div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:14px"><div style="width:72px;height:72px">${J.orbSvg(72)}</div><div class="sp"><b>The orb lives in two places</b><div class="small sub" style="margin-top:4px;line-height:1.5">Window open: docked in the ask bar (click to talk). Window closed: it flies out and follows your cursor; click for Talk · Look · Draw · Open workspace, double-click to reopen.</div></div><button class="btn a" data-act="close-win">Try it: close window</button></div>
+  if (ST.tab === 'orb') {
+    const hk = normalizeHotkeys(S.hotkeys);
+    const summary = `${formatHotkey(hk.talk)} talk · ${formatHotkey(hk.type)} type · ${formatHotkey(hk.area, { drag: true })} area · ${formatHotkey(hk.workspace)} workspace`;
+    const hkSel = (slot, cur, opts) => `<select class="inp" style="width:150px" data-in="set-hk" data-v="${slot}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+    return `<div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:14px"><div style="width:72px;height:72px">${J.orbSvg(72)}</div><div class="sp"><b>The orb lives in two places</b><div class="small sub" style="margin-top:4px;line-height:1.5">Window open: docked in the ask bar (click to talk). Window closed: it flies out and follows your cursor; click for Talk · Look · Draw · Open workspace, double-click to reopen.</div></div><button class="btn a" data-act="close-win">Try it: close window</button></div>
     <div class="lbl" style="margin-bottom:10px">Orb color</div><div class="sw" style="margin-bottom:16px">${['amber', 'blue', 'emerald', 'mono'].map((k) => `<button class="${S.orbTheme === k ? 'on' : ''}" data-act="set-orb" data-v="${k}" style="height:44px">${J.orbSvg(28, k)}${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
-    ${setRow('Follow the cursor', 'When the window is closed, the orb trails your mouse', tog(S.orbFollow, 'set-follow'))}${setRow('Show orb in the window', 'Docked in the ask bar; turn off to show a plain mic', tog(S.orbShow, 'set-orbshow'))}${setRow('Hotkeys', '⌃⌥ talk · ⌥⌘ type · ⌃⌥J open/close workspace', '<span class="kbd">⌃⌥J</span>')}`;
+    ${setRow('Follow the cursor', 'When the window is closed, the orb trails your mouse', tog(S.orbFollow, 'set-follow'))}${setRow('Show orb in the window', 'Docked in the ask bar; turn off to show a plain mic', tog(S.orbShow, 'set-orbshow'))}${setRow('Active hotkeys', esc(summary), `<span class="kbd" data-hk-summary>${esc(formatHotkey(hk.workspace))}</span>`)}
+    <div class="lbl" style="margin:18px 0 6px">Shortcuts · applied live</div>
+    ${setRow('Talk (push-to-talk)', 'Hold to speak, release to send', hkSel('talk', hk.talk.join(','), TALK_PRESETS))}
+    ${setRow('Type (Ask Bar)', 'Open the desktop ask bar anywhere', hkSel('type', hk.type.join(','), TYPE_PRESETS))}
+    ${setRow('Area select', 'Hold and drag to ask about a screen region', hkSel('area', hk.area.join(','), AREA_PRESETS))}
+    ${setRow('Workspace window', 'Show or hide the Tandem workspace', hkSel('workspace', hk.workspace, WS_PRESETS))}`;
+  }
   if (ST.tab === 'notifications') {
     const np = S.notifPrefs;
     return `<div class="lbl" style="margin-bottom:6px">Banners</div>${[['priority', 'Priority messages', 'Only threads that score Priority'], ['renewal', 'Renewals & due dates', '7 days before a subscription renews'], ['guardrail', 'Recovery guardrails', 'When a guardrail proposes a change'], ['subagent', 'Parallel Subagent finished', 'Background work done'], ['suggestion', 'Automation suggestions', 'New pattern found overnight'], ['quiet', 'Quiet hours 22:00–07:00', 'Everything waits in the notification center']].map(([k, t, s]) => setRow(t, s, tog(np[k] !== false, 'set-notif', `data-k="${k}"`))).join('')}
@@ -65,6 +84,19 @@ J.act['set-tab'] = (el) => { ST.tab = el.dataset.v; J.refresh(); };
 J.act['cal-preset'] = (el) => J.set({ calH0: +el.dataset.a, calH1: +el.dataset.b }).then(J.refresh);
 J.act['cal-len'] = (el) => J.set({ evLen: +el.dataset.v }).then(J.refresh);
 J.inp['cal-h'] = (el) => J.set({ [el.dataset.k]: +el.value }).then(J.refresh);
+J.inp['set-hk'] = async (el) => {
+  const slot = el.dataset.v;
+  const hk = normalizeHotkeys(J.S.hotkeys);
+  if (slot === 'workspace') hk.workspace = el.value;
+  else hk[slot] = el.value.split(',').map((x) => x.trim()).filter(Boolean);
+  await J.set({ hotkeys: hk });
+  if (globalThis.__TAURI__?.core?.invoke) {
+    const invoke = globalThis.__TAURI__.core.invoke;
+    if (slot === 'workspace') await invoke('set_workspace_hotkey', { accel: hk.workspace }).catch((e) => J.toast({ kind: 'warn', title: 'Shortcut could not be bound', body: String(e) }));
+    else await invoke('sidecar_send', { msg: { type: 'set_keys', talk: hk.talk, write: hk.type, highlight: hk.area } }).catch(() => {});
+  }
+  J.refresh();
+};
 const setP = async (k, v) => { await J.set({ [k]: v }); J.drawOrb(); J.render(); };
 J.act['set-theme'] = (el) => setP('theme', el.dataset.v);
 J.act['set-accent'] = (el) => setP('accent', el.dataset.v);

@@ -29,5 +29,13 @@ Fakten-Korrekturen: `FACT CHANGED: <Plan> / <Code> / <Datei:Zeile>`
 - T11.4 · 2026-12-15 · feat/m11-assistant-voice · `desktop/src/main.rs` (`set_onboarding_active`, `set_onboarding_open`), `desktop/src/workspace.rs`, `ui/onboarding/onboarding.js`, `ui/overlay/host.js` → Desktop-Orb bleibt während des Onboardings zuverlässig ausgeblendet; nach Abschluss erscheint genau ein LED-Globus.
 - REVIEW (Gate M11) · 2026-12-15 · Alle 4 Suites (`brain` 192 passed, `ui` 35 commands + 9/9 Playwright specs + `m11-overlay-sync.mjs`, `desktop` 42 passed, `senses` inkl. `voicemode.test.mjs` & `m11-voice-bridge.test.mjs`) + `./scripts/build.sh dev` grün. Code-Guardian Diff-Review: alle `/voice/*`-Routen hinter `BearerAuth`, keine Approval-Card-Bypässe, kein `_raw/`-Write, 2 E2E-Funde (`profile.configured` vs Onboarding-Status, `R.agentTools` Key-Mapping) behoben.
 
+## M12 · Onboarding, Einstellungen & Modell-Rollen
+- T12.1 · 2026-12-15 · feat/m12-onboarding-settings · `cd brain && uv run --frozen pytest -q tests/test_m12_hotkeys_and_roles.py` → `hotkeys` (`talk`, `type`, `area`, `workspace`) aus `Data/settings.json` + `settings.get` als einzige Quelle in `ui/preferences.js`, `ui/onboarding/onboarding.js`, `ui/pages/settings.js` & `desktop/src/main.rs` (`set_workspace_hotkey` Live-Registrierung ohne Neustart).
+- T12.2 · 2026-12-15 · feat/m12-onboarding-settings · `brain/src/tandem_brain/{models_settings.py,main.py,memory/__init__.py,harness/runner.py}` + `ui/pages/models.js` → alle §13-Rollen (`chat`, `voice`, `heartbeat`, `dreaming`, `fast`) inkl. kleiner/lokaler Modelle für Heartbeat & Dreaming und deterministischem Fallback auf `chat` + `notify`-Event grün getestet.
+- T12.3 · 2026-12-15 · feat/m12-onboarding-settings · `ui/onboarding/onboarding.js` + `ui/test/mdl.spec.mjs` → echte `perm_status`/`perm_request`-Abfragen, echtes WebAudio-Mikrofon-RMS-Meter (`getUserMedia`) und verifizierte Claude-/ChatGPT-OAuth-Flows inkl. Cancel/Error/Code-Pfad.
+- T12.4 · 2026-12-15 · feat/m12-onboarding-settings · `rg -n "onboarding-legacy" --glob '!docs/**'` → 0 hits; `ui/onboarding-legacy/` und `senses/test/cp11-12-guide.test.mjs` entfernt, Fonts + OFL-Lizenzen nach `ui/overlay/fonts/` umgezogen, `desktop/src/main.rs` & `scripts/build.sh` bereinigt.
+- REVIEW (Gate M12) · 2026-12-15 · Alle 4 Suites (`brain` 194 passed, `ui` 35 commands + 9/9 Playwright specs, `desktop` 42 passed, `senses` komplett grün) + `./scripts/build.sh dev` grün. Code-Guardian Diff-Review grün (XSS-Escaping, OFL-Lizenzen erhalten, atomare `settings.json`-Schreibweise, 0 `onboarding-legacy`-Referenzen).
+
+
 
 

@@ -81,11 +81,18 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         return result or {"status": run.state}
 
     cards = Cards(config.home, store, resume_run=resume_card)
-    memory = Memory(config.home, store)
+    settings = ModelSettings(config.home)
+
+    def resolve_dream_model() -> tuple[str | None, str | None]:
+        model_id, notice = settings.resolve_role("dreaming")
+        if notice:
+            hub.publish("notify", {"kind": "warn", "title": "Dreaming model fallback", "body": notice})
+        return model_id, notice
+
+    memory = Memory(config.home, store, dream_model=resolve_dream_model)
     user_tools = user_mcp_tools(senses) if senses else ()
     functions = (*tool_registry.functions, cards_tool(cards), *memory_tools(memory), *user_tools)
     run_tokens = RunTokens()
-    settings = ModelSettings(config.home)
     harness_runner = harness.Harness(
         config.home,
         models=Models(config),
@@ -115,7 +122,14 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         return started["runId"]
 
     async def heartbeat() -> str:
-        run = await harness_runner.start("main", "Hourly check: review current workspace state. If there is no useful update or action, answer exactly [quiet].")
+        hb_model, notice = settings.resolve_role("heartbeat")
+        if notice:
+            hub.publish("notify", {"kind": "warn", "title": "Heartbeat model fallback", "body": notice})
+        run = await harness_runner.start(
+            "main",
+            "Hourly check: review current workspace state. If there is no useful update or action, answer exactly [quiet].",
+            model=hb_model if isinstance(hb_model, str) and ":" in hb_model else None,
+        )
         answer = ""
         async for event in run.events():
             if event.get("kind") == "result":
@@ -170,7 +184,9 @@ def _model_commands(home: Path, senses: Senses | None) -> dict[str, Any]:
         return settings.set_role(args.get("role"), args.get("model"), await available())
 
     async def get_roles(_args: dict[str, Any]) -> dict[str, Any]:
-        roles, notifications = settings.resolve(await available())
+        avail = await available()
+        has_gemini = any(m.startswith("gemini:") for m in avail)
+        roles, notifications = settings.resolve(avail, has_gemini=has_gemini)
         return {"roles": roles, "notifications": notifications}
 
     return {"models.list": lambda _args: available(), "models.roles": get_roles, "models.set_role": set_role}
@@ -252,7 +268,7 @@ def main() -> None:
     senses = Senses(config) if config.senses_port else None
     hub = Hub(senses.auth_events) if senses else Hub()
     store.subscribe(lambda e: hub.publish("changed", e))
-    commands = {**store_commands(store), **(relay_commands(senses) if senses else {}), **_model_commands(config.home, senses)}
+    commands = {**store_commands(store, home=config.home), **(relay_commands(senses) if senses else {}), **_model_commands(config.home, senses)}
     modules = compose_modules(config, store, hub, senses=senses)
     if senses:
         commands.update(gmail_commands(store, senses))

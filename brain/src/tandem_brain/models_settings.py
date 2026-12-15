@@ -1,4 +1,4 @@
-"""Per-role model defaults stored in the workspace's `_config/models.toml`."""
+"""Per-role model defaults stored in the workspace's `_config/models.toml` (Phase 2 CONTRACTS §13)."""
 
 import json
 import os
@@ -8,7 +8,9 @@ from typing import Iterable
 
 from tandem_brain.errors import CommandError
 
-ROLES = frozenset({"chat", "background", "cheap", "local"})
+# §13 canonical roles (chat, voice, heartbeat, dreaming, fast) + Phase-1 roles (background, cheap, local).
+ROLES = frozenset({"chat", "voice", "heartbeat", "dreaming", "fast", "background", "cheap", "local"})
+VOICE_MODES = ("parakeet+chat", "gemini-live")
 
 
 class ModelSettings:
@@ -28,28 +30,74 @@ class ModelSettings:
     def set_role(self, role: str, model: str, available: Iterable[str]) -> dict[str, str]:
         if not isinstance(role, str) or role not in ROLES:
             raise CommandError("bad_args", f"Unknown model role {role}")
-        if model not in available:
+        choices = list(VOICE_MODES) if role == "voice" else list(available)
+        if model not in choices:
             raise CommandError("model_unavailable", f"Model {model} is not available")
         values = {**self.roles(), role: model}
         self._write(values)
         return values
 
-    def resolve(self, available: Iterable[str]) -> tuple[dict[str, str], list[str]]:
+    def resolve(self, available: Iterable[str], *, has_gemini: bool = False) -> tuple[dict[str, str], list[str]]:
         choices = list(available)
         saved = self.roles()
         default = choices[0] if choices else ""
-        values = {role: saved.get(role, default) for role in sorted(ROLES)}
-        notices = []
-        if not choices:
-            return values, notices
-        for role, model in tuple(values.items()):
+        values: dict[str, str] = {}
+        notices: list[str] = []
+
+        # Resolve chat first so every other model role can fall back deterministically to chat (CONTRACTS §13).
+        chat_saved = saved.get("chat")
+        if choices:
+            if chat_saved and chat_saved in choices:
+                values["chat"] = chat_saved
+            else:
+                values["chat"] = default
+                if chat_saved:
+                    notices.append(f"chat now uses {default} because {chat_saved} is unavailable")
+        else:
+            values["chat"] = chat_saved or ""
+
+        # Resolve voice role (gemini-live or parakeet+chat).
+        voice_saved = saved.get("voice")
+        if voice_saved == "gemini-live" and not has_gemini and choices:
+            values["voice"] = "parakeet+chat"
+            notices.append("voice now uses parakeet+chat because gemini-live requires a Gemini key")
+        elif voice_saved in VOICE_MODES:
+            values["voice"] = voice_saved
+        else:
+            values["voice"] = "gemini-live" if has_gemini else "parakeet+chat"
+
+        chat_fallback = values["chat"] or default
+        for role in sorted(ROLES - {"chat", "voice"}):
+            model = saved.get(role, chat_fallback)
+            if not choices:
+                values[role] = model
+                continue
             if model not in choices:
-                values[role] = choices[0]
+                values[role] = chat_fallback
                 if role in saved:
-                    notices.append(f"{role} now uses {choices[0]} because {model} is unavailable")
+                    notices.append(f"{role} now uses {chat_fallback} because {model} is unavailable")
+            else:
+                values[role] = model
+
         if notices:
             self._write(values)
         return values, notices
+
+    def resolve_role(self, role: str, available: Iterable[str] | None = None) -> tuple[str | None, str | None]:
+        """Resolve a single model role (e.g. heartbeat, dreaming, fast), falling back to chat with a notice if missing."""
+        saved = self.roles()
+        chat_model = saved.get("chat")
+        chosen = saved.get(role) or chat_model
+        if available is None:
+            return chosen, None
+        choices = list(available)
+        if not choices:
+            return chosen, None
+        fallback = chat_model if chat_model in choices else choices[0]
+        if chosen and chosen in choices:
+            return chosen, None
+        notice = f"{role} fell back to {fallback} because {chosen} is unavailable" if chosen else None
+        return fallback, notice
 
     def _write(self, values: dict[str, str]) -> None:
         body = "[roles]\n" + "".join(f"{key} = {json.dumps(values[key], ensure_ascii=False)}\n" for key in sorted(values))

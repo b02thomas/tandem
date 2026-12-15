@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_VOICE } from '../fish.mjs';
 
-// Every look the app offers has a drawing and its voice; the setup guide offers the same looks.
+// Every look the app offers has a drawing and its voice.
 const src = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
-const side = src('../sidekick.mjs'), guide = src('../../ui/onboarding-legacy/onboarding.js');
+const side = src('../sidekick.mjs');
 const looks = [...side.slice(side.indexOf('const LOOKS = ['), side.indexOf('];', side.indexOf('const LOOKS = ['))).matchAll(/\['(\w+)', '([^']+)', (DEFAULT_VOICE|'(\w+)')\]/g)];
 assert.deepEqual(looks.map((m) => m[1]), ['jarvis', 'glayos', 'ultren', 'sarah', 'adrian', 'rita'], 'JARVIS first (the default); the old blob and Anime Girl are gone');
 const voices = Object.fromEntries(looks.map((m) => [m[1], m[4] ?? null]));
@@ -19,14 +19,12 @@ assert.equal(voices.adrian, 'bf322df2096a46f18c579d0baa36f41d');
 assert.equal(voices.rita, '84aadb575ed74e9aa44ba7ab8619d1a1');
 assert.equal(voices.ultren, '06cfdb3653a4496983d6ad77f98cc184');
 assert.equal(voices.glayos, 'ee885900b0874d12b1c3439d1e56cc95');
-for (const [, id, label] of looks) assert.ok(guide.includes(`['${id}', '${label}']`), `the setup guide offers ${label}`);
-// Each look greets you in its voice when picked, with the words Settings and the setup guide show.
+// Each look greets you in its voice when picked, with the words Settings shows.
 {
   const obj = (text, name) => new Function(`return ${text.match(new RegExp(`const ${name} = (\\{[^}]*\\})`))[1]}`)();
   const said = obj(side, 'LOOK_GREETINGS');
   assert.deepEqual(Object.keys(said), looks.map((m) => m[1]), 'a greeting for every look');
   assert.deepEqual(obj(src('../../ui/overlay/panel/panel.js'), 'QUIPS'), said, 'Settings shows the spoken greeting');
-  assert.deepEqual(obj(guide, 'LOOK_QUIPS'), said, 'the setup guide shows the spoken greeting');
   const set = side.slice(side.indexOf('function setLook('), side.indexOf('\n}\n', side.indexOf('function setLook(')));
   assert.match(set, /if \(changed && VOICE_ON\(\) && !busy\)/, 'only for a new look, with voice on, and not over a reply');
   assert.match(set, /v\.say\(LOOK_GREETINGS\[l\]\)/);
@@ -99,5 +97,5 @@ for (const who of ['sarah', 'adrian', 'rita', 'ultren', 'glayos']) {
 assert.match(side, /const DEFAULT_LOOK = 'jarvis';/);
 assert.match(side, /look: DEFAULT_LOOK, introDone/, 'a fresh install starts as JARVIS');
 assert.match(side, /if \(!LOOKS\.some\(\(\[id\]\) => id === config\.look\)\) config\.look = DEFAULT_LOOK;/, 'a gone look falls back to JARVIS');
-assert.ok(!/'anime'|Anime Girl/.test(side + guide + src('../../ui/overlay/panel/panel.js') + src('../../ui/overlay/host.js') + src('../../ui/overlay/people.js')), 'Anime Girl is gone');
+assert.ok(!/'anime'|Anime Girl/.test(side + src('../../ui/onboarding/onboarding.js') + src('../../ui/overlay/panel/panel.js') + src('../../ui/overlay/host.js') + src('../../ui/overlay/people.js')), 'Anime Girl is gone');
 assert.equal(window.Jarvis.people.anime, undefined);

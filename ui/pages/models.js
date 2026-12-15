@@ -38,13 +38,26 @@ J.modelsTab = () => {
   const keyRow = ({ id: k, name: n, logo: lg, last4 }) => { const val = last4 && `•••• ${last4}`; return `<div class="mrow">${lg ? logo(lg) : `<span class="lg">${ic('key', 15)}</span>`}<div class="sr-t"><b>${esc(n)}</b><span>${val ? `<span class="ok-l">${drawChk(12)}Key saved · ${esc(val)}</span>` : '<span class="muted">No key</span>'}</span></div>
     ${M.keyEdit === k ? `<input class="inp" style="width:220px" type="password" placeholder="Paste API key" data-in="mdl-key" data-v="${k}" autocomplete="off" spellcheck="false"><button class="btn sm p" data-act="mdl-key-save" data-v="${k}">Save</button><button class="btn sm ghost" data-act="mdl-key-x">Cancel</button>` : val ? `<button class="btn sm ghost" data-act="mdl-key-del" data-v="${k}">Remove</button>` : `<button class="btn sm" data-act="mdl-key-add" data-v="${k}">${ic('plus', 12)}Add key</button>`}</div>`; };
   const localRow = (l) => `<div class="mrow">${l.logo ? logo(l.logo) : `<span class="lg">${ic('cpu', 15)}</span>`}<div class="sr-t"><b>${esc(l.n)}</b><span>${l.state === 'running' ? `<span class="ok-l">${drawChk(12)}Running on localhost · ${l.models.length} models</span>` : '<span class="muted">Not running</span>'}</span>${l.models.length ? `<span class="tiny mono muted">${l.models.map(esc).join(' · ')}</span>` : ''}</div><button class="btn sm ghost" data-act="mdl-local" data-v="${l.k}">${ic('refresh', 13)}${l.state === 'running' ? 'Refresh' : 'Detect'}</button></div>`;
-  const roleSel = (r) => { const o = [...M.state.models]; if (!o.includes(M.state.roles[r])) o.unshift(M.state.roles[r]); return `<select class="inp" style="width:220px" data-in="mdl-role" data-v="${r}">${o.map((x) => `<option ${x === M.state.roles[r] ? 'selected' : ''} ${M.state.models.includes(x) ? '' : 'disabled'}>${esc(x)}</option>`).join('')}</select>`; };
+  const roleSel = (r) => {
+    const base = r === 'voice' ? ['parakeet+chat', 'gemini-live'] : [...M.state.models];
+    const cur = M.state.roles[r];
+    if (cur && !base.includes(cur)) base.unshift(cur);
+    return `<select class="inp" style="width:220px" data-in="mdl-role" data-v="${r}">${base.map((x) => `<option ${x === cur ? 'selected' : ''} ${(r === 'voice' || M.state.models.includes(x)) ? '' : 'disabled'}>${esc(x)}</option>`).join('')}</select>`;
+  };
   return `<div class="small sub" style="margin-bottom:14px;max-width:640px">Sign in with the subscriptions you already pay for (Claude, ChatGPT); everything else, Gemini included, uses an API key. ${esc(J.APPNAME || 'Tandem')} opens your browser, you approve there, and the browser sends you back here. Provider credentials are managed locally.</div>
     <div class="lbl" style="margin:4px 0 6px">Subscriptions</div><div class="mcard">${M.state.subs.map(subRow).join('')}</div>
     <div class="lbl" style="margin:22px 0 6px">Command-line tools · used as agent harnesses</div><div class="mcard">${M.state.clis.map(cliRow).join('')}<div class="mrow"><span class="lg">${ic('terminal', 15)}</span><div class="sr-t"><b>Your own harness</b><span class="muted">Hermes, OpenCode, Aider… add a folder with <code>HARNESS.toml</code> to <code>~/Tandem/Harnesses/</code></span></div><button class="btn sm ghost" data-act="mdl-harness">${ic('folder', 13)}Open folder</button></div></div>
     <div class="lbl" style="margin:22px 0 6px">API keys</div><div class="mcard">${keys.map(keyRow).join('')}<button class="mmore" data-act="mdl-more">${M.showMoreKeys ? 'Show fewer' : `Show ${M.state.keys.length - 6} more providers`}</button></div>
     <div class="lbl" style="margin:22px 0 6px">Local models</div><div class="mcard">${M.state.local.map(localRow).join('')}<div class="mrow"><span class="lg">${ic('cpu', 15)}</span><div class="sr-t"><b>Custom server</b><span class="muted">Any OpenAI-compatible URL: llama.cpp, vLLM, oMLX (up to 8)</span></div><button class="btn sm" data-dlg="mdl-custom">${ic('plus', 12)}Add</button></div></div>
-    <div class="lbl" style="margin:22px 0 6px">Default model per role · <span class="mono" style="text-transform:none;letter-spacing:0">_config/models.toml</span></div><div class="mcard">${[['chat', 'Chat', 'Main agent, chat and voice (Classic)'], ['background', 'Background agents', 'Long runs, Parallel Subagent lanes'], ['cheap', 'Small jobs', 'Triage notes, titles, summaries'], ['local', 'Offline', 'When you are offline or for private folders']].map(([r, n, d]) => `<div class="mrow"><div class="sr-t"><b>${n}</b><span class="muted">${d}</span></div>${roleSel(r)}</div>`).join('')}</div>
+    <div class="lbl" style="margin:22px 0 6px">Default model per role · <span class="mono" style="text-transform:none;letter-spacing:0">_config/models.toml</span></div><div class="mcard">${[
+      ['chat', 'Chat', 'Main agent, complex tasks and workspace replies'],
+      ['voice', 'Voice', 'gemini-live (real-time) or parakeet+chat (any model)'],
+      ['heartbeat', 'Heartbeat', 'Hourly goal check · smaller or local model recommended'],
+      ['dreaming', 'Dreaming', 'Nightly memory consolidation into Memory/topics/'],
+      ['fast', 'Fast / small jobs', 'Short summaries, titles, workflow helper steps'],
+      ['background', 'Background agents', 'Long runs, Parallel Subagent lanes'],
+      ['local', 'Offline', 'When you are offline or for private folders'],
+    ].map(([r, n, d]) => `<div class="mrow"><div class="sr-t"><b>${n}</b><span class="muted">${d}</span></div>${roleSel(r)}</div>`).join('')}</div>
     <div class="tiny muted" style="margin-top:10px">${ic('shield', 11)} Each agent can override this with <code>model:</code> in its AGENT.md.</div>`;
 };
 

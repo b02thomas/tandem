@@ -1,4 +1,5 @@
 import { native, on, request } from './bridge.js';
+import { formatHotkey, hotkeyCaps, hotkeyDomKeys, normalizeHotkeys } from '../preferences.js';
 
 'use strict';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -20,7 +21,9 @@ const RING = (s, dot = '#0070F3') => `<svg width="${s}" height="${s}" viewBox="0
 const COL = { amber: ['150,90,20', '245,165,36', '255,200,90', '255,236,190'], blue: ['30,58,138', '59,130,246', '125,211,252', '224,242,254'], emerald: ['6,95,70', '16,185,129', '110,231,183', '209,250,229'], mono: ['63,63,70', '161,161,170', '228,228,231', '255,255,255'] };
 const stored = await request('settings.get').catch(() => ({}));
 const saved = stored?.onboarding && typeof stored.onboarding === 'object' ? stored.onboarding : {};
-const S = { app: 'Tandem', step: 0, seen: 0, name: '', color: 'amber', size: 'Default', ai: {}, signed: {}, subscriptions: [], models: [], clis: [], localState: [], pending: null, pendingText: '', playingVoice: null, main: '', moreOpen: false, keys: {}, local: {}, lite: false, voice: 'classic', reply: 'Aria', language: 'auto', autolisten: true, wake: false, wakeWord: '', brainMode: 'desktop', existing: '', projects: ['Studium', 'Fitness', 'Finanzen'], custom: '', apps: {}, perms: {}, chat: [], facts: [], ci: 0, ...saved };
+const HK = normalizeHotkeys(stored?.hotkeys);
+const capsHtml = (spec, { drag = false, ids = [] } = {}) => hotkeyCaps(spec, { drag }).map((sym, i) => `<span class="cap"${ids[i] ? ` id="${ids[i]}"` : ''}>${esc(sym)}</span>`).join('');
+const S = { app: 'Tandem', step: 0, seen: 0, name: '', color: 'amber', size: 'Default', ai: {}, signed: {}, subscriptions: [], models: [], clis: [], localState: [], pending: null, pendingText: '', playingVoice: null, main: '', moreOpen: false, keys: {}, local: {}, lite: false, voice: 'classic', reply: 'Aria', language: 'auto', autolisten: true, wake: false, wakeWord: '', brainMode: 'desktop', existing: '', projects: ['Studium', 'Fitness', 'Finanzen'], custom: '', apps: {}, perms: {}, permError: {}, micState: 'idle', chat: [], facts: [], ci: 0, ...saved };
 const progress = (step = S.step) => ({ step, seen: Math.max(S.seen, step), name: S.name, color: S.color, size: S.size, voice: S.voice, reply: S.reply, language: S.language, autolisten: S.autolisten, wake: S.wake, wakeWord: S.wakeWord, brainMode: S.brainMode, existing: S.existing, projects: S.projects, apps: S.apps, chat: S.chat, facts: S.facts, ci: S.ci });
 let saving = Promise.resolve();
 function saveProgress(step = S.step) {
@@ -153,7 +156,7 @@ const STEPS = [
       <div class="blk"><span class="lbl">Main model</span><select id="main-model" aria-label="Main model">${S.models.length ? S.models.map(id => `<option ${S.main === id ? 'selected' : ''}>${esc(id)}</option>`).join('') : '<option value="" disabled selected>Sign in or add an API key first</option>'}</select>
       <p class="hint">${ic('lock', 12)} Your messages go to the provider you pick, under its privacy policy.</p></div></div>` },
   { id: 'voice', t: 'Voice', ok: () => true, quip: () => 'Want to hear me?',
-    h: () => `<div class="build"><div class="kicker">Voice</div><h1>How should we talk?</h1><p class="lead">Hold <span class="kbd">⌃⌥</span> and speak, any time. You can switch modes later in Settings.</p>
+    h: () => `<div class="build"><div class="kicker">Voice</div><h1>How should we talk?</h1><p class="lead">Hold <span class="kbd">${esc(formatHotkey(HK.talk))}</span> and speak, any time. You can switch modes later in Settings.</p>
       <div class="blk"><div class="cards c2">
         <button type="button" class="choice ${S.voice === 'classic' ? 'on' : ''}" data-act="voice" data-v="classic" aria-pressed="${S.voice === 'classic'}"><span class="tick">${S.voice === 'classic' ? drawChk(11) : ''}</span><b>${ic('mic', 15)}Classic</b><span>Speech is turned into text on this Mac, any AI answers, I read it out. Works with every model.</span></button>
         <button type="button" class="choice ${S.voice === 'live' ? 'on' : ''}" data-act="voice" data-v="live" aria-pressed="${S.voice === 'live'}"><span class="tick">${S.voice === 'live' ? drawChk(11) : ''}</span><b>${ic('sparkle', 15)}Gemini Live</b><span>Real-time conversation; interrupt me any time. ${S.keys.gemini ? 'Uses your Gemini API key.' : '<span style="color:var(--amber)">Needs a Gemini API key: add it on the previous step.</span>'}</span></button></div></div>
@@ -175,23 +178,23 @@ const STEPS = [
       <div class="blk rows">${APPS.map(([k, n, c, t, d]) => `<div class="row"><span class="tile" style="background:${c};width:32px;height:32px;border-radius:8px">${t}</span><div class="tx"><b>${n}</b><span>${d}</span></div>${S.apps[k] === 2 ? `<span class="ok">${drawChk(13)}Connected</span>` : S.apps[k] === 1 ? `<span class="ok" style="color:var(--muted)">Waiting for the browser…</span>` : `<button type="button" class="btn s sm" data-act="app" data-v="${k}">Connect</button>`}</div>`).join('')}</div></div>` },
   { id: 'perms', t: 'Permissions', ok: () => true, quip: () => 'Only what you choose.',
     h: () => `<div class="build"><div class="kicker">macOS</div><h1>A few permissions</h1><p class="lead">macOS asks once for each. You can turn any of them off in System Settings.</p>
-      <div class="blk rows">${PERMS.map(([k, n, d, i]) => `<div class="row"><div class="ri">${ic(i, 16)}</div><div class="tx"><b>${n}</b><span>${d}</span></div>${S.perms[k] ? `<span class="ok">${drawChk(13)}Allowed</span>` : `<button type="button" class="btn s sm" data-act="perm" data-v="${k}">Allow</button>`}</div>`).join('')}</div></div>` },
+      <div class="blk rows">${PERMS.map(([k, n, d, i]) => `<div class="row"><div class="ri">${ic(i, 16)}</div><div class="tx"><b>${n}</b><span>${d}${S.permError[k] ? ` <span style="color:var(--amber)">· ${esc(S.permError[k])}</span>` : ''}</span></div>${S.perms[k] === 'granted' || S.perms[k] === true ? `<span class="ok">${drawChk(13)}Allowed</span>` : `<button type="button" class="btn s sm" data-act="perm" data-v="${k}">${S.perms[k] === 'denied' ? 'Open Settings' : 'Allow'}</button>`}</div>`).join('')}</div></div>` },
   { id: 'you', t: 'About you', opt: true, ok: () => true, quip: () => 'Four quick questions.',
     h: () => { const Q = QUESTIONS(first() || 'friend'), q = Q[S.ci];
-      return `<div class="build"><div class="kicker">Getting to know you · ${Math.min(S.ci + 1, Q.length)} of ${Q.length}</div><h1>Four quick questions</h1><p class="lead">So my language and first drafts already sound right. Answer by tapping, typing, or holding <span class="kbd">⌃⌥</span>.</p></div>
+      return `<div class="build"><div class="kicker">Getting to know you · ${Math.min(S.ci + 1, Q.length)} of ${Q.length}</div><h1>Four quick questions</h1><p class="lead">So my language and first drafts already sound right. Answer by tapping, typing, or holding <span class="kbd">${esc(formatHotkey(HK.talk))}</span>.</p></div>
       <div class="chat" id="chat">${S.chat.map(([who, tx]) => `<div class="msg ${who === 'me' ? 'me' : ''}">${who === 'me' ? '' : `<span class="av" style="color:rgb(var(--orb))">${RING(26)}</span>`}<p>${esc(tx)}</p></div>`).join('')}</div>
       ${q ? `<div class="blk"><div class="chips">${q[1].map((a) => `<button type="button" class="chip" data-act="answer" data-v="${esc(a)}">${esc(a)}</button>`).join('')}</div><label class="field sm" style="margin-top:10px"><input id="in-answer" placeholder="Or type your answer and press Enter" aria-label="Your answer" maxlength="200"></label></div>` : ''}
       ${S.facts.length ? `<div class="facts"><span class="lbl">What I'll remember</span>${S.facts.map((f) => `<div class="fact">${ic('brain', 13)}${esc(f)}</div>`).join('')}</div>` : ''}`; } },
-  { id: 'keys', t: 'Shortcuts', ok: () => true, quip: () => 'Try it: hold Control + Option.',
-    h: () => `<div class="build"><div class="kicker">Shortcuts</div><h1>Your shortcuts</h1><p class="lead">Three keys cover almost everything. Try the first one now.</p>
+  { id: 'keys', t: 'Shortcuts', ok: () => true, quip: () => `Try it: hold ${formatHotkey(HK.talk)}.`,
+    h: () => `<div class="build"><div class="kicker">Shortcuts</div><h1>Your shortcuts</h1><p class="lead">These are your active shortcuts. Try the first one now or test your microphone directly.</p>
       <div class="blk keys">
-        <div class="key"><div class="caps"><span class="cap" id="k-ctrl">⌃</span><span class="cap" id="k-opt">⌥</span></div><b>Hold to talk</b><span>Release to send. Press <span class="kbd">⌃</span> and <span class="kbd">⌥</span> together now.</span><div class="meter" id="meter" aria-hidden="true">${'<i></i>'.repeat(24)}</div></div>
-        <div class="key"><div class="caps"><span class="cap">⌥</span><span class="cap">⌘</span></div><b>Type to me</b><span>Opens the ask bar wherever you are.</span></div>
-        <div class="key"><div class="caps"><span class="cap">⌃</span><span class="cap">⌥</span><span class="cap">J</span></div><b>Open or close the workspace</b><span>When it's closed, I follow your cursor.</span></div>
-        <div class="key"><div class="caps"><span class="cap">⌃</span><span class="cap">⌥</span><span class="cap">drag</span></div><b>Ask about an area</b><span>Draw a box on screen, then ask.</span></div></div>
+        <div class="key"><div class="caps">${capsHtml(HK.talk, { ids: ['k-talk-0', 'k-talk-1'] })}</div><b>Hold to talk</b><span>Release to send. Press <span class="kbd">${esc(formatHotkey(HK.talk))}</span> together now.</span><div class="meter" id="meter" aria-hidden="true">${'<i></i>'.repeat(24)}</div><button type="button" class="btn s sm" style="margin-top:8px" data-act="mictest">${ic('mic', 12)}${S.micState === 'active' ? 'Stop mic test' : 'Test microphone'}</button></div>
+        <div class="key"><div class="caps">${capsHtml(HK.type)}</div><b>Type to me</b><span>Opens the ask bar wherever you are.</span></div>
+        <div class="key"><div class="caps">${capsHtml(HK.workspace)}</div><b>Open or close the workspace</b><span>When it's closed, I follow your cursor.</span></div>
+        <div class="key"><div class="caps">${capsHtml(HK.area, { drag: true })}</div><b>Ask about an area</b><span>Draw a box on screen, then ask.</span></div></div>
       <p class="hint" id="heard"></p></div>` },
   { id: 'done', t: 'Ready', ok: () => true, quip: () => `Ready when you are, ${first() || 'friend'}.`,
-    h: () => `<div class="build"><div class="kicker">All set</div><h1>Find me up here</h1><p class="lead">I live in your menu bar. Click the ring to open the workspace, or just hold <span class="kbd">⌃⌥</span> and talk.</p>
+    h: () => `<div class="build"><div class="kicker">All set</div><h1>Find me up here</h1><p class="lead">I live in your menu bar. Click the ring to open the workspace, or just hold <span class="kbd">${esc(formatHotkey(HK.talk))}</span> and talk.</p>
       <div class="menubar" aria-hidden="true"><b style="color:var(--text)"></b><span>File</span><span>Edit</span><span>View</span><span class="sp"></span><span class="me">${RING(15)}</span><span>${ic('screen', 14)}</span><span>Fri 11 Dec 09:41</span></div>
       <div class="rows recap">${[['Name', esc(first())], ['Second Brain', `<code class="mono">${esc(brainPath())}</code> · ${S.projects.length} projects`], ['AI', `${nAI()} connected · main ${esc(S.mainLbl || (SUBS.find((x) => x.k === S.main) || {}).n || '')}`], ['Voice', `${S.voice === 'live' ? 'Gemini Live' : 'Classic'} · ${S.reply}`], ['Apps', `${Object.values(S.apps).filter((v) => v === 2).length} connected`], ['Remembered', `${S.facts.length} facts`]].map(([k, v]) => `<div class="row" style="min-height:44px"><div class="tx"><span>${k}</span></div><b style="font-size:13px;font-weight:550">${v}</b></div>`).join('')}</div></div>` },
 ];
@@ -217,6 +220,8 @@ function render(dir = 0) {
   placePills(false); applySize();
   if (dir !== 'keep') say(st.quip());
   if (st.id === 'ai' && dir !== 'keep') loadIntegrationState().catch(e => showError(e.message));
+  if (st.id === 'perms' && dir !== 'keep') refreshPermissions().catch(() => {});
+  if (st.id !== 'keys') stopMicTest();
   if (st.id === 'name') { const i = $('#in-name'); setTimeout(() => i && i.focus(), 60); }
   mode = st.id === 'keys' ? 'idle' : mode;
   document.documentElement.style.setProperty('--orb', COL[S.color][1]);
@@ -303,9 +308,17 @@ const A = {
   perm: async (v) => {
     const kind = v === 'ax' ? 'accessibility' : v;
     if (!['mic', 'screen', 'accessibility'].includes(kind)) return showError('Manage this permission in System Settings.');
+    delete S.permError[v];
     const state = await native('perm_request', { kind });
-    S.perms[v] = state?.[kind] === 'granted' || state?.[kind] === true;
+    const raw = state?.[kind];
+    if (raw === 'granted' || raw === true) S.perms[v] = 'granted';
+    else if (raw === 'denied' || raw === false) { S.perms[v] = 'denied'; S.permError[v] = 'Denied in macOS Privacy Settings'; }
+    else { S.perms[v] = 'unknown'; S.permError[v] = 'Check macOS System Settings'; }
     refresh();
+  },
+  mictest: async () => {
+    if (S.micState === 'active') { stopMicTest(); refresh(); return; }
+    await startMicTest();
   },
   answer: (v) => answer(v),
 };
@@ -345,13 +358,82 @@ document.addEventListener('keydown', (e) => {
   if (STEPS[S.step].id === 'keys') keyTry(e, true);
 });
 document.addEventListener('keyup', (e) => { if (STEPS[S.step].id === 'keys') keyTry(e, false); });
-let held = false, meterT = null;
+let held = false, micStream = null, micCtx = null, micRaf = 0;
+const TALK_DOM_KEYS = hotkeyDomKeys(HK.talk);
+
+async function refreshPermissions() {
+  if (!window.__TAURI__) return;
+  const status = await native('perm_status').catch(() => null);
+  if (!status || typeof status !== 'object') return;
+  if (status.mic != null) S.perms.mic = status.mic === true || status.mic === 'granted' ? 'granted' : 'denied';
+  if (status.screen != null) S.perms.screen = status.screen === true || status.screen === 'granted' ? 'granted' : 'denied';
+  if (status.accessibility != null) S.perms.ax = status.accessibility === true || status.accessibility === 'granted' ? 'granted' : 'denied';
+  if (STEPS[S.step]?.id === 'perms') refresh();
+}
+
+function stopMicTest() {
+  if (micRaf) { cancelAnimationFrame(micRaf); micRaf = 0; }
+  if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+  if (micCtx) { micCtx.close().catch(() => {}); micCtx = null; }
+  S.micState = 'idle';
+  $$('#meter i').forEach((b) => { b.style.height = '3px'; });
+}
+
+async function startMicTest() {
+  clearError();
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showError('Microphone input is unavailable in this environment.');
+    return;
+  }
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    micCtx = new AudioCtx();
+    const src = micCtx.createMediaStreamSource(micStream);
+    const analyser = micCtx.createAnalyser();
+    analyser.fftSize = 128;
+    src.connect(analyser);
+    const bins = new Uint8Array(analyser.frequencyBinCount);
+    S.micState = 'active';
+    mode = 'listen';
+    refresh();
+    const heardEl = $('#heard');
+    if (heardEl) heardEl.textContent = 'Microphone active — speak to verify live audio input.';
+    const tick = () => {
+      if (S.micState !== 'active') return;
+      analyser.getByteFrequencyData(bins);
+      const bars = $$('#meter i');
+      bars.forEach((b, i) => {
+        const v = bins[i % bins.length] / 255;
+        b.style.height = `${Math.round(3 + v * 18)}px`;
+      });
+      micRaf = requestAnimationFrame(tick);
+    };
+    micRaf = requestAnimationFrame(tick);
+  } catch (err) {
+    stopMicTest();
+    showError(`Microphone access denied or unavailable: ${err?.message || err}`);
+  }
+}
+
 function keyTry(e, down) {
-  const c = $('#k-ctrl'), o = $('#k-opt'); if (!c) return;
-  if (e.key === 'Control') c.classList.toggle('down', down); if (e.key === 'Alt') o.classList.toggle('down', down);
-  const both = c.classList.contains('down') && o.classList.contains('down');
-  if (both && !held) { held = true; mode = 'listen'; say('Shortcut held', 1200); const bars = $$('#meter i'); meterT = setInterval(() => bars.forEach((b, i) => { b.style.height = (3 + Math.abs(Math.sin(performance.now() / 160 + i * .6)) * 16 * Math.random()) + 'px'; }), 80); }
-  if (!both && held) { held = false; mode = 'idle'; clearInterval(meterT); $$('#meter i').forEach((b) => { b.style.height = '3px'; }); $('#heard').innerHTML = `${ic('check', 12, 2.6)} Shortcut detected.`; say('Perfect.', 1400); }
+  const c0 = $('#k-talk-0'), c1 = $('#k-talk-1');
+  if (!c0 || !c1) return;
+  if (e.key === TALK_DOM_KEYS[0]) c0.classList.toggle('down', down);
+  if (e.key === TALK_DOM_KEYS[1]) c1.classList.toggle('down', down);
+  const both = c0.classList.contains('down') && c1.classList.contains('down');
+  if (both && !held) {
+    held = true;
+    mode = 'listen';
+    say('Shortcut held', 1200);
+  }
+  if (!both && held) {
+    held = false;
+    mode = 'idle';
+    const h = $('#heard');
+    if (h) h.innerHTML = `${ic('check', 12, 2.6)} Shortcut ${esc(formatHotkey(HK.talk))} detected.`;
+    say('Perfect.', 1400);
+  }
 }
 $('#next').onclick = async () => {
   const st = STEPS[S.step]; if (!st.ok()) return;

@@ -5,14 +5,14 @@ import fs from 'node:fs';
 
 // Files are named as the app loads them from dist/ (scripts/build.sh); `at` finds their source under ui/.
 const root = new URL('../../', import.meta.url);
-const at = (p) => new URL(p.replace(/^onboarding\//, 'ui/onboarding-legacy/').replace(/^jarvis\//, 'ui/overlay/').replace(/^desktop\.html$/, 'ui/overlay/desktop.html'), root);
+const at = (p) => new URL(p.replace(/^jarvis\//, 'ui/overlay/').replace(/^desktop\.html$/, 'ui/overlay/desktop.html'), root);
 const read = (p) => fs.readFileSync(at(p), 'utf8');
-const WOFF = 'onboarding/fonts/readex-pro-arabic.woff2';
+const WOFF = 'jarvis/fonts/readex-pro-arabic.woff2';
 assert.ok(fs.statSync(at(WOFF)).size > 10_000, 'the Arabic font file is bundled');
-assert.ok(fs.statSync(at('onboarding/fonts/OFL-ReadexPro.txt')).size > 1000, 'with its licence text');
+assert.ok(fs.statSync(at('jarvis/fonts/OFL-ReadexPro.txt')).size > 1000, 'with its licence text');
 assert.match(fs.readFileSync(new URL('THIRD_PARTY_NOTICES.md', root), 'utf8'), /Readex Pro/, 'and its credit');
 
-for (const [file, url] of [['desktop.html', 'onboarding/fonts/readex-pro-arabic.woff2'], ['onboarding/onboarding.css', 'fonts/readex-pro-arabic.woff2']]) {
+for (const [file, url] of [['desktop.html', 'jarvis/fonts/readex-pro-arabic.woff2']]) {
   const css = read(file);
   const face = (name) => new RegExp(`@font-face\\s*\\{[^}]*font-family:\\s*"${name}";[^}]*\\}`).exec(css)?.[0] ?? '';
   const letters = face('Jarvis Arabic'), rtl = face('Jarvis Arabic RTL');
@@ -21,7 +21,6 @@ for (const [file, url] of [['desktop.html', 'onboarding/fonts/readex-pro-arabic.
   assert.ok(!/U\+0020/.test(letters), `${file}: the letters face leaves the space to Martian Mono`);
   assert.ok(/U\+0020/.test(rtl) && /U\+0600-06FF/.test(rtl), `${file}: the right-to-left face also takes the space`);
 }
-assert.match(read('onboarding/onboarding.css'), /--mono:\s*"Martian Mono",\s*"Jarvis Arabic"/, 'the panel stack has the Arabic letters after Martian Mono');
 
 // Where the overlay draws or lays out text, Arabic gets the font: canvas stacks and the card / capsule / ask bar rules.
 const js = (f) => read(`jarvis/${f}`);

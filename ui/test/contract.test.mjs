@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { fakeAdapter } from '../adapters/fake.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-// overlay/ and onboarding-legacy/ talk to senses directly, not through ui/brain.js; tests are not the UI.
-const SKIP = new Set(['node_modules', 'test', 'test-results', 'playwright-report', 'overlay', 'onboarding-legacy']);
+// overlay/ talks to senses directly, not through ui/brain.js; tests are not the UI.
+const SKIP = new Set(['node_modules', 'test', 'test-results', 'playwright-report', 'overlay']);
 
 function sources(dir) {
   return readdirSync(dir).flatMap((name) => {

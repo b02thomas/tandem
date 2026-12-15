@@ -294,7 +294,7 @@ class Harness:
             raise CommandError("worktree_failed", worktree.stderr.strip() or "Could not create the run worktree")
         return work
 
-    async def start(self, agent: str, task: str, inputs: Sequence[str] | None = None) -> Run:
+    async def start(self, agent: str, task: str, inputs: Sequence[str] | None = None, *, model: str | None = None) -> Run:
         if not isinstance(task, str) or not task.strip():
             raise CommandError("bad_args", "A run needs a task")
         snapshot = workspace.load(self.root)
@@ -302,6 +302,8 @@ class Harness:
         if entry is None or entry.get("error"):
             raise CommandError("invalid_agent", f"Agent {agent} is missing or invalid")
         entry = await self._configured_agent(entry, snapshot)
+        if isinstance(model, str) and model.strip():
+            entry = {**entry, "model": model.strip()}
         harness_id = entry.get("harness")
         harness_entry = next((item for item in snapshot.harnesses if item["id"] == harness_id), None)
         if harness_entry is None or harness_entry.get("error"):

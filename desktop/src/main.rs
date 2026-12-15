@@ -52,6 +52,11 @@ pub(crate) fn set_onboarding_active(app: &AppHandle, active: bool) {
 }
 
 #[tauri::command]
+fn set_workspace_hotkey(accel: String) -> Result<(), String> {
+    set_hotkey(3, accel.trim())
+}
+
+#[tauri::command]
 fn set_onboarding_open(app: AppHandle, open: bool) {
     set_onboarding_active(&app, open);
 }
@@ -960,7 +965,7 @@ fn open_onboarding(app: &AppHandle, mode: Option<&str>) {
         }
         return;
     }
-    let url = if chat { "onboarding/index.html?mode=chat" } else { "onboarding/index.html" };
+    let url = if chat { "workspace/onboarding/index.html?step=7" } else { "workspace/onboarding/index.html" };
     let mut b = WebviewWindowBuilder::new(app, ONBOARDING_LABEL, WebviewUrl::App(url.into()))
         .title(if chat { "Get to know you" } else { "Welcome to Tandem" })
         .inner_size(780.0, 540.0)
@@ -2018,7 +2023,7 @@ fn main() {
         .manage(HighlightChord(Mutex::new(vec!["control".into(), "command".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_onboarding_open, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide])
+        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_onboarding_open, set_workspace_hotkey, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide])
         .on_menu_event(|app, e| match e.id.as_ref() {
             "quit" => app.exit(0),
             "restart" => spawn_sidecar(app),

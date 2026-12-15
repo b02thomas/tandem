@@ -32,7 +32,16 @@ const MODELS = {
     { k: 'ollama', n: 'Ollama', logo: 'ollama', state: 'running', models: ['qwen3:8b', 'llama3.3:70b', 'nomic-embed'] },
     { k: 'lmstudio', n: 'LM Studio', logo: null, state: 'off', models: [] },
   ],
-  roles: { chat: 'claude:opus-4.7', background: 'codex', cheap: 'gemini:flash', local: 'ollama:qwen3:8b' },
+  roles: {
+    chat: 'claude:opus-4.7',
+    voice: 'gemini-live',
+    heartbeat: 'ollama:qwen3:8b',
+    dreaming: 'gemini:flash',
+    fast: 'gemini:flash',
+    background: 'codex',
+    cheap: 'gemini:flash',
+    local: 'ollama:qwen3:8b',
+  },
   // The models each sign-in or key makes usable (senses' GET /v1/models answers this in the app).
   serves: { claude: ['claude:opus-4.7', 'claude:sonnet-4.6'], chatgpt: ['codex', 'chatgpt:gpt-5'], gemini: ['gemini:pro', 'gemini:flash'] },
 };

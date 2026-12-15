@@ -61,7 +61,7 @@ def _blocks(text: str) -> list[dict[str, Any]]:
 
 
 class Memory:
-    def __init__(self, root: str | Path, store: Any = None, dream_hook: Callable[[], Any] | None = None):
+    def __init__(self, root: str | Path, store: Any = None, dream_hook: Callable[[], Any] | None = None, dream_model: Callable[[], tuple[str | None, str | None]] | None = None):
         self.root = Path(root).expanduser().resolve()
         self.base = self.root / "Memory"
         self.buffer = self.base / "buffer.md"
@@ -69,6 +69,8 @@ class Memory:
         self.dreams = self.base / "dreams"
         self.store = store
         self.dream_hook = dream_hook
+        self.dream_model = dream_model
+        self.last_dream_model: str | None = None
         self.base.mkdir(parents=True, exist_ok=True)
         self.topics.mkdir(parents=True, exist_ok=True)
         self.dreams.mkdir(parents=True, exist_ok=True)
@@ -113,6 +115,9 @@ class Memory:
 
     async def dream(self) -> dict[str, Any]:
         """Merge a captured buffer prefix; notes added while the dream runs stay in the buffer."""
+        if self.dream_model:
+            model_id, _notice = self.dream_model()
+            self.last_dream_model = model_id
         before = self.buffer.read_text(encoding="utf-8") if self.buffer.exists() else ""
         captured = _blocks(before)
         if self.dream_hook:
