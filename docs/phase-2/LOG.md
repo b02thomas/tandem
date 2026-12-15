@@ -42,6 +42,13 @@ Fakten-Korrekturen: `FACT CHANGED: <Plan> / <Code> / <Datei:Zeile>`
 - T13.3 · 2026-12-15 · feat/m13-retire-jarvis · `brain/tests/test_m13_migration_and_license.py` + `desktop/tauri.conf.json` (`../LICENSE`, `../THIRD_PARTY_NOTICES.md` in `bundle.resources`) → `~/Jarvis/`-Migrationspfad (`memory.json`, `jobs.json`, `settings.json`) und AGPL-3.0-Lizenzbündelung verifiziert.
 - REVIEW (Gate M13) · 2026-12-15 · Alle 4 Suites (`brain` 196 passed, `ui` 35 commands + 9/9 Playwright specs, `desktop` 42 passed, `senses` komplett grün nach Pruning & Minify) + `./scripts/build.sh dev` grün. Code-Guardian Diff-Review grün.
 
+## M13b · Build-Schlankheit, Signierung & Release-Pipeline
+- T13b.1 · 2026-12-15 · feat/m13b-build-hygiene · `desktop/voice-win/target/` (−623 MB) gelöscht, `[profile.dev]` + `[profile.dev.package."*"] debug = false` in `desktop/Cargo.toml` → `desktop/target/debug` von **3,3 GB → 1,3 GB** (−2,0 GB), `tandem/`-Workspace inkl. Dev+Release-Builds auf **4,1 GB** reduziert (alter äußerer `jarvis/`-Referenzordner 3,5 GB bleibt bis Owner-Freigabe unangetastet).
+- T13b.2 · 2026-12-15 · feat/m13b-build-hygiene · `scripts/bundle-brain.sh` (Stdlib- & `tests/`-Pruning + `PATH=/usr/bin:/bin python3.13 -IB` Smoke-Test grün) + `scripts/build.sh` (`trap` räumt `desktop/dist/brain-runtime` auf) → `brain-runtime` **140 MB → 131 MB**, `Tandem.app` **322 MB → 264,66 MiB** (`Tandem_0.2.12_aarch64.dmg` **89,15 MiB**; verbleibende Hauptanteile sind `tandem-node` 117 MB + `brain` 131 MB + `sidecar` 33 MB).
+- T13b.3 · 2026-12-15 · feat/m13b-build-hygiene · `scripts/setup-signing.sh` (erzeugt/erkennt `Tandem Self-Signed` / `Developer ID Application`) + `.github/workflows/release.yml` (YAML-validiert); `codesign --verify --deep --strict Tandem.app` und `hdiutil verify Tandem_0.2.12_aarch64.dmg` → VALID.
+- REVIEW (Gate M13b) · 2026-12-15 · Dev-Build + Release-DMG-Build + Signatur- & DMG-Prüfung grün. Code-Guardian Diff-Review grün (keine Secrets im Workflow, sauberer `trap`-Cleanup, reproduzierbares Release-Bundling).
+
+
 
 
 

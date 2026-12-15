@@ -65,7 +65,9 @@ else
   if [[ "$TRIPLE" == *-apple-darwin ]]; then
     [[ "$TRIPLE" == "$(rustc -vV | sed -n 's/^host: //p')" ]] || { echo "Build the brain on the target architecture" >&2; exit 1; }
     bash ../scripts/bundle-brain.sh
+    trap 'rm -rf "$PWD/dist/brain-runtime"' EXIT
     set -- --config '{"bundle":{"resources":{"dist/brain-runtime/":"brain/"}}}' "$@"
   fi
   cargo tauri build ${TAURI_BUNDLES:+--bundles $TAURI_BUNDLES} "$@"
+  rm -rf "$PWD/dist/brain-runtime"
 fi

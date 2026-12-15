@@ -30,6 +30,12 @@ gtk = "=0.18.2"
 x11rb = "=0.14.0"
 zbus = "=6.5.0"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = true
 codegen-units = 1
