@@ -6,3 +6,15 @@ Tools that send, invite, pay or delete require an approval before execution.
 - `create_automation`
 - `connect_app`
 - `add_account`
+
+## Mail
+
+<!-- tandem:mail-tools -->
+Sending, moving and deleting mail waits for an Approval-Card.
+
+- `mail_send`
+- `mail_reply`
+- `mail_forward`
+- `mail_organize`
+- `mail_trash`
+- `mail_create_folder`

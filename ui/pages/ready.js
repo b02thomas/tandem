@@ -28,7 +28,7 @@ const live = () => J.cards.filter((c) => c.status === 'open' && (R.filter === 'a
 const cur = () => { const l = live(); if (R.i >= l.length) R.i = Math.max(0, l.length - 1); return l[R.i]; };
 
 /* ---------- card parts ---------- */
-const kindLbl = { reply: 'Reply', 'shift+reply': 'Calendar + reply', file: 'Filing', shift: 'Calendar change', automation: 'New automation' };
+const kindLbl = { email: 'Email', reply: 'Reply', 'shift+reply': 'Calendar + reply', file: 'Filing', shift: 'Calendar change', automation: 'New automation' };
 function draftBlock(c) {
   if (!c.draft) return '';
   const edited = c.edited != null && c.edited !== c.draft, updated = c.updated;

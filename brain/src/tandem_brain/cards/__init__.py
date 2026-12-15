@@ -44,11 +44,13 @@ class Cards:
         store: Store,
         resume_run: Callable[[dict[str, Any]], Any] | None = None,
         clock: Any = None,
+        reject_run: Callable[[dict[str, Any]], Any] | None = None,
     ):
         self.root = Path(root).expanduser().resolve()
         self.folder = self.root / "Prepared"
         self.store = store
         self.resume_run = resume_run
+        self.reject_run = reject_run
         self.clock = clock or _RealClock()
         self._lock = threading.RLock()
         self._processing: set[str] = set()
@@ -107,6 +109,9 @@ class Cards:
                 card["fields"] = {**(card.get("fields") or {}), **edits}
             self._write(path, card, self._read(path)[1])
             self._index(path)
+            if self.reject_run is not None and card.get("run"):
+                # The parked run learns the answer instead of waiting forever; nothing is sent.
+                self.clock.call_later(0.0, lambda: self.reject_run(dict(card)))
             return card
         if decision != "send":
             raise CommandError("bad_decision", "decision must be send or dismiss")

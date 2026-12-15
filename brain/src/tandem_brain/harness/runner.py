@@ -14,6 +14,7 @@ from typing import Any
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from tandem_brain.errors import CommandError
+from tandem_brain.harness.context import CURRENT_RUN
 from tandem_brain import workspace
 from tandem_brain.server.run_tokens import RunTokens
 
@@ -37,6 +38,7 @@ class Run:
         self._task = asyncio.create_task(self._drive(resume))
 
     async def _drive(self, resume: dict[str, Any] | None) -> None:
+        CURRENT_RUN.set(self.id)
         try:
             async for event in self.adapter.events(self.task, self.id, resume=resume):
                 kind = event.get("kind")
