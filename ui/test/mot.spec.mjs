@@ -7,7 +7,12 @@ test('motion layer across pages', async ({ page }) => {
   const p = page;
   const errs = watchErrors(page);
   await p.goto('/?page=home');
-  await test.step('logo in rail', async () => { await expect(p.locator('.rail-logo svg circle[fill="#0070F3"]')).toBeVisible(); });
+  await test.step('logo in rail', async () => {
+    const logo = p.locator('.rail-logo img');
+    await expect(logo).toBeVisible();
+    await expect(logo).toHaveAttribute('src', /\/assets\/tandem\.svg$/);
+    await logo.evaluate(image => image.decode());
+  });
   await test.step('toast deck', async () => { await p.click('[data-act="notif"]'); await p.click('[data-act="notif-demo"]'); await p.click('[data-act="notif"]').catch(() => {}); await p.waitForTimeout(2700); await p.hover('#toasts .toast'); await p.waitForTimeout(400); await p.mouse.move(700, 500); });
   await test.step('dialog zoom', async () => { await p.goto('/?page=calendar'); await p.waitForTimeout(500); await p.click('[data-dlg="event"]'); await p.waitForTimeout(120); await p.waitForTimeout(300); await p.click('[data-act="dlg-x"]'); await p.waitForTimeout(300); if (await p.$('#modal.open')) throw new Error('still open'); });
   await test.step('seg slide', async () => { await p.click('[data-act="cal-view"][data-v="agenda"]'); await p.waitForTimeout(80); await p.waitForTimeout(300); await p.click('[data-act="cal-view"][data-v="week"]'); await p.waitForTimeout(300); });

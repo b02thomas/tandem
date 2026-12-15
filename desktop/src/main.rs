@@ -705,24 +705,19 @@ fn intro_at_tray(app: &AppHandle, tray: Option<tauri::Rect>, text: &str) {
 
 // ---------- menu bar icon ----------
 
-/// Signed distance in [0, 100] brand coordinates to the Tandem Open Ring + upper-right dot (`ui/motion/index.js:14`).
-fn tandem_mark_sdf(x: f64, y: f64) -> f64 {
-    let dot = (x - 73.33).hypot(y - 26.67) - 9.6;
-    let dx = x - 50.0;
-    let dy = y - 50.0;
-    let theta = dy.atan2(dx).to_degrees();
-    // Gap sits in the upper-right quadrant between -82 deg (54.59, 17.32) and -8 deg (82.68, 45.41).
-    let ring = if theta > -82.0 && theta < -8.0 {
-        let cap_a = (x - 54.59).hypot(y - 17.32);
-        let cap_b = (x - 82.68).hypot(y - 45.41);
-        cap_a.min(cap_b) - 7.0
-    } else {
-        (dx.hypot(dy) - 33.0).abs() - 7.0
-    };
-    dot.min(ring)
+/// Monochrome silhouette of ui/assets/tandem.svg in its 100-unit view box.
+/// The small LED globe uses three stepped widths so it survives template tinting.
+fn tandem_mark(x: f64, y: f64) -> bool {
+    let dx = (x - 78.0).abs();
+    let dy = (y - 26.0).abs();
+    let globe = (dx.max(dy) <= 12.0 && dx.min(dy) <= 6.0) || dx.max(dy) <= 9.0;
+    let slant = x + (y - 76.0) * 0.52;
+    let left = (24.0..=76.0).contains(&y) && (17.0..=35.0).contains(&slant);
+    let right = (42.0..=76.0).contains(&y) && (43.0..=61.0).contains(&slant);
+    globe || left || right
 }
 
-/// Renders the Tandem Open Ring + dot at 36×36 px (18 pt @ 2x) with 4×4 supersampling.
+/// Render at 36x36 px (18 pt @ 2x) with 4x4 supersampling.
 /// Black on transparent, used as a macOS template image so the system tints it for light, dark and active menu bars.
 fn tray_image() -> tauri::image::Image<'static> {
     const N: usize = 36;
@@ -736,7 +731,7 @@ fn tray_image() -> tauri::image::Image<'static> {
                 for sx in 0..SUB {
                     let x = (px as f64 + (sx as f64 + 0.5) / SUB as f64) * scale;
                     let y = (py as f64 + (sy as f64 + 0.5) / SUB as f64) * scale;
-                    if tandem_mark_sdf(x, y) <= 0.0 {
+                    if tandem_mark(x, y) {
                         hits += 1;
                     }
                 }
@@ -2206,18 +2201,17 @@ mod tests {
     }
 
     #[test]
-    fn tray_icon_renders_tandem_open_ring_with_hollow_center_and_dot() {
+    fn tray_icon_renders_tandem_strokes_and_separate_pixel_globe() {
         let img = tray_image();
         assert_eq!((img.width(), img.height()), (36, 36));
         let rgba = img.rgba();
         let alpha = |px: usize, py: usize| rgba[(py * 36 + px) * 4 + 3];
-        // Center of the ring (18, 18) is transparent (hollow ring, not the old filled Sidekick blob).
-        assert_eq!(alpha(18, 18), 0);
-        // Left arc of the ring (~x=6, y=18) is opaque.
-        assert_eq!(alpha(6, 18), 255);
-        // Bottom arc of the ring (~x=18, y=30) is opaque.
-        assert_eq!(alpha(18, 30), 255);
-        // Upper-right dot (~x=26, y=9) is opaque.
-        assert_eq!(alpha(26, 9), 255);
+        // Two separate diagonal strokes at mid-height, with clear outside margins.
+        for x in [6, 12, 18, 22, 30] {
+            let expected = if x == 12 || x == 22 { 255 } else { 0 };
+            assert_eq!(alpha(x, 18), expected, "x={x}");
+        }
+        assert_eq!(alpha(28, 9), 255);
+        assert_eq!(alpha(28, 14), 0);
     }
 }

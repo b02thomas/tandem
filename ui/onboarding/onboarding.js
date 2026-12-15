@@ -1,3 +1,4 @@
+import { logoImage } from '../brand.js';
 import { native, on, request } from './bridge.js';
 import { formatHotkey, hotkeyCaps, hotkeyDomKeys, normalizeHotkeys } from '../preferences.js';
 
@@ -15,8 +16,6 @@ const P = {
 };
 const ic = (n, s = 16, w = 1.8) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
 const drawChk = (s = 12) => `<svg class="ic dchk" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="1" d="M20 6 9 17l-5-5"/></svg>`;
-const RING = (s, dot = '#0070F3') => `<svg width="${s}" height="${s}" viewBox="0 0 100 100" aria-hidden="true"><path d="M82.68 45.41A33 33 0 1 1 54.59 17.32" fill="none" stroke="currentColor" stroke-width="13" stroke-linecap="round"/><circle cx="73.33" cy="26.67" r="9" fill="${dot}"/></svg>`;
-
 /* ---------- state ---------- */
 const COL = { amber: ['150,90,20', '245,165,36', '255,200,90', '255,236,190'], blue: ['30,58,138', '59,130,246', '125,211,252', '224,242,254'], emerald: ['6,95,70', '16,185,129', '110,231,183', '209,250,229'], mono: ['63,63,70', '161,161,170', '228,228,231', '255,255,255'] };
 const stored = await request('settings.get').catch(() => ({}));
@@ -182,7 +181,7 @@ const STEPS = [
   { id: 'you', t: 'About you', opt: true, ok: () => true, quip: () => 'Four quick questions.',
     h: () => { const Q = QUESTIONS(first() || 'friend'), q = Q[S.ci];
       return `<div class="build"><div class="kicker">Getting to know you · ${Math.min(S.ci + 1, Q.length)} of ${Q.length}</div><h1>Four quick questions</h1><p class="lead">So my language and first drafts already sound right. Answer by tapping, typing, or holding <span class="kbd">${esc(formatHotkey(HK.talk))}</span>.</p></div>
-      <div class="chat" id="chat">${S.chat.map(([who, tx]) => `<div class="msg ${who === 'me' ? 'me' : ''}">${who === 'me' ? '' : `<span class="av" style="color:rgb(var(--orb))">${RING(26)}</span>`}<p>${esc(tx)}</p></div>`).join('')}</div>
+      <div class="chat" id="chat">${S.chat.map(([who, tx]) => `<div class="msg ${who === 'me' ? 'me' : ''}">${who === 'me' ? '' : `<span class="av" style="color:rgb(var(--orb))">${logoImage(26)}</span>`}<p>${esc(tx)}</p></div>`).join('')}</div>
       ${q ? `<div class="blk"><div class="chips">${q[1].map((a) => `<button type="button" class="chip" data-act="answer" data-v="${esc(a)}">${esc(a)}</button>`).join('')}</div><label class="field sm" style="margin-top:10px"><input id="in-answer" placeholder="Or type your answer and press Enter" aria-label="Your answer" maxlength="200"></label></div>` : ''}
       ${S.facts.length ? `<div class="facts"><span class="lbl">What I'll remember</span>${S.facts.map((f) => `<div class="fact">${ic('brain', 13)}${esc(f)}</div>`).join('')}</div>` : ''}`; } },
   { id: 'keys', t: 'Shortcuts', ok: () => true, quip: () => `Try it: hold ${formatHotkey(HK.talk)}.`,
@@ -195,7 +194,7 @@ const STEPS = [
       <p class="hint" id="heard"></p></div>` },
   { id: 'done', t: 'Ready', ok: () => true, quip: () => `Ready when you are, ${first() || 'friend'}.`,
     h: () => `<div class="build"><div class="kicker">All set</div><h1>Find me up here</h1><p class="lead">I live in your menu bar. Click the ring to open the workspace, or just hold <span class="kbd">${esc(formatHotkey(HK.talk))}</span> and talk.</p>
-      <div class="menubar" aria-hidden="true"><b style="color:var(--text)"></b><span>File</span><span>Edit</span><span>View</span><span class="sp"></span><span class="me">${RING(15)}</span><span>${ic('screen', 14)}</span><span>Fri 11 Dec 09:41</span></div>
+      <div class="menubar" aria-hidden="true"><b style="color:var(--text)"></b><span>File</span><span>Edit</span><span>View</span><span class="sp"></span><span class="me">${logoImage(15)}</span><span>${ic('screen', 14)}</span><span>Fri 11 Dec 09:41</span></div>
       <div class="rows recap">${[['Name', esc(first())], ['Second Brain', `<code class="mono">${esc(brainPath())}</code> · ${S.projects.length} projects`], ['AI', `${nAI()} connected · main ${esc(S.mainLbl || (SUBS.find((x) => x.k === S.main) || {}).n || '')}`], ['Voice', `${S.voice === 'live' ? 'Gemini Live' : 'Classic'} · ${S.reply}`], ['Apps', `${Object.values(S.apps).filter((v) => v === 2).length} connected`], ['Remembered', `${S.facts.length} facts`]].map(([k, v]) => `<div class="row" style="min-height:44px"><div class="tx"><span>${k}</span></div><b style="font-size:13px;font-weight:550">${v}</b></div>`).join('')}</div></div>` },
 ];
 
@@ -471,7 +470,7 @@ $('#skip').onclick = () => go(S.step + 1);
 
 document.documentElement.dataset.theme = new URLSearchParams(location.search).get('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
 const setApp = (n) => { S.app = n; $$('.pn').forEach((e) => { e.textContent = n; }); document.title = `Welcome to ${n}`; };
-$('#logo').innerHTML = RING(18);
+$('#logo').innerHTML = logoImage(18);
 on('auth', ({ phase, text, error }) => {
   if (phase === 'status' && text) {
     S.pendingText = text;

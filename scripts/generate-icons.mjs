@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Deterministically generates all Tandem desktop icons (macOS .icns, Windows .ico, PNGs) and the macOS DMG background
-// from the canonical Tandem Open Ring brand mark (ui/motion/index.js:14-16).
+// from the same LED logo used by the workspace and onboarding.
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -15,43 +15,14 @@ const dmgDir = resolve(root, 'desktop/dmg');
 const require = createRequire(import.meta.url);
 const { chromium } = require(resolve(root, 'ui/node_modules/@playwright/test'));
 
-// Canonical Tandem Open Ring + Blue Dot geometry (ui/motion/index.js:14-16).
-// Apple macOS Big Sur+ squircle inset (~9.6% margin on a 1024 canvas = 828x828 squircle) so Dock & Finder proportions match native macOS apps.
-const iconHtml = (edgeToEdge = false) => {
-  const pad = edgeToEdge ? 0 : 9.6;
-  const size = 100 - pad * 2;
-  const rx = size * 0.225;
-  const ringScale = size * 0.0072;
-  const ringOff = pad + (size - 100 * ringScale) / 2;
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
-    svg { display: block; width: 100vw; height: 100vh; }
-  </style></head><body>
-  <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#1E1E24"/>
-        <stop offset="100%" stop-color="#070709"/>
-      </linearGradient>
-      <radialGradient id="glow" cx="73%" cy="27%" r="55%">
-        <stop offset="0%" stop-color="#0070F3" stop-opacity="0.22"/>
-        <stop offset="100%" stop-color="#0070F3" stop-opacity="0"/>
-      </radialGradient>
-      <filter id="sh" x="-15%" y="-15%" width="130%" height="135%">
-        <feDropShadow dx="0" dy="2.2" stdDeviation="2.4" flood-color="#000000" flood-opacity="0.46"/>
-      </filter>
-    </defs>
-    <g filter="${edgeToEdge ? '' : 'url(#sh)'}">
-      <rect x="${pad}" y="${pad}" width="${size}" height="${size}" rx="${rx}" fill="url(#bg)"/>
-      <rect x="${pad}" y="${pad}" width="${size}" height="${size}" rx="${rx}" fill="url(#glow)"/>
-      <rect x="${pad + 0.45}" y="${pad + 0.45}" width="${size - 0.9}" height="${size - 0.9}" rx="${rx - 0.45}" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="0.9"/>
-    </g>
-    <g transform="translate(${ringOff} ${ringOff}) scale(${ringScale})">
-      <path d="M82.68 45.41A33 33 0 1 1 54.59 17.32" fill="none" stroke="#FAFAFA" stroke-width="13" stroke-linecap="round"/>
-      <circle cx="73.33" cy="26.67" r="9.2" fill="#0070F3"/>
-    </g>
-  </svg></body></html>`;
-};
+const logo = readFileSync(join(root, 'ui/assets/tandem.svg'), 'utf8');
+// Preserve the native macOS inset while keeping the website artwork intact.
+const iconHtml = (edgeToEdge = false) => `<!doctype html>
+<style>
+  body { margin: 0; background: transparent; }
+  svg { display: block; width: 100vw; height: 100vh; }
+  ${edgeToEdge ? '' : 'svg { transform: scale(.808); filter: drop-shadow(0 1.5vh 2vh #0006); }'}
+</style>${logo}`;
 
 // DMG installer backdrop matching desktop/tauri.macos.conf.json (660x400, app at 165,222, Applications at 495,222).
 const dmgHtml = `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -70,10 +41,7 @@ const dmgHtml = `<!doctype html><html><head><meta charset="utf-8"><style>
   <div class="wrap">
     <div class="hdr">
       <div class="brand">
-        <svg width="24" height="24" viewBox="0 0 100 100" fill="none">
-          <path d="M82.68 45.41A33 33 0 1 1 54.59 17.32" stroke="#FAFAFA" stroke-width="13" stroke-linecap="round"/>
-          <circle cx="73.33" cy="26.67" r="9.2" fill="#0070F3"/>
-        </svg>
+        ${logo.replace('<svg ', '<svg width="24" height="24" ')}
         <span>Tandem</span>
       </div>
       <div class="sub">Drag Tandem to Applications to install</div>

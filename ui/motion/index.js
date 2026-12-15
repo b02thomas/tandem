@@ -1,3 +1,4 @@
+import { logoImage, logoUrl } from '../brand.js';
 import { J } from '../core.js';
 /* Motion layer: the variants chosen in design/jarvis-motion-gallery.html (export 2026-12-11), wired into the prototype.
    Numbers in the comments are the gallery card numbers. Everything collapses to instant state changes under
@@ -10,15 +11,20 @@ const later = (fn) => setTimeout(fn, 0);
 const nowHM = () => new Date().toTimeString().slice(0, 5);
 const drawChk = (s = 13, sw = 3) => `<svg class="ic dchk" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M20 6 9 17l-5-5"/></svg>`;
 
-/* ---------- logo: Open Ring (thick ring open at the upper right, one dot waiting in the gap) ---------- */
-const RING = 'M82.68 45.41A33 33 0 1 1 54.59 17.32', DOT = [73.33, 26.67];
-J.logoSvg = (s, body = 'currentColor', dot = '#0070F3') => `<svg width="${s}" height="${s}" viewBox="0 0 100 100" aria-hidden="true"><path d="${RING}" fill="none" stroke="${body}" stroke-width="13" stroke-linecap="round"/><circle cx="${DOT[0]}" cy="${DOT[1]}" r="9" fill="${dot}"/></svg>`;
-J.appIcon = (s) => `<svg width="${s}" height="${s}" viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="jvg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#18181B"/><stop offset="1" stop-color="#000"/></linearGradient></defs><rect width="100" height="100" rx="23" fill="url(#jvg)"/><rect x=".5" y=".5" width="99" height="99" rx="22.5" fill="none" stroke="#fff" stroke-opacity=".12"/><g transform="translate(14 14) scale(.72)"><path d="${RING}" fill="none" stroke="#fff" stroke-width="13" stroke-linecap="round"/><circle cx="${DOT[0]}" cy="${DOT[1]}" r="9" fill="#0070F3"/></g></svg>`;
+J.appIcon = logoImage;
 const brand = () => {
-  const r = $('.rail-logo'); if (r && r.dataset.logo !== 'ring') { r.innerHTML = J.logoSvg(22); r.dataset.logo = 'ring'; }
-  const t = $('.top-title'); if (t && !t.querySelector('svg')) t.insertAdjacentHTML('afterbegin', J.logoSvg(14));
+  const rail = $('.rail-logo');
+  if (rail && !rail.dataset.logo) {
+    rail.innerHTML = logoImage(26);
+    rail.dataset.logo = 'tandem';
+  }
+  const title = $('.top-title');
+  if (title && !title.querySelector('img')) title.insertAdjacentHTML('afterbegin', logoImage(16));
 };
-(() => { const l = document.createElement('link'); l.rel = 'icon'; l.href = 'data:image/svg+xml,' + encodeURIComponent(J.appIcon(64).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ')); document.head.append(l); })();
+const favicon = document.createElement('link');
+favicon.rel = 'icon';
+favicon.href = logoUrl;
+document.head.append(favicon);
 
 /* ---------- Tandem LED-Globus (Option D · Living Aurora) — identical engine to ui/overlay/jarvis.js ---------- */
 const GLOBE_COL = { amber: ['150,90,20', '245,165,36', '255,200,90', '255,236,190'], blue: ['30,58,138', '59,130,246', '125,211,252', '224,242,254'], emerald: ['6,95,70', '16,185,129', '110,231,183', '209,250,229'], mono: ['63,63,70', '161,161,170', '228,228,231', '255,255,255'], alert: ['127,29,29', '239,68,68', '252,165,165', '254,226,226'] };
