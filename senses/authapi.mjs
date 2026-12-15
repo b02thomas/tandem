@@ -59,7 +59,14 @@ export function authRoutes({ state, oauthProviders, login, cancel, code, logout,
       else throw unknownKey(id);
       return { ok: true };
     },
-    'GET /keys/list': () => providerKey.list(),
+    'GET /keys/list': async () => {
+      const rows = [...(await providerKey.list())];
+      const comp = await secrets.get?.('composio').catch?.(() => null);
+      if (typeof comp === 'string' && comp.trim()) {
+        rows.push({ id: 'composio', name: 'Composio (BYOK)', logo: null, last4: comp.trim().slice(-4) });
+      }
+      return rows;
+    },
     // Server-sent events: each `auth` event as `event: auth`, until the brain closes the stream.
     'GET /events': (req, { res }) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });

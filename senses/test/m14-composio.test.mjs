@@ -9,11 +9,23 @@ const seen = [];
 const routes = composioRoutes({ get: async () => 'comp_live_secret_9999' }, async (url, opts) => {
   const body = opts?.body ? JSON.parse(opts.body) : null;
   seen.push({ url, method: opts?.method || 'GET', body });
+  if (url.includes('/auth_configs?toolkit_slug=outlook')) {
+    return Response.json({ items: [{ id: 'ac_outlook_1', status: 'ENABLED' }] });
+  }
+  if (url.includes('/auth_configs?toolkit_slug=gmail')) {
+    return Response.json({ items: [] });
+  }
+  if (url.endsWith('/auth_configs') && opts?.method === 'POST') {
+    return Response.json({ auth_config: { id: `ac_${body.toolkit.slug}_new` } });
+  }
   if (url.endsWith('/connected_accounts/link')) {
-    if (body.toolkit === 'outlook') {
+    if (body.auth_config_id === 'ac_outlook_1') {
       return Response.json({ id: 'ca_out_1', redirect_url: 'https://backend.composio.dev/oauth/outlook' });
     }
     return Response.json({ id: 'ca_bad', redirect_url: 'javascript:alert(1)' });
+  }
+  if (url.includes('/tools?toolkit_slug=outlook')) {
+    return Response.json({ items: [{ slug: 'OUTLOOK_LIST_MESSAGES', name: 'List Messages', description: 'List mail' }] });
   }
   if (url.includes('/connected_accounts/ca_out_1')) {
     if (opts?.method === 'DELETE') return Response.json({ deleted: true });
@@ -25,11 +37,16 @@ const routes = composioRoutes({ get: async () => 'comp_live_secret_9999' }, asyn
   return Response.json({ successful: true, data: { sent: true, messages: [] } });
 });
 
-// 1. Multi-account link passes allow_multiple: true and returns safe redirect_url
+// 1. Multi-account link resolves auth_config_id, passes allow_multiple: true and returns safe redirect_url
 const linked = await routes['POST /composio/link'](null, { body: { toolkit: 'outlook', alias: 'Uni', user_id: 'u1' } });
 assert.equal(linked.request_id, 'ca_out_1');
+assert.equal(linked.auth_config_id, 'ac_outlook_1');
 assert.equal(linked.redirect_url, 'https://backend.composio.dev/oauth/outlook');
-assert.equal(seen[0].body.allow_multiple, true);
+const linkCall = seen.find((s) => s.url.endsWith('/connected_accounts/link'));
+assert.equal(linkCall.body.allow_multiple, true);
+assert.equal(linkCall.body.auth_config_id, 'ac_outlook_1');
+const tools = await routes['GET /composio/tools'](null, { query: new URLSearchParams('toolkit=outlook') });
+assert.equal(tools.tools[0].slug, 'OUTLOOK_LIST_MESSAGES');
 
 // 2. Unsafe redirect_url is blocked by safety.mjs
 await assert.rejects(

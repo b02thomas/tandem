@@ -19,6 +19,11 @@ const TOOLKIT_MAP = {
   ocal: 'outlookcalendar',
   drive: 'googledrive',
   onedrive: 'onedrive',
+  slack: 'slack',
+  github: 'github',
+  linear: 'linear',
+  notion: 'notion',
+  dropbox: 'dropbox',
 };
 const PRIORITY_ORDER = ['outlook', 'gmail', 'gcal', 'drive', 'acal'];
 
@@ -143,11 +148,24 @@ J.act['gmail-sync'] = (el) => { el.dataset.app = 'gmail'; return J.act['conn-syn
 async function finishDesktopLink(appId, label, kind) {
   const toolkit = TOOLKIT_MAP[appId];
   if (!toolkit) throw new Error(`${appId} linking is not configured yet.`);
+  const host = $('#oauth');
+  const setMsg = (msg) => { if (host && host.isConnected) host.innerHTML = `<div class="step on"><span class="m-spin" style="display:inline-block;margin-right:8px"></span>${esc(msg)}</div>`; };
+  setMsg(`Starting ${J.APPS[appId]?.name || appId} sign-in via Composio…`);
   const link = await request('connectors.link', { toolkit, alias: label || 'Primary' });
   if (link?.redirect_url && globalThis.__TAURI__?.core?.invoke) {
     await globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'open_link', url: link.redirect_url } }).catch(() => {});
   }
-  const st = await request('connectors.status', { request_id: link.request_id });
+  setMsg('Browser opened — finish signing in there, then return to Tandem…');
+  let st = null;
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    if (host && !host.isConnected) throw new Error('Sign-in cancelled.');
+    st = await request('connectors.status', { request_id: link.request_id });
+    if (st?.status === 'ACTIVE') break;
+    if (st?.status === 'FAILED') throw new Error('Composio reported sign-in failed. Please try again.');
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  if (st?.status !== 'ACTIVE') throw new Error('Timed out waiting for browser sign-in.');
   const acct = { n: label || 'Primary', d: kind || J.APPS[appId].name, on: true, connectedAccountId: st?.connected_account_id || link.request_id };
   const existing = J.conn[appId];
   if (existing) await connApply('update', appId, { accts: [...existing.accts, acct] });

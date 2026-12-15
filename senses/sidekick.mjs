@@ -68,6 +68,7 @@ import { chatRoute } from './gateway.mjs';
 import { checkHarnessInstall, ASK as INSTALL_ASK } from './safety.mjs';
 import { harnessProbes, probeRoute, probeSystemClaude, resolveSystemClaude } from './harness.mjs';
 import { authRoutes } from './authapi.mjs';
+import { signInWithClaudeCodeSafe } from './claudecode-login.mjs';
 import { composioRoutes } from './composio.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
@@ -130,7 +131,7 @@ try { mkdirSync(WORKDIR, { recursive: true }); } catch (e) { console.error(`[wor
 const OAUTH = {
   anthropic: (cb, signal) => {
     const sys = resolveClaudeCodeBinary() ? undefined : resolveSystemClaude();
-    return signInWithClaudeCode(auth, cb, { signal, ...(sys ? { binary: sys } : {}) });
+    return signInWithClaudeCodeSafe(auth, cb, { signal, ...(sys ? { binary: sys } : {}) });
   },
   // The current sign-in's ID token skips OpenAI's account picker.
   openai: async (cb, signal) => { const previous = await auth.getCredentials(OPENAI_CHATGPT_KEY).catch(() => null); return loginChatGPT(cb, { ...(previous ? { previous } : {}), signal }); },
@@ -3054,10 +3055,21 @@ const signInState = () => ({
   oauth: signInCards(Object.keys(OAUTH), (id) => oauthOn.get(id), PROVIDER_LABELS, Object.fromEntries(signInDetails)),
   apikey: keyCards(AUTH_PROVIDERS, (id) => keyOn.get(id)),
 });
+const PROVIDER_LOGO = {
+  anthropic: 'claude',
+  openai: 'openai',
+  gemini: 'gemini',
+  xai: 'grok',
+  deepseek: 'deepseek',
+  mistral: 'mistral',
+  openrouter: 'openrouter',
+  huggingface: 'hugging-face',
+  ollama: 'ollama',
+};
 const modelKeyRows = () => keyCards(AUTH_PROVIDERS, (id) => keyOn.get(id))
   .map((key) => ({
     id: key.id, name: key.id === 'gemini' ? 'Gemini · chat and Live voice' : key.name,
-    logo: storageKeyProvider(key.id), last4: keyOn.get(key.id) ? keyLast4.get(key.id) ?? null : null,
+    logo: PROVIDER_LOGO[storageKeyProvider(key.id)] ?? null, last4: keyOn.get(key.id) ? keyLast4.get(key.id) ?? null : null,
   }))
   .sort((a, b) => (a.id === 'gemini' ? -1 : b.id === 'gemini' ? 1 : 0));
 const modelSubscriptions = () => signInState().oauth.map((card) => ({

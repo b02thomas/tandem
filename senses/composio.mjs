@@ -14,6 +14,11 @@ const ALLOWED_TOOLKITS = new Set([
   'outlookcalendar',
   'googledrive',
   'onedrive',
+  'slack',
+  'github',
+  'linear',
+  'notion',
+  'dropbox',
 ]);
 const GRANT_TTL_MS = 5 * 60_000;
 
@@ -51,6 +56,33 @@ export function composioRoutes(secrets, request = fetch) {
     for (const [tok, info] of grants) if (info.exp <= now) grants.delete(tok);
   };
 
+  const resolveAuthConfigId = async (tk, key) => {
+    const listRes = await request(`${COMPOSIO_BASE}/auth_configs?toolkit_slug=${encodeURIComponent(tk)}`, {
+      method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
+      headers: { 'x-api-key': key },
+    });
+    const listData = listRes.ok ? await listRes.json().catch(() => null) : null;
+    const items = Array.isArray(listData?.items) ? listData.items : Array.isArray(listData) ? listData : [];
+    const existing = items.find((c) => c && c.id && String(c.status || 'ENABLED').toUpperCase() !== 'DISABLED');
+    if (existing?.id) return existing.id;
+
+    const createRes = await request(`${COMPOSIO_BASE}/auth_configs`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+      headers: { 'x-api-key': key, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        toolkit: { slug: tk },
+        auth_config: { type: 'use_composio_managed_auth', name: `Tandem ${tk}` },
+      }),
+    });
+    const created = await createRes.json().catch(() => null);
+    const createdId = created?.auth_config?.id || created?.id || '';
+    if (!createRes.ok || !createdId) {
+      const detail = created?.error?.message || created?.message || createRes.statusText || 'auth_config_failed';
+      throw new HttpError(502, 'auth_config_failed', `Composio auth config for ${tk} failed: ${detail}`);
+    }
+    return createdId;
+  };
+
   return {
     'POST /composio/link': async (_req, { body }) => {
       const { toolkit, alias = '', user_id } = body || {};
@@ -62,22 +94,45 @@ export function composioRoutes(secrets, request = fetch) {
         throw new HttpError(400, 'bad_user', 'user_id is required');
       }
       const key = await requireKey();
+      const authConfigId = await resolveAuthConfigId(tk, key);
+      const payload = { auth_config_id: authConfigId, user_id, allow_multiple: true };
+      if (String(alias || '').trim()) payload.alias = String(alias).trim();
       const response = await request(`${COMPOSIO_BASE}/connected_accounts/link`, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
         headers: { 'x-api-key': key, 'content-type': 'application/json' },
-        body: JSON.stringify({ toolkit: tk, user_id, allow_multiple: true }),
+        body: JSON.stringify(payload),
       });
-      const data = response.ok ? await response.json().catch(() => null) : null;
+      const data = await response.json().catch(() => null);
       const redirectUrl = data?.redirect_url || data?.redirectUrl || '';
       const requestId = data?.id || data?.connected_account_id || data?.request_id || '';
-      if (!redirectUrl || !requestId) {
-        throw new HttpError(502, 'link_failed', 'Composio could not start account linking');
+      if (!response.ok || !redirectUrl || !requestId) {
+        const detail = data?.error?.message || data?.message || response.statusText || 'unknown error';
+        throw new HttpError(502, 'link_failed', `Composio could not start account linking: ${detail}`);
       }
       const verdict = checkLink(redirectUrl);
       if (verdict.level !== SAFE) {
         throw new HttpError(403, 'unsafe_redirect', `Blocked unsafe OAuth redirect: ${verdict.reason}`);
       }
-      return { redirect_url: redirectUrl, request_id: requestId, toolkit: tk, alias: String(alias || '').trim() };
+      return { redirect_url: redirectUrl, request_id: requestId, toolkit: tk, alias: String(alias || '').trim(), auth_config_id: authConfigId };
+    },
+
+    'GET /composio/tools': async (_req, { query }) => {
+      const tk = String(query?.get?.('toolkit') || '').trim().toLowerCase();
+      if (!ALLOWED_TOOLKITS.has(tk)) {
+        throw new HttpError(400, 'bad_toolkit', `Unsupported toolkit ${tk || '(empty)'}`);
+      }
+      const key = await requireKey();
+      const response = await request(`${COMPOSIO_BASE}/tools?toolkit_slug=${encodeURIComponent(tk)}&limit=50`, {
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
+        headers: { 'x-api-key': key },
+      });
+      const data = response.ok ? await response.json().catch(() => null) : null;
+      if (!data) throw new HttpError(502, 'tools_failed', `Could not list Composio tools for ${tk}`);
+      const items = Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : [];
+      return {
+        toolkit: tk,
+        tools: items.map((t) => ({ slug: t.slug || t.name || '', name: t.name || t.slug || '', description: t.description || '' })),
+      };
     },
 
     'GET /composio/link/:id': async (_req, { params }) => {

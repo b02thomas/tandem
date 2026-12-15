@@ -10,14 +10,26 @@ Object.assign(J.icons, {
   external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
 });
-const logo = (f, s = 30) => `<span class="lg" style="width:${s}px;height:${s}px"><img src="assets/logos/${f}.svg" alt="" width="${Math.round(s * .64)}" height="${Math.round(s * .64)}"></span>`;
+const KNOWN_LOGOS = new Set([
+  'apple', 'claude-code', 'claude', 'codex', 'deepseek', 'gemini', 'github', 'gmail',
+  'google-calendar', 'grok', 'hugging-face', 'mistral', 'ollama', 'openai', 'openrouter', 'slack', 'whatsapp',
+]);
+const LOGO_ALIAS = { anthropic: 'claude', xai: 'grok', huggingface: 'hugging-face' };
+const logo = (f, s = 30, label = '') => {
+  const key = LOGO_ALIAS[f] || f;
+  if (key && KNOWN_LOGOS.has(key)) {
+    return `<span class="lg" style="width:${s}px;height:${s}px"><img src="assets/logos/${key}.svg" alt="" width="${Math.round(s * .64)}" height="${Math.round(s * .64)}"></span>`;
+  }
+  const mono = String(label || f || 'AI').replace(/[^A-Za-z0-9 ]/g, '').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || 'AI';
+  return `<span class="lg mono" style="width:${s}px;height:${s}px;font-size:${Math.round(s * .36)}px;font-weight:700;color:var(--sub)">${esc(mono)}</span>`;
+};
 const drawChk = (s = 13) => `<svg class="ic dchk" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M20 6 9 17l-5-5"/></svg>`;
 
 /* ---------- state: what the brain reports for this Mac, re-read after every change ---------- */
 const M = { state: null, pending: null, pendingText: '', keyEdit: null, keyVal: '', showMoreKeys: false };
 async function load(refresh = false) {
   const [auth, clis, keys, local, roles, models] = await Promise.all([request('auth.state'), request('harness.list', { refresh }), request('keys.list'), request('models.local'), request('models.roles'), request('models.list')]);
-  M.state = { subs: auth.subs, clis, keys, local, roles: roles?.roles ?? roles, models };
+  M.state = { subs: auth.subs, clis, keys: (keys || []).filter((k) => k.id !== 'composio'), local, roles: roles?.roles ?? roles, models };
   for (const notice of roles?.notifications ?? []) J.toast({ kind: 'warn', title: 'Default model changed', body: notice });
 }
 const reload = () => load().then(() => J.refresh());
@@ -35,7 +47,7 @@ J.modelsTab = () => {
   };
   const cliRow = (c) => `<div class="mrow">${c.logo ? logo(c.logo) : ic('terminal', 20)}<div class="sr-t"><b>${esc(c.n)}</b><span>${c.ver ? `<span class="ok-l">${drawChk(12)}Installed · ${esc(c.ver)}</span> <span class="mono tiny muted">${esc(c.path)}</span>` : c.installing ? `<span class="muted"><span class="m-spin" style="display:inline-block;vertical-align:-2px;margin-right:6px"></span>${esc(c.progress || 'Installing…')}</span>` : `<span style="color:var(--amber)">Not found on this Mac</span> <span class="mono tiny muted">${esc(c.inst)}</span>`}</span><span class="tiny muted">${esc(c.login)}</span></div>${c.ver || !c.inst ? `<button class="btn sm ghost" data-act="mdl-check" data-v="${esc(c.k)}">${ic('refresh', 13)}Check again</button>` : c.installing ? '' : `<button class="btn sm" data-act="mdl-install" data-v="${esc(c.k)}">${ic('download', 13)}Download</button>`}</div>`;
   const keys = M.showMoreKeys ? M.state.keys : M.state.keys.slice(0, 6);
-  const keyRow = ({ id: k, name: n, logo: lg, last4 }) => { const val = last4 && `•••• ${last4}`; return `<div class="mrow">${lg ? logo(lg) : `<span class="lg">${ic('key', 15)}</span>`}<div class="sr-t"><b>${esc(n)}</b><span>${val ? `<span class="ok-l">${drawChk(12)}Key saved · ${esc(val)}</span>` : '<span class="muted">No key</span>'}</span></div>
+  const keyRow = ({ id: k, name: n, logo: lg, last4 }) => { const val = last4 && `•••• ${last4}`; return `<div class="mrow">${lg ? logo(lg, 30, n) : logo('', 30, n)}<div class="sr-t"><b>${esc(n)}</b><span>${val ? `<span class="ok-l">${drawChk(12)}Key saved · ${esc(val)}</span>` : '<span class="muted">No key</span>'}</span></div>
     ${M.keyEdit === k ? `<input class="inp" style="width:220px" type="password" placeholder="Paste API key" data-in="mdl-key" data-v="${k}" autocomplete="off" spellcheck="false"><button class="btn sm p" data-act="mdl-key-save" data-v="${k}">Save</button><button class="btn sm ghost" data-act="mdl-key-x">Cancel</button>` : val ? `<button class="btn sm ghost" data-act="mdl-key-del" data-v="${k}">Remove</button>` : `<button class="btn sm" data-act="mdl-key-add" data-v="${k}">${ic('plus', 12)}Add key</button>`}</div>`; };
   const localRow = (l) => `<div class="mrow">${l.logo ? logo(l.logo) : `<span class="lg">${ic('cpu', 15)}</span>`}<div class="sr-t"><b>${esc(l.n)}</b><span>${l.state === 'running' ? `<span class="ok-l">${drawChk(12)}Running on localhost · ${l.models.length} models</span>` : '<span class="muted">Not running</span>'}</span>${l.models.length ? `<span class="tiny mono muted">${l.models.map(esc).join(' · ')}</span>` : ''}</div><button class="btn sm ghost" data-act="mdl-local" data-v="${l.k}">${ic('refresh', 13)}${l.state === 'running' ? 'Refresh' : 'Detect'}</button></div>`;
   const roleSel = (r) => {
