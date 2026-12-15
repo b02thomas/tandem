@@ -1363,6 +1363,7 @@ async function learnFacts(facts) {
 const memoryQueue = oneAtATime();
 const memoryPass = (s, why) => memoryQueue(() => memoryPassNow(s, why));
 async function memoryPassNow(s, why) {
+  if (BRAIN_CLIENT) return []; // Python Brain Memory + dream() owns memory in Tandem (M13 T13.1).
   const messages = s.messages.filter((m) => !isSummary(m));
   if (!config.model || !transcript(messages, userName, stripNote).trim()) return [];
   const t0 = Date.now();
@@ -3389,7 +3390,7 @@ async function jobTick() {
 let jobTimer = null;
 function scheduleJobs() {
   clearTimeout(jobTimer);
-  if (existsSync(path.join(DATA_DIR, 'jobs-imported.json'))) { jobTimer = null; return; }
+  if (BRAIN_CLIENT || existsSync(path.join(DATA_DIR, 'jobs-imported.json'))) { jobTimer = null; return; }
   const next = nextJobDue();
   const wait = next == null ? 60_000 : Math.max(250, Math.min(next - Date.now(), 60_000));
   jobTimer = setTimeout(async () => {

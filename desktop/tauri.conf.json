@@ -25,7 +25,9 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../senses/dist/": "sidecar/"
+      "../senses/dist/": "sidecar/",
+      "../LICENSE": "LICENSE",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
     },
     "macOS": {
       "minimumSystemVersion": "13.5"

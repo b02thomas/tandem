@@ -14,13 +14,13 @@ rm -rf dist && mkdir -p dist/node_modules
 # web_fetch (GG Coder's) loads its page and PDF readers by dynamic import, which a bundler can't follow: they stay
 # external and are copied below. linkedom is also bundled, because web_search imports it directly.
 WEB_EXT=(--external:@mozilla/readability --external:turndown --external:turndown-plugin-gfm --external:unpdf)
-"$ES" sidekick.mjs --bundle --platform=node --format=esm --target=node22 --outfile=dist/sidekick.mjs \
-  --external:@huggingface/transformers --external:ogg-opus-decoder "${WEB_EXT[@]}" \
+"$ES" sidekick.mjs --bundle --minify --platform=node --format=esm --target=node22 --outfile=dist/sidekick.mjs \
+  --external:@huggingface/transformers --external:ogg-opus-decoder --external:sharp "${WEB_EXT[@]}" \
   --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
   --log-level=warning
 # Each background agent runs in its own process (agents.mjs forks it from the same folder).
-"$ES" agentrun.mjs --bundle --platform=node --format=esm --target=node22 --outfile=dist/agentrun.mjs \
-  --external:@huggingface/transformers --external:ogg-opus-decoder "${WEB_EXT[@]}" \
+"$ES" agentrun.mjs --bundle --minify --platform=node --format=esm --target=node22 --outfile=dist/agentrun.mjs \
+  --external:@huggingface/transformers --external:ogg-opus-decoder --external:sharp "${WEB_EXT[@]}" \
   --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
   --log-level=warning
 # The sign-in pages GG Coder's libraries show in the browser say Jarvis (rebrand.mjs); fails if their words moved.
@@ -46,6 +46,9 @@ function copy(name, from) {
 }
 for (const name of process.argv.slice(2)) copy(name, process.cwd());
 EOF
+# Prune source maps, TypeScript declarations, docs and tests from bundled reader packages (M13 T13.2).
+find dist/node_modules \( -name "*.map" -o -name "*.d.ts" -o -name "*.ts" -o -name "README*" -o -name "CHANGELOG*" -o -name "HISTORY*" \) -delete 2>/dev/null || true
+find dist/node_modules -type d \( -name "test" -o -name "tests" -o -name "__tests__" -o -name "docs" -o -name "example" -o -name "examples" \) -prune -exec rm -rf {} + 2>/dev/null || true
 # The recorded beats (beats/make.mjs): the audio and its index, not the script.
 mkdir -p dist/beats && cp beats/index.json beats/*.pcm dist/beats/
 echo '{"type":"module"}' > dist/package.json

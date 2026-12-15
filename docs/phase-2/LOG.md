@@ -36,6 +36,13 @@ Fakten-Korrekturen: `FACT CHANGED: <Plan> / <Code> / <Datei:Zeile>`
 - T12.4 · 2026-12-15 · feat/m12-onboarding-settings · `rg -n "onboarding-legacy" --glob '!docs/**'` → 0 hits; `ui/onboarding-legacy/` und `senses/test/cp11-12-guide.test.mjs` entfernt, Fonts + OFL-Lizenzen nach `ui/overlay/fonts/` umgezogen, `desktop/src/main.rs` & `scripts/build.sh` bereinigt.
 - REVIEW (Gate M12) · 2026-12-15 · Alle 4 Suites (`brain` 194 passed, `ui` 35 commands + 9/9 Playwright specs, `desktop` 42 passed, `senses` komplett grün) + `./scripts/build.sh dev` grün. Code-Guardian Diff-Review grün (XSS-Escaping, OFL-Lizenzen erhalten, atomare `settings.json`-Schreibweise, 0 `onboarding-legacy`-Referenzen).
 
+## M13 · Jarvis technisch ablösen
+- T13.1 · 2026-12-15 · feat/m13-retire-jarvis · `senses/sidekick.mjs` (`memoryPassNow`, `scheduleJobs`) → doppelte Jarvis-Background-Loops (`memoryPassNow`, `scheduleJobs`) im Tandem-Modus (`BRAIN_CLIENT` aktiv) deaktiviert; native Fähigkeiten (`tandem-voice`, `tandem-hands`, `safety.mjs`, `live.mjs`, Auth/Models-Gateway) bleiben unverändert aktiv.
+- T13.2 · 2026-12-15 · feat/m13-retire-jarvis · `senses/scripts/prune-unused-deps.mjs`, `senses/package.json` (`npm run prune`), `senses/bundle.sh` (`--minify`, `--external:sharp`, Pruning von `.map`/`.d.ts`/`test/`/`docs/`) → `senses/node_modules` von **1,4 GB → 642 MB** (−760 MB) und `senses/dist` von **53 MB → 33 MB** (−20 MB) geschrumpft.
+- T13.3 · 2026-12-15 · feat/m13-retire-jarvis · `brain/tests/test_m13_migration_and_license.py` + `desktop/tauri.conf.json` (`../LICENSE`, `../THIRD_PARTY_NOTICES.md` in `bundle.resources`) → `~/Jarvis/`-Migrationspfad (`memory.json`, `jobs.json`, `settings.json`) und AGPL-3.0-Lizenzbündelung verifiziert.
+- REVIEW (Gate M13) · 2026-12-15 · Alle 4 Suites (`brain` 196 passed, `ui` 35 commands + 9/9 Playwright specs, `desktop` 42 passed, `senses` komplett grün nach Pruning & Minify) + `./scripts/build.sh dev` grün. Code-Guardian Diff-Review grün.
+
+
 
 
 
