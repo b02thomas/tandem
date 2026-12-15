@@ -19,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 tandem-brain = "tandem_brain.main:main"
+tandem = "tandem_brain.cli:main"
 
 [dependency-groups]
 dev = [

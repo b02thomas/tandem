@@ -74,6 +74,8 @@ class Memory:
         self.base.mkdir(parents=True, exist_ok=True)
         self.topics.mkdir(parents=True, exist_ok=True)
         self.dreams.mkdir(parents=True, exist_ok=True)
+        self.style = self.base / "style"
+        self.style.mkdir(parents=True, exist_ok=True)
 
     def note(self, text: str, source: str) -> str:
         text, source = str(text).strip(), str(source).strip()
@@ -189,6 +191,61 @@ class Memory:
                 imported += 1
         marker.write_text(json.dumps({"imported": imported, "source": str(source)}, indent=2) + "\n", encoding="utf-8")
         return imported
+
+    def record_style_diff(self, target: str, draft: str, final: str) -> str | None:
+        """Edit-Diff-Learning (M16 T16.5): store a concise style rule in Memory/style/<target>.md when a card is edited."""
+        d_clean, f_clean = str(draft or "").strip(), str(final or "").strip()
+        if not d_clean or not f_clean or d_clean == f_clean:
+            return None
+        slug = _slug(target or "general")
+        path = self.style / f"{slug}.md"
+        stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+        entry = (
+            f"\n## Edit {stamp}\n"
+            f"- Original draft: {d_clean[:240]}\n"
+            f"- Approved version: {f_clean[:240]}\n"
+        )
+        if not path.exists():
+            path.write_text(f"# Style notes: {target or slug}\n{entry}", encoding="utf-8")
+        else:
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(entry)
+        return str(path.relative_to(self.root))
+
+    def style_hints(self, target: str) -> str:
+        slug = _slug(target or "general")
+        path = self.style / f"{slug}.md"
+        if not path.is_file():
+            return ""
+        return path.read_text(encoding="utf-8").strip()
+
+    def propose_conflict_diff(self, topic: str, old_fact: str, new_fact: str, source: str) -> dict[str, Any]:
+        """Write a reviewable conflict diff to Memory/dreams/ for user Approve/Reject on the Memory page."""
+        diff_id = "diff_" + uuid.uuid4().hex[:10]
+        path = self.dreams / f"{diff_id}.json"
+        record = {
+            "id": diff_id,
+            "status": "pending",
+            "topic": _slug(topic),
+            "old": str(old_fact).strip(),
+            "new": str(new_fact).strip(),
+            "source": str(source).strip() or "dream",
+            "created": datetime.now().astimezone().isoformat(timespec="seconds"),
+        }
+        path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return record
+
+    def resolve_conflict_diff(self, diff_id: str, *, approve: bool) -> dict[str, Any]:
+        clean = re.sub(r"[^a-z0-9_-]", "", str(diff_id).lower())
+        path = self.dreams / f"{clean}.json"
+        if not path.is_file():
+            raise CommandError("not_found", f"Dream diff {diff_id} not found")
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["status"] = "approved" if approve else "rejected"
+        path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        if approve:
+            self.note(record["new"], f"dream-approved:{record['source']}")
+        return record
 
     def _index(self, ident: str, path: Path, scope: str, text: str) -> None:
         if not self.store:

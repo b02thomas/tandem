@@ -53,6 +53,16 @@ Fakten-Korrekturen: `FACT CHANGED: <Plan> / <Code> / <Datei:Zeile>`
 - T14.2–T14.5 · 2026-12-15 · feat/m14-connectors · `cd brain && uv run --frozen pytest -q tests/test_m14_connectors.py tests/test_composio.py` → Prio 1a Outlook & Prio 1b Gmail (je 2 parallele Konten, volle Bodies, idempotente Watermarks, Approval-Card + One-Time-Grant bei Send), Prio 2 Google/Outlook Calendar + Google Drive/OneDrive, Prio 3 Apple Calendar & lokale Second-Brain-Suche (`_raw/` strikt read-only) grün; `PRIVACY.md` aktualisiert. Live-OAuth mit echtem Nutzer-Key: `BLOCKED` bis Owner eigenen Composio-BYOK-Key in `Settings → Connected Apps` einträgt.
 - REVIEW (Gate M14) · 2026-12-15 · Alle 4 Suites (`brain` 198 passed, `ui` 39 commands + 9/9 Playwright specs, `desktop` 42 passed, `senses` komplett grün inkl. `m14-composio.test.mjs`) + `./scripts/build.sh dev` grün. Code-Guardian Diff-Review: keine Approval-Bypässe, One-Time-Grant sofort konsumiert, kein Key-Leak, `_raw/`-Write blockiert.
 
+## M16 · Tandem Agent-Architektur (ICM, Workflows, CLI & Evals)
+- T16.1–T16.8 · 2026-12-15 · feat/m16-agent-architecture · `cd brain && uv run --frozen pytest -q -W error::RuntimeWarning && uv run --frozen python -W error::RuntimeWarning -m tandem_brain.evals` → **206 passed** & **7/7 Eval-Szenarien grün** (`01-verein-reply-cited` bis `07-edit-diff-style-learning`):
+  - ICM Skills (`goals`, `dreaming`, `morning-brief`, `inbox-reply`, `calendar-hop`, `invoice-filing`, `workout-plan`), `CONTEXT.md` & selektiver `icm.py`-Loader.
+  - Deterministische Triage (`triage/score.py` BM25 + Regeln + `route.py`) & Rechner (`calc/{nutrition,training,finance}.py`).
+  - ICM Workflow-Runner (`workflows/runner.py`) + Starter-Workflows (`inbox-triage` `01→05` mit geparktem `04-approve`-Checkpoint & `05-learn`).
+  - Goals (`goals.py`) + `[quiet]`-Heartbeat, `003_outcomes.sql` (reine Daten), Edit-Diff-Style-Learning (`Memory/style/`) & Dream-Conflict-Diffs.
+  - Event-Triggers (`scheduler/triggers.py`), Context/Presence-Middleware (`middleware.py`), `tandem` CLI (`cli.py` + `pyproject.toml`) und Eval-Runner (`evals/runner.py`).
+- REVIEW (Gate M16) · 2026-12-15 · `brain` (206 passed), Evals (7/7), `desktop` (42 passed), `ui` (39 commands + 9/9 Playwright specs) und `./scripts/build.sh dev` grün. Code-Guardian Diff-Review grün (`_raw/` read-only, Approval-Card-Checkpoints nicht umgehbar, `outcomes` rein datengetrieben, `tandem` CLI Token nur aus Env, 0 `RuntimeWarning`).
+
+
 
 
 

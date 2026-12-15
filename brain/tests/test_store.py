@@ -36,7 +36,7 @@ def count(store, entity):
 # --- migrations -----------------------------------------------------------------------------------------------------
 
 def test_migrations_run_on_an_empty_database(store):
-    assert store.version == 2
+    assert store.version == 3
     tables = {r[0] for r in store.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"thread", "card", "agent", "run", "outcome", "memory_index", "setting", "store_column", "search"} <= tables
     assert len(store.columns) == 29  # the 27 entities the UI reads, plus outcome and memory_index
@@ -52,7 +52,7 @@ def test_migrations_run_on_a_database_at_the_previous_version(tmp_path):
     assert old.version == 1
     old.close()
     new = Store(db_path)
-    assert new.version == 2
+    assert new.version == 3
     assert new.read({"entity": "thread", "id": "t-new"})[0]["subj"] == "Mitgliedsbeitrag"  # the old row survived
     assert ("snooze_until", "text", False) in new.columns["card"]
     new.close()
