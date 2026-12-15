@@ -55,20 +55,22 @@ class SensesComposioClient:
         return await self.execute("GMAIL_FETCH_EMAILS", account, {"page_token": page} if page else {})
 
     async def outlook_inbox(self, account: str, page: str | None) -> dict[str, Any]:
-        args = {"skip_token": page} if page else {"top": 50}
+        args = {"page_token": page} if page else {"top": 50}
         return await self.execute("OUTLOOK_LIST_MESSAGES", account, args)
 
     async def calendar_events(self, toolkit: str, account: str, time_min: str | None = None) -> dict[str, Any]:
-        slug = "OUTLOOK_LIST_EVENTS" if toolkit == "outlookcalendar" else "GOOGLECALENDAR_EVENTS_LIST"
-        return await self.execute(slug, account, {"timeMin": time_min} if time_min else {})
+        if toolkit == "outlookcalendar":
+            return await self.execute("OUTLOOK_LIST_EVENTS", account, {"filter": f"start/dateTime ge '{time_min}'"} if time_min else {})
+        return await self.execute("GOOGLECALENDAR_EVENTS_LIST", account, {"timeMin": time_min} if time_min else {})
 
     async def drive_search(self, toolkit: str, account: str, query: str) -> dict[str, Any]:
-        slug = "ONEDRIVE_SEARCH_ITEMS" if toolkit == "onedrive" else "GOOGLEDRIVE_FIND_FILE"
-        return await self.execute(slug, account, {"q": query, "query": query})
+        slug = "ONE_DRIVE_SEARCH_ITEMS" if toolkit == "one_drive" else "GOOGLEDRIVE_FIND_FILE"
+        return await self.execute(slug, account, {"q": query})
 
-    async def drive_read(self, toolkit: str, account: str, file_id: str) -> dict[str, Any]:
-        slug = "ONEDRIVE_GET_ITEM_CONTENT" if toolkit == "onedrive" else "GOOGLEDRIVE_GET_FILE_METADATA"
-        return await self.execute(slug, account, {"file_id": file_id, "item_id": file_id})
+    async def drive_read(self, toolkit: str, account: str, file_id: str, file_name: str = "") -> dict[str, Any]:
+        if toolkit == "one_drive":
+            return await self.execute("ONE_DRIVE_DOWNLOAD_FILE", account, {"item_id": file_id, "file_name": file_name or file_id})
+        return await self.execute("GOOGLEDRIVE_GET_FILE_METADATA", account, {"fileId": file_id})
 
 
 def _require_approval(card: dict[str, Any], action_label: str) -> tuple[str, str]:
@@ -151,12 +153,11 @@ class Outlook:
         account, card_id = _require_approval(card, "Sending Outlook mail")
         slug = "OUTLOOK_REPLY_EMAIL" if card.get("thread") else "OUTLOOK_SEND_EMAIL"
         grant = await self.client.request_grant(slug, account, card_id)
-        args = {
-            "to": card.get("to") or "",
-            "subject": card.get("title") or "",
-            "body": card.get("draft") or card.get("body") or "",
-            **({"message_id": card["thread"]} if card.get("thread") else {}),
-        }
+        body = card.get("draft") or card.get("body") or ""
+        if card.get("thread"):
+            args = {"message_id": card["thread"], "comment": body}
+        else:
+            args = {"to": card.get("to") or "", "subject": card.get("title") or "", "body": body}
         return await self.client.execute(slug, account, args, grant=grant)
 
 
@@ -227,12 +228,11 @@ class Gmail:
         account, card_id = _require_approval(card, "Sending Gmail")
         slug = "GMAIL_REPLY_TO_THREAD" if card.get("thread") else "GMAIL_SEND_EMAIL"
         grant = await self.client.request_grant(slug, account, card_id)
-        args = {
-            "recipient_email": card.get("to") or "",
-            "subject": card.get("title") or "",
-            "body": card.get("draft") or card.get("body") or "",
-            **({"thread_id": card["thread"]} if card.get("thread") else {}),
-        }
+        body = card.get("draft") or card.get("body") or ""
+        if card.get("thread"):
+            args = {"thread_id": card["thread"], "message_body": body, **({"recipient_email": card["to"]} if card.get("to") else {})}
+        else:
+            args = {"recipient_email": card.get("to") or "", "subject": card.get("title") or "", "body": body}
         return await self.client.execute(slug, account, args, grant=grant)
 
 
@@ -286,9 +286,18 @@ class CalendarConnector:
 
     async def create_event(self, card: dict[str, Any]) -> dict[str, Any]:
         account, card_id = _require_approval(card, f"Creating {self.toolkit} event")
-        slug = "OUTLOOK_CREATE_EVENT" if self.toolkit == "outlookcalendar" else "GOOGLECALENDAR_CREATE_EVENT"
+        f = card.get("fields") if isinstance(card.get("fields"), dict) else {}
+        title, zone = card.get("title") or f.get("title") or "", f.get("time_zone") or "UTC"
+        if self.toolkit == "outlookcalendar":
+            slug = "OUTLOOK_CALENDAR_CREATE_EVENT"
+            args = {"subject": title, "start_datetime": f.get("start", ""), "end_datetime": f.get("end", ""), "time_zone": zone,
+                    "location": f.get("location", ""), "body": f.get("description", ""), "attendees_info": f.get("attendees", [])}
+        else:
+            slug = "GOOGLECALENDAR_CREATE_EVENT"
+            args = {"summary": title, "start_datetime": f.get("start", ""), "end_datetime": f.get("end", ""), "timezone": zone,
+                    "location": f.get("location", ""), "description": f.get("description", ""), "attendees": f.get("attendees", [])}
         grant = await self.client.request_grant(slug, account, card_id)
-        return await self.client.execute(slug, account, card.get("fields") or {"summary": card.get("title", "")}, grant=grant)
+        return await self.client.execute(slug, account, args, grant=grant)
 
 
 class DriveConnector:

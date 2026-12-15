@@ -1,0 +1,793 @@
+{
+ "GMAIL_ADD_LABEL_TO_EMAIL": {
+  "params": [
+   "add_label_ids",
+   "message_id",
+   "remove_label_ids",
+   "user_id"
+  ],
+  "required": [
+   "message_id"
+  ],
+  "version": "20261208_00"
+ },
+ "GMAIL_BATCH_MODIFY_MESSAGES": {
+  "params": [
+   "addLabelIds",
+   "messageIds",
+   "removeLabelIds",
+   "userId"
+  ],
+  "required": [
+   "messageIds"
+  ],
+  "version": "20261208_00"
+ },
+ "GMAIL_CREATE_EMAIL_DRAFT": {
+  "params": [
+   "attachment",
+   "bcc",
+   "body",
+   "cc",
+   "extra_recipients",
+   "include_signature",
+   "is_html",
+   "recipient_email",
+   "subject",
+   "thread_id",
+   "timezone",
+   "user_id"
+  ],
+  "required": [],
+  "version": "20261208_00"
+ },
+ "GMAIL_CREATE_FILTER": {
+  "params": [
+   "action",
+   "criteria",
+   "user_id"
+  ],
+  "required": [
+   "criteria",
+   "action"
+  ],
+  "version": "20261208_00"
+ },
+ "GMAIL_CREATE_LABEL": {
+  "params": [
+   "background_color",
+   "label_list_visibility",
+   "label_name",
+   "message_list_visibility",
+   "text_color",
+   "user_id"
+  ],
+  "required": [
+   "label_name"
+  ],
+  "version": "20261208_00"
+ },
+ "GMAIL_FETCH_EMAILS": {
+  "params": [
+   "ids_only",
+   "include_payload",
+   "include_spam_trash",
+   "label_ids",
+   "max_results",
+   "page_token",
+   "query",
+   "user_id",
+   "verbose"
+  ],
+  "required": [],
+  "version": "20261208_00"
+ },
+ "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": {
+  "params": [
+   "format",
+   "message_id",
+   "user_id"
+  ],
+  "required": [
+   "message_id"
+  ],
+  "version": "20261208_00"
+ },
+ "GMAIL_FETCH_MESSAGE_BY_THREAD_ID": {
+  "params": [
+   "page_token",
+   "thread_id",
+   "user_id"
+  ],
+  "required": [
+   "thread_id"
+  ],
+  "version": "20261208_00"
+ },
+ "GMAIL_FORWARD_MESSAGE": {
+  "params": [
+   "additional_text",
+   "bcc",
+   "cc",
+   "include_signature",
+   "message_id",
+   "recipients",
+   "user_id"
+  ],
+  "required": [
+   "message_id",
+   "recipients"
+  ],
+  "version": "20261208_00"
+ },
+ "GMAIL_GET_ATTACHMENT": {
+  "params": [
+   "attachment_id",
+   "file_name",
+   "message_id",
+   "user_id"
+  ],
+  "required": [
+   "message_id",
+   "attachment_id",
+   "file_name"
+  ],
+  "version": "20261208_00"
+ },
+ "GMAIL_GET_VACATION_SETTINGS": {
+  "params": [
+   "user_id"
+  ],
+  "required": [],
+  "version": "20261208_00"
+ },
+ "GMAIL_LIST_HISTORY": {
+  "params": [
+   "history_types",
+   "label_id",
+   "max_results",
+   "page_token",
+   "start_history_id",
+   "user_id"
+  ],
+  "required": [
+   "start_history_id"
+  ],
+  "version": "20261208_00"
+ },
+ "GMAIL_LIST_LABELS": {
+  "params": [
+   "include_details",
+   "user_id"
+  ],
+  "required": [],
+  "version": "20261208_00"
+ },
+ "GMAIL_MOVE_TO_TRASH": {
+  "params": [
+   "message_id",
+   "user_id"
+  ],
+  "required": [
+   "message_id"
+  ],
+  "version": "20261208_00"
+ },
+ "GMAIL_REPLY_TO_THREAD": {
+  "params": [
+   "attachment",
+   "bcc",
+   "cc",
+   "extra_recipients",
+   "include_signature",
+   "is_html",
+   "message_body",
+   "recipient_email",
+   "thread_id",
+   "timezone",
+   "user_id"
+  ],
+  "required": [
+   "thread_id"
+  ],
+  "version": "20261208_00"
+ },
+ "GMAIL_SEARCH_PEOPLE": {
+  "params": [
+   "other_contacts",
+   "page_size",
+   "person_fields",
+   "query"
+  ],
+  "required": [
+   "query"
+  ],
+  "version": "20261208_00"
+ },
+ "GMAIL_SEND_EMAIL": {
+  "params": [
+   "attachment",
+   "bcc",
+   "body",
+   "cc",
+   "extra_recipients",
+   "from_email",
+   "include_signature",
+   "is_html",
+   "recipient_email",
+   "subject",
+   "user_id"
+  ],
+  "required": [],
+  "version": "20261208_00"
+ },
+ "GMAIL_UPDATE_VACATION_SETTINGS": {
+  "params": [
+   "enableAutoReply",
+   "endTime",
+   "responseBodyHtml",
+   "responseBodyPlainText",
+   "responseSubject",
+   "restrictToContacts",
+   "restrictToDomain",
+   "startTime",
+   "userId"
+  ],
+  "required": [],
+  "version": "20261208_00"
+ },
+ "GMAIL_WHO_AM_I": {
+  "params": [],
+  "required": [],
+  "version": "20261208_00"
+ },
+ "GOOGLECALENDAR_CREATE_EVENT": {
+  "params": [
+   "attendees",
+   "birthdayProperties",
+   "calendar_id",
+   "create_meeting_room",
+   "description",
+   "end_date",
+   "end_datetime",
+   "eventType",
+   "event_duration_hour",
+   "event_duration_minutes",
+   "exclude_organizer",
+   "extended_properties",
+   "focusTimeProperties",
+   "guestsCanInviteOthers",
+   "guestsCanModify",
+   "guestsCanSeeOtherGuests",
+   "location",
+   "outOfOfficeProperties",
+   "recurrence",
+   "reminders",
+   "send_updates",
+   "start_date",
+   "start_datetime",
+   "summary",
+   "timezone",
+   "transparency",
+   "visibility",
+   "workingLocationProperties"
+  ],
+  "required": [],
+  "version": "20261207_00"
+ },
+ "GOOGLECALENDAR_EVENTS_LIST": {
+  "params": [
+   "alwaysIncludeEmail",
+   "calendarId",
+   "eventTypes",
+   "fields",
+   "iCalUID",
+   "maxAttendees",
+   "maxResults",
+   "orderBy",
+   "pageToken",
+   "privateExtendedProperty",
+   "query",
+   "sharedExtendedProperty",
+   "showDeleted",
+   "showHiddenInvitations",
+   "singleEvents",
+   "syncToken",
+   "timeMax",
+   "timeMin",
+   "timeZone",
+   "updatedMin"
+  ],
+  "required": [],
+  "version": "20261207_00"
+ },
+ "GOOGLEDRIVE_FIND_FILE": {
+  "params": [
+   "bare_text_query_transformed",
+   "corpora",
+   "driveId",
+   "editors_field_removed",
+   "email_query_transformed",
+   "emailaddress_field_removed",
+   "fields",
+   "folder_id",
+   "includeItemsFromAllDrives",
+   "include_labels",
+   "include_permissions_for_view",
+   "orderBy",
+   "orderby_size_transformed",
+   "original_bare_text_query",
+   "original_email_query",
+   "original_invalid_pagetoken",
+   "pageSize",
+   "pageToken",
+   "pagetoken_dropped",
+   "q",
+   "spaces",
+   "supportsAllDrives"
+  ],
+  "required": [],
+  "version": "20261208_00"
+ },
+ "GOOGLEDRIVE_GET_FILE_METADATA": {
+  "params": [
+   "fields",
+   "fileId",
+   "includeLabels",
+   "includePermissionsForView",
+   "supportsAllDrives"
+  ],
+  "required": [
+   "fileId"
+  ],
+  "version": "20261208_00"
+ },
+ "ONE_DRIVE_DOWNLOAD_FILE": {
+  "params": [
+   "drive_id",
+   "file_name",
+   "format",
+   "if_none_match",
+   "item_id",
+   "user_id"
+  ],
+  "required": [
+   "item_id",
+   "file_name"
+  ],
+  "version": "20261211_00"
+ },
+ "ONE_DRIVE_SEARCH_ITEMS": {
+  "params": [
+   "drive_id",
+   "expand",
+   "orderby",
+   "page_token",
+   "q",
+   "search_scope",
+   "select",
+   "stripped_annotations",
+   "top",
+   "transformed_kql_operator",
+   "transformed_parent_query",
+   "transformed_path_query",
+   "transformed_wildcard_query"
+  ],
+  "required": [
+   "q"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_ACCEPT_EVENT": {
+  "params": [
+   "comment",
+   "event_id",
+   "response_type",
+   "send_response",
+   "user_id"
+  ],
+  "required": [
+   "event_id"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_BATCH_MOVE_MESSAGES": {
+  "params": [
+   "destination_id",
+   "message_ids",
+   "response_detail",
+   "user_id"
+  ],
+  "required": [
+   "message_ids",
+   "destination_id"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_BATCH_UPDATE_MESSAGES": {
+  "params": [
+   "response_detail",
+   "updates",
+   "user_id"
+  ],
+  "required": [
+   "updates"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_CALENDAR_CREATE_EVENT": {
+  "params": [
+   "attendees_info",
+   "body",
+   "calendar_id",
+   "categories",
+   "end_datetime",
+   "importance",
+   "is_all_day",
+   "is_html",
+   "is_online_meeting",
+   "location",
+   "online_meeting_provider",
+   "recurrence",
+   "show_as",
+   "start_datetime",
+   "subject",
+   "time_zone",
+   "user_id"
+  ],
+  "required": [
+   "subject",
+   "start_datetime",
+   "end_datetime",
+   "time_zone"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_CREATE_DRAFT": {
+  "params": [
+   "attachment",
+   "bcc_recipients",
+   "body",
+   "cc_recipients",
+   "is_html",
+   "subject",
+   "to_recipients",
+   "user_id"
+  ],
+  "required": [
+   "subject",
+   "body"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_CREATE_DRAFT_REPLY": {
+  "params": [
+   "bcc_emails",
+   "cc_emails",
+   "comment",
+   "message_id",
+   "user_id"
+  ],
+  "required": [
+   "message_id"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_CREATE_EMAIL_RULE": {
+  "params": [
+   "actions",
+   "conditions",
+   "display_name",
+   "is_enabled",
+   "sequence",
+   "user_id"
+  ],
+  "required": [
+   "display_name",
+   "conditions",
+   "actions"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_CREATE_MAIL_FOLDER": {
+  "params": [
+   "display_name",
+   "is_hidden",
+   "return_existing_if_exists",
+   "user_id"
+  ],
+  "required": [
+   "display_name"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_DECLINE_EVENT": {
+  "params": [
+   "comment",
+   "event_id",
+   "proposed_new_time",
+   "send_response",
+   "user_id"
+  ],
+  "required": [
+   "event_id"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT": {
+  "params": [
+   "attachment_id",
+   "file_name",
+   "message_id",
+   "user_id"
+  ],
+  "required": [
+   "message_id",
+   "attachment_id",
+   "file_name"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_FIND_MEETING_TIMES": {
+  "params": [
+   "attendees",
+   "is_organizer_optional",
+   "location_constraint",
+   "max_candidates",
+   "meeting_duration",
+   "minimum_attendee_percentage",
+   "prefer_timezone",
+   "return_suggestion_reasons",
+   "time_constraint",
+   "user_id"
+  ],
+  "required": [],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_FORWARD_MESSAGE": {
+  "params": [
+   "comment",
+   "message_id",
+   "to_recipients",
+   "user_id"
+  ],
+  "required": [
+   "message_id",
+   "to_recipients"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_GET_MAILBOX_SETTINGS": {
+  "params": [
+   "select",
+   "user_id"
+  ],
+  "required": [],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_GET_MESSAGE": {
+  "params": [
+   "include_sensitivity_label",
+   "message_id",
+   "select",
+   "user_id"
+  ],
+  "required": [
+   "message_id"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_GET_SCHEDULE": {
+  "params": [
+   "availabilityViewInterval",
+   "endTime",
+   "schedules",
+   "startTime",
+   "userId"
+  ],
+  "required": [
+   "schedules",
+   "startTime",
+   "endTime"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_LIST_EVENTS": {
+  "params": [
+   "calendar_id",
+   "expand_recurring_events",
+   "filter",
+   "include_sensitivity_label",
+   "orderby",
+   "page_token",
+   "select",
+   "skip",
+   "timezone",
+   "top",
+   "user_id"
+  ],
+  "required": [],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_LIST_MAIL_FOLDERS": {
+  "params": [
+   "count",
+   "filter",
+   "include_hidden_folders",
+   "orderby",
+   "page_token",
+   "select",
+   "skip",
+   "top",
+   "user_id"
+  ],
+  "required": [],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_LIST_MESSAGES": {
+  "params": [
+   "categories",
+   "conversation_id",
+   "filter",
+   "folder",
+   "from_address",
+   "has_attachments",
+   "importance",
+   "include_sensitivity_label",
+   "is_read",
+   "orderby",
+   "page_token",
+   "received_date_time_ge",
+   "received_date_time_gt",
+   "received_date_time_le",
+   "received_date_time_lt",
+   "response_detail",
+   "search",
+   "select",
+   "sent_date_time_gt",
+   "sent_date_time_lt",
+   "skip",
+   "subject",
+   "subject_contains",
+   "subject_endswith",
+   "subject_startswith",
+   "top",
+   "user_id"
+  ],
+  "required": [],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS": {
+  "params": [
+   "message_id",
+   "response_detail",
+   "top",
+   "user_id"
+  ],
+  "required": [
+   "message_id"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_MOVE_MESSAGE": {
+  "params": [
+   "destination_id",
+   "message_id",
+   "user_id"
+  ],
+  "required": [
+   "message_id",
+   "destination_id"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_REPLY_EMAIL": {
+  "params": [
+   "attachment",
+   "bcc_emails",
+   "cc_emails",
+   "comment",
+   "is_html",
+   "message_id",
+   "user_id"
+  ],
+  "required": [
+   "message_id",
+   "comment"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_SEARCH_MESSAGES": {
+  "params": [
+   "enable_top_results",
+   "fromEmail",
+   "from_index",
+   "hasAttachments",
+   "include_sensitivity_label",
+   "page_token",
+   "query",
+   "region",
+   "size",
+   "subject",
+   "user_id"
+  ],
+  "required": [],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_SEARCH_PEOPLE": {
+  "params": [
+   "filter",
+   "orderby",
+   "page_token",
+   "search",
+   "select",
+   "skip",
+   "top"
+  ],
+  "required": [],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_SEND_EMAIL": {
+  "params": [
+   "attachment",
+   "bcc_emails",
+   "body",
+   "cc_emails",
+   "from_address",
+   "is_html",
+   "save_to_sent_items",
+   "subject",
+   "to",
+   "to_name",
+   "user_id"
+  ],
+  "required": [
+   "subject",
+   "body",
+   "to"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_UPDATE_EMAIL": {
+  "params": [
+   "From",
+   "bcc_recipients",
+   "body",
+   "categories",
+   "cc_recipients",
+   "flag",
+   "importance",
+   "inference_classification",
+   "internet_message_id",
+   "is_delivery_receipt_requested",
+   "is_read",
+   "is_read_receipt_requested",
+   "message_id",
+   "reply_to",
+   "sender",
+   "subject",
+   "to_recipients",
+   "user_id"
+  ],
+  "required": [
+   "message_id"
+  ],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_UPDATE_MAILBOX_SETTINGS": {
+  "params": [
+   "automatic_replies_setting",
+   "language",
+   "time_zone",
+   "user_id",
+   "working_hours"
+  ],
+  "required": [],
+  "version": "20261211_00"
+ },
+ "OUTLOOK_WHO_AM_I": {
+  "params": [],
+  "required": [],
+  "version": "20261211_00"
+ }
+}

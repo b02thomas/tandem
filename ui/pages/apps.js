@@ -16,9 +16,9 @@ const TOOLKIT_MAP = {
   outlook: 'outlook',
   gmail: 'gmail',
   gcal: 'googlecalendar',
-  ocal: 'outlookcalendar',
+  ocal: 'outlook',
   drive: 'googledrive',
-  onedrive: 'onedrive',
+  onedrive: 'one_drive',
   slack: 'slack',
   github: 'github',
   linear: 'linear',
@@ -26,7 +26,10 @@ const TOOLKIT_MAP = {
   dropbox: 'dropbox',
 };
 const PRIORITY_ORDER = ['outlook', 'gmail', 'gcal', 'drive', 'acal'];
-const APP_BY_TOOLKIT = Object.fromEntries(Object.entries(TOOLKIT_MAP).map(([app, tk]) => [tk, app]));
+// Outlook Calendar shares the Outlook toolkit and account; a linked Outlook account belongs to the Outlook app.
+const APP_BY_TOOLKIT = Object.entries(TOOLKIT_MAP).reduce((m, [app, tk]) => (m[tk] ? m : { ...m, [tk]: app }), {});
+// What `connectors.sync` runs for an app: its toolkit, except calendars, which sync events rather than mail.
+const SYNC_KIND = { gcal: 'googlecalendar', ocal: 'outlookcalendar' };
 
 // Composio is the source of truth for linked accounts: adopt ACTIVE accounts of this installation that Tandem never
 // recorded (a sign-in finished after the dialog gave up) as read-only, and flag recorded ones that are no longer ACTIVE.
@@ -167,7 +170,7 @@ J.act['src-tog'] = async (el) => { const id = el.dataset.a, s = J.S.sources; awa
 J.act['app-off'] = (el) => { const id = el.dataset.a; J.confirm({ title: `Disconnect ${J.APPS[id].name}?`, body: 'The account tokens are removed. Cached messages stay until you clear them.', tool: `disconnect_app("${id}")`, ok_label: 'Disconnect', async ok() { for (const a of J.conn[id]?.accts || []) if (a.connectedAccountId) await request('connectors.disconnect', { account: a.connectedAccountId }).catch(() => {}); await connApply('delete', id); await setSources(J.S.sources.filter((x) => x !== id)); J.refresh(); } }); };
 J.act['conn-sync'] = async (el) => {
   const appId = el.dataset.app, account = el.dataset.account;
-  const toolkit = TOOLKIT_MAP[appId] || appId;
+  const toolkit = SYNC_KIND[appId] || TOOLKIT_MAP[appId] || appId;
   el.disabled = true;
   el.textContent = 'Syncing…';
   try {
