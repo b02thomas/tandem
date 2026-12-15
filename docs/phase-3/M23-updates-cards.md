@@ -9,7 +9,7 @@ Branch: `feat/m23-updates` · nach M21, vor M22. Vertrag: CONTRACTS §22. Design
 
 ## Tickets
 
-- [ ] **T23.1 Store-Migration `005_updates.sql` (MIGRATION GATE)**
+- [ ] **T23.1 Store-Migration `006_updates.sql` (MIGRATION GATE)**
   - Do:
     - `notification` um `area`, `action` und `created_at` erweitern, nur hinzufügend.
     - `store_column`-Einträge anlegen.

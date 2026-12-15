@@ -23,7 +23,10 @@ Branch: `feat/m17-folder-rename` · Contracts: §17 · Entscheidung: E2.
       - **Brain:** `brain/src/tandem_brain/evals/runner.py:39-40,80-85`; `workspace/onboarding.py:236-237` (Gerüst-Text) und `:249` (`_SKIP_PROJECT_DIRS`).
       - **Kommentare und Docstrings:** `senses/tools.mjs:262-263`, `senses/brainclient.mjs:29`, `senses/livebrain.mjs:134`, `brain/src/tandem_brain/cli.py:7`.
       - **Tests:** `ui/test/live.mjs:86,166`, `ui/test/check.spec.mjs:31`, `ui/test/m10-overlay.mjs:78`, `ui/test/m11-overlay-sync.mjs:62`.
-  - Done when: `rg -n "_context|_research|_raw|_config|_templates" senses ui brain/src desktop/src templates --glob '!**/node_modules/**' --glob '!**/.venv/**' --glob '!**/target/**' --glob '!**/dist/**'` trifft nur Legacy-Lesepfade, den Schreibschutz und Migrationscode (die Liste wird in `LOG.md` abgelegt).
+  - Done when (korrigiert 15.12. nach Kalt-Review, die alte Suche zählte `auth_config`, `voice_config` usw. mit):
+    - `rg -n "(^|[^A-Za-z0-9.])_(context|research|raw|config|templates)\b" senses ui brain/src desktop/src templates README.md PRIVACY.md --glob '!**/node_modules/**' --glob '!**/.venv/**' --glob '!**/target/**' --glob '!**/dist/**'` trifft nur Legacy-Lesepfade, den Schreibschutz und Migrationscode;
+    - `find senses ui brain/src desktop/src templates -type d -name '_*'` trifft keinen alten Ordner;
+    - ein Legacy-Lesepfad zählt nur, wenn daneben der neue Name gelesen wird (stille Leser: `senses/sidekick.mjs` `models.toml`, `workspace/__init__.py` `_signature`, `triage/score.py`, `icm.py`). Die Restliste steht in `LOG.md`.
 
 - [ ] **T17.2 `~/Tandem/config/` statt `_config/`**
   - Do:
@@ -31,7 +34,7 @@ Branch: `feat/m17-folder-rename` · Contracts: §17 · Entscheidung: E2.
     - Python `models_settings.py`, `voice.py`, `icm.py` (Liste der Kontextdateien), `harness/runner.py` (`approvals.md`), `main.py` (Owner-Check), `workspace/onboarding.py` (Owner-Datei);
     - `ui/pages/models.js` (Kommentar/Text), `templates/workspace/_config → templates/workspace/config`.
     - Lesen fällt auf `_config/` zurück, solange `config/` fehlt.
-  - Done when: `cargo test` und pytest grün; ein frischer Workspace (`./scripts/build.sh dev`, neues `TANDEM_HOME`) enthält `config/` und kein `_config/`.
+  - Done when: `cargo test` und pytest grün; ein frischer Workspace (`./scripts/build.sh dev`, App-Start mit `TANDEM_DATA_DIR=<tmp>`; die Shell liest `TANDEM_HOME` nicht) enthält `config/` und kein `_config/`.
 
 - [ ] **T17.3 Schreibschutz für `sources/` und `_raw/`**
   - Do:
@@ -54,6 +57,8 @@ Branch: `feat/m17-folder-rename` · Contracts: §17 · Entscheidung: E2.
     - die Liste der Umbenennungen, gruppiert nach `~/Tandem` und Second Brain;
     - die Konflikte;
     - die Diffs der `AGENTS.md`.
+
+    Art `root_slot` (Ergänzung 15.12.): Ein gespeicherter Second-Brain-Ort, dessen Ordnername noch der alte Standardname ist (`_raw`, `_context`, `_research`), gilt als Standard und wird mit umbenannt; `secondBrain` in `Data/settings.json` und in `setting` wird in derselben Freigabe umgeschrieben. Andere Namen hat der Nutzer gesetzt, sie bleiben unberührt.
 
     Beim Brain-Start einmal `plan`; liefert er Einträge, wird eine Karte vorbereitet, aber nicht wiederholt, solange die Liste gleich bleibt (Hash in `setting`).
   - Done when: pytest auf einer Kopie mit `_context/_research/_raw/_config/_templates`:

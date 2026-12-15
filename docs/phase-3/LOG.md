@@ -22,3 +22,13 @@ Ein Eintrag je erledigtem oder blockiertem Ticket: Datum · Ticket · Ergebnis �
 - E8: Prototyp nutzt die M17-Namen `context/`, `research/`, `sources/`.
 - E9: Karten bekommen `project`; eine Blasen-Reihe (All, Quellen, Projekte). Zuordnung macht ab Phase 4 der Tandem-Agent proaktiv.
 - T19.1: Abnahme durch den Owner weiter offen.
+
+## 2026-12-15 · Start der Umsetzung (Plan freigegeben)
+
+- Q1 (Owner): Nicht committete Altlasten aus `tandem/` auf `chore/brand-and-composio` gesichert (Logo/Icons, Version 0.2.13, Phase-2-Docs, Phase-3-Plan). `website/` nur in `.git/info/exclude`, nichts gelöscht.
+- Q2 (Owner): **T19.1 abgenommen.** `Steve/design/stage-mode.html` mit dem Stand vom 15.12. ist das verbindliche M19-Design.
+- Q3 (Owner): Durchlauf ohne Warten; Owner-Schritte werden hier als `BLOCKED: <Grund>` gesammelt.
+- Q4 (Owner): `feat/mail-tools` (Mail-Tools hinter Freigabe-Karten, 2 Composio-Fixes) wird mit dem Altbestand vereint. Die ältere Composio-Variante aus `tandem/` ist durch `53c9fb0` überholt und liegt als Patch unter `.code-guardian-evidence/2026-12-15--phase3-impl/superseded-composio.patch`.
+- Baseline vor Phase 3: senses, brain, desktop, Dev-Build grün; ui rot (4 Specs). Ursachen: (a) `37bf0e9` macht den Nachrichtentext optional, die Motion-Schicht setzte ihn voraus; (b) `mot.spec` prüfte das in `6a0f43f` bewusst entfernte Demo-Transkript; (c) `mdl.spec` klickte gegen das simulierte Browser-Overlay (Timing). Behoben in `97e5cb1`, ui danach zweimal 9/9 grün.
+- **Korrektur Migrationsnummern:** Die Zeilen oben mit `005_updates.sql` und `006_automations_v2.sql` gelten nicht mehr. Neu in Ausführungsreihenfolge: M18 `004_automations_v2.sql`, M20 `005_wearables.sql`, M23 `006_updates.sql` (Grund: README, „Migrationsnummern folgen der Ausführungsreihenfolge“).
+- Kalt-Review des Umsetzungsplans (9 Befunde, 4 belegt) eingearbeitet: Isolation über `TANDEM_DATA_DIR` statt `TANDEM_HOME`, stille Leser von `_config`/`_context` in T17.1/T17.2, Wurzel-Slots (`root_slot`), Automationen über den Brain-Scheduler, T19.3 nach M18 vorgezogen.

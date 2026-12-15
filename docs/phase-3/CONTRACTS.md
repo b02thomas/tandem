@@ -30,7 +30,7 @@ Die Verträge aus `docs/phase-1/CONTRACTS.md` und `docs/phase-2/CONTRACTS.md` ge
 **Brain-Befehle**
 - `workspace.migrate_folders.plan` liefert:
   ```json
-  { "renames": [{ "from": "<abs>", "to": "<abs>", "kind": "project_slot|config|templates" }],
+  { "renames": [{ "from": "<abs>", "to": "<abs>", "kind": "project_slot|root_slot|config|templates" }],
     "conflicts": [{ "from": "<abs>", "to": "<abs>", "reason": "both_exist" }],
     "rewrites": [{ "file": "<abs>/AGENTS.md", "diff": "<unified diff>" }] }
   ```
@@ -42,6 +42,8 @@ Die Verträge aus `docs/phase-1/CONTRACTS.md` und `docs/phase-2/CONTRACTS.md` ge
   - danach `workspace.profile` neu laden.
 - Konflikte werden nie zusammengeführt. Sie bleiben in der Karte stehen.
 - Vom Nutzer selbst gesetzte Pfade in den Second-Brain-Settings (`secondbrain.mjs` LOCATIONS, nicht Default) werden nicht angefasst.
+- **Wurzel-Slots (`root_slot`, 15.12.):** Gespeichert sind auch Standardorte als absolute Pfade (`secondbrain.mjs` `makeDesktopBrain`). Ein Ort gilt deshalb als Standard, wenn sein Ordnername der alte Standardname ist. Er wird umbenannt, und `secondBrain` wird in `Data/settings.json` und `setting` in derselben Freigabe umgeschrieben. `plan` liefert dafür zusätzlich `settings: [{ key, from, to }]`.
+- Nach der Ausführung wird der `project_file`-Index der umbenannten Ordner neu aufgebaut, damit `lock` und Pfade stimmen.
 - Beim Brain-Start: Findet `plan` Einträge, entsteht einmal eine Karte. Danach erst wieder, wenn sich die Liste ändert.
 
 **Reservierte Agent-Ordner:** `RESERVED_AGENT_DIRS = {"templates", "_templates", "runs"}` (`workspace/__init__.py`), dazu der Filter in `senses/agents.mjs`.
@@ -106,7 +108,7 @@ scope:
 
 ## §19 · Wearables (M20)
 
-**Store-Migration `004_wearables.sql`** (nur hinzufügend, STRICT, jede neue Spalte auch in `store_column`)
+**Store-Migration `005_wearables.sql`** (nur hinzufügend, STRICT, jede neue Spalte auch in `store_column`)
 
 ```sql
 CREATE TABLE "health_daily" (
@@ -222,7 +224,7 @@ Design: `Steve/design/phase-3.html`, Screens 11 (Updates) und 12 (Karten-Katalog
 
 **Speicher: die bestehende Entität `notification` wird erweitert, keine neue Tabelle.**
 - `notification` (`001_init.sql:67`) hat schon `kind, title, body, time, go, thread, read` und speist die Glocke (`ui/core.js:422`, `J.notify`). Eine zweite Tabelle für fast dieselben Felder würde zwei Quellen für „was ist passiert“ erzeugen.
-- Migration `005_updates.sql` (nur hinzufügend, STRICT, jede Spalte auch in `store_column`):
+- Migration `006_updates.sql` (nur hinzufügend, STRICT, jede Spalte auch in `store_column`):
   - `area TEXT` (`fitness|health|finance|agents|system`, NULL = alte Benachrichtigung ohne Bereich);
   - `action TEXT CHECK (json_valid("action"))`: `{label, kind:"card"|"go", card_kind?, payload?, go?}`;
   - `created_at TEXT` (ISO-Zeit; `time` bleibt für die Anzeige HH:MM).
@@ -260,7 +262,7 @@ Design: `Steve/design/phase-3.html`, Screens 11 (Updates) und 12 (Karten-Katalog
 **Befehle:**
 - `updates.list {area?, unread_only?}` → Einträge.
 - `updates.read {id}`, `updates.read_all {area?}`.
-- **Projekt je Karte (Owner 15.12.2026):** `card.project TEXT` (Migration `006_automations_v2.sql`, §23). Prepared for you zeigt eine Blasen-Reihe: All, dann je Quelle, dann je Projekt mit offenen Karten. In Phase 3 setzen Skills, die das Projekt kennen (z. B. `postfach-ordnen`), das Feld. **Phase 4:** Der Tandem-Agent ordnet Karten proaktiv einem Projekt zu und liefert damit auch den Kontext.
+- **Projekt je Karte (Owner 15.12.2026):** `card.project TEXT` (Migration `004_automations_v2.sql`, §23). Prepared for you zeigt eine Blasen-Reihe: All, dann je Quelle, dann je Projekt mit offenen Karten. In Phase 3 setzen Skills, die das Projekt kennen (z. B. `postfach-ordnen`), das Feld. **Phase 4:** Der Tandem-Agent ordnet Karten proaktiv einem Projekt zu und liefert damit auch den Kontext.
 - Prepared for you zeigt eine Karte auf einmal (Ghost-Karten dahinter, ‹ › und ← →), wie `ui/pages/ready.js`.
 - `updates.act {id}`: führt `action` aus. Bei `kind:"card"` legt der Befehl eine Karte mit `card_kind` und `payload` an und gibt deren `id` zurück, bei `kind:"go"` gibt er nur das Ziel zurück. Ein zweiter Aufruf legt keine zweite Karte an (idempotent über `notification.id`).
 
@@ -268,7 +270,7 @@ Design: `Steve/design/phase-3.html`, Screens 11 (Updates) und 12 (Karten-Katalog
 
 Owner-Entscheidung 15.12.2026: vollständig in Phase 3. Design: `Steve/design/stage-mode.html#auto`.
 
-**Migration `006_automations_v2.sql`** (nur hinzufügend, STRICT, jede Spalte auch in `store_column`):
+**Migration `004_automations_v2.sql`** (nur hinzufügend, STRICT, jede Spalte auch in `store_column`):
 - `automation`: `project TEXT`, `category TEXT NOT NULL DEFAULT 'system'`, `model TEXT`;
 - `automation_suggestion`: `project TEXT`, `category TEXT`;
 - `card`: `project TEXT` (§22).

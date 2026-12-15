@@ -44,9 +44,9 @@ Wie in Phase 2:
    ```
 2. Code-Guardian-Diff-Review auf `main..HEAD` (kalt, mit Probes für bestätigte Befunde). Befunde werden behoben und in `LOG.md` festgehalten.
 3. Sondergates:
-   - **M20:** MIGRATION GATE für `004_wearables.sql` und DEPENDENCY GATE für `garminconnect`.
-   - **M23:** MIGRATION GATE für `005_updates.sql`.
-   - **M18:** MIGRATION GATE für `006_automations_v2.sql`.
+   - **M20:** MIGRATION GATE für `005_wearables.sql` und DEPENDENCY GATE für `garminconnect`.
+   - **M23:** MIGRATION GATE für `006_updates.sql`.
+   - **M18:** MIGRATION GATE für `004_automations_v2.sql`.
    - **M17:** Die Umbenennung von Nutzerdaten läuft nur über eine Freigabe-Karte.
 4. Ein Ticket wird erst abgehakt, wenn sein **Done when** beobachtbar erfüllt ist. Fehlt eine externe Voraussetzung (Garmin-/WHOOP-Konto, Composio-Key), wird `BLOCKED: <Grund>` in `LOG.md` eingetragen.
 
@@ -63,6 +63,10 @@ Wie in Phase 2:
 | M22 | [M22-acceptance.md](M22-acceptance.md) | Abnahme: frischer und migrierter Workspace, Screenshots, signierte DMG |
 
 M17 kommt zuerst, weil M18–M21 in die neuen Ordner schreiben. M18 braucht seit der Entscheidung vom 15.12. die M17-Ordner (Automations schreiben nach `research/`). M20 liegt vor M21, weil die Fitness-Einrichtung den Verbindungs-Flow für Uhren nutzt. M23 folgt nach M21, weil seine Erzeuger den Wearable-Sync und den Wochenplan brauchen; M22 nimmt alles zusammen ab.
+
+**Migrationsnummern folgen der Ausführungsreihenfolge (15.12.):** M18 `004_automations_v2.sql`, M20 `005_wearables.sql`, M23 `006_updates.sql`. Der Store wendet nur Dateien über `PRAGMA user_version` an (`store/__init__.py:32-48`); eine Nummer, die kleiner ist als eine schon angewandte, würde in einer bestehenden Datenbank still übersprungen.
+
+**T19.3 (Scope-Erzwingung für alle Harnesses) läuft in M18 mit,** weil T18.5 „Ordner = Scope“ für jedes Modell nachweisen muss.
 
 **Design zuerst:** `Steve/design/phase-3.html` zeigt alle neuen Screens animiert (M17–M21, M23 und den Karten-Katalog). Notizen des Owners pro Screen lassen sich dort als JSON exportieren und gehen in `LOG.md`.
 

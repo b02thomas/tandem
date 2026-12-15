@@ -1,6 +1,6 @@
 # M18 · Automations: Kategorien, Ordner, Modell & Leerzustände
 
-Branch: `feat/m18-automations` · Contracts: §23 · Design: `Steve/design/stage-mode.html#auto` · baut auf M17 auf (`research/`, `sources/`) · MIGRATION GATE für `006_automations_v2.sql`.
+Branch: `feat/m18-automations` · Contracts: §23 · Design: `Steve/design/stage-mode.html#auto` · baut auf M17 auf (`research/`, `sources/`) · MIGRATION GATE für `004_automations_v2.sql`.
 
 **Owner-Entscheidung 15.12.2026:** Automations kommen in Phase 3 vollständig rein: Kategorien, Ordner je Automation, Modell je Automation, Vorschläge mit Ordnerwahl, gruppierte Darstellung für viele Einträge. Am Ende von Phase 3 laufen Automations echt (Zeitplan, Scope, Modell, Run-Log). **Phase 4:** Der Tandem-Agent erzeugt Vorschläge proaktiv und bereitet Karten vor; in Phase 3 kommen Vorschläge weiter aus der nächtlichen Muster-Suche.
 
@@ -23,7 +23,7 @@ Branch: `feat/m18-automations` · Contracts: §23 · Design: `Steve/design/stage
   - Do: Ein Playwright-Spec rendert jede Seite (`ui/pages/*.js`) mit leerem Store und prüft, dass kein `.card` eine `h3` abschneidet (gleiche Bounding-Box-Regel). Gefundene Stellen werden im selben Meilenstein repariert.
   - Done when: Der Spec ist grün und Teil von `ui npm test`.
 
-- [ ] **T18.4 Store-Migration `006_automations_v2.sql` (MIGRATION GATE)**
+- [ ] **T18.4 Store-Migration `004_automations_v2.sql` (MIGRATION GATE)**
   - Do: nur hinzufügend, STRICT, jede Spalte auch in `store_column`:
     - `automation.project TEXT` (Projekt-ID, NULL = kein Ordner);
     - `automation.category TEXT` (`mail|fitness|health|finance|projects|system`, Standard aus dem Trigger, änderbar);
