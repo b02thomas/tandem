@@ -224,6 +224,17 @@ def _invoke(name: str, store: Store, args: dict[str, Any]) -> Any:
             steps=args.get("steps"),
             approved=bool(args.get("approved", False)),
         )
+    if name == "stage.open":
+        mode = str(args.get("mode") or "briefing").strip().lower()
+        return {
+            "ok": True,
+            "mode": mode,
+            "title": str(args.get("title") or mode.capitalize()),
+            "url": str(args.get("url") or ""),
+            "video_path": str(args.get("video_path") or ""),
+            "summary": str(args.get("summary") or ""),
+            "voice_script": str(args.get("voice_script") or ""),
+        }
     raise CommandError("unknown_tool", f"No tool {name}")
 
 

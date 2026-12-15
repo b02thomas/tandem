@@ -1,0 +1,18 @@
+{
+  "name": "stage.open",
+  "title": "Open inline stage or browser sheet",
+  "description": "Display a generated video inline in chat, present a Morning Briefing card, or open the B3 Browser Sheet so the user can watch Tandem navigate.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "mode": { "type": "string", "description": "Stage mode to open: browser, video, or briefing." },
+      "title": { "type": "string", "description": "Short human-readable title." },
+      "url": { "type": "string", "description": "HTTPS URL for browser mode." },
+      "video_path": { "type": "string", "description": "Local file path or URL for video mode." },
+      "summary": { "type": "string", "description": "Brief summary text shown in the card." },
+      "voice_script": { "type": "string", "description": "Optional spoken narration." }
+    },
+    "required": ["mode"],
+    "additionalProperties": false
+  }
+}

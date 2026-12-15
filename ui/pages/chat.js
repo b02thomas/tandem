@@ -10,6 +10,22 @@ J.typing = null;
 J.chatStreams = Object.create(null);
 J.chatRunThreads = Object.create(null);
 const nameOf = (id) => id === 'me' ? (J.profile?.name || 'You') : (J.agents.find((a) => a.id === id) || { name: id }).name;
+function briefingCardHtml(b) {
+  const cells = (b.cells || []).map((c) => `<div class="tcard-cell"><span class="k">${esc(c.k)}</span><span class="v">${esc(c.v)}</span><span class="d">${esc(c.d)}</span></div>`).join('');
+  return `<div class="tcard">
+    <div class="tcard-h"><span class="tcard-ic">${ic('sparkles', 16)}</span><div class="meta"><small>${esc(b.eyebrow || 'Morning Briefing · Automation')}</small><b>${esc(b.title || 'Dein Tagesüberblick')}</b></div><span class="pill">Briefing</span></div>
+    <div class="tcard-sum"><div class="box">${esc(b.summary || '')}</div></div>
+    ${cells ? `<div class="tcard-grid-wrap"><div class="row" style="justify-content:space-between"><span class="small semi">${esc(b.gridTitle || 'Heute im Überblick')}</span><span class="pill">BRIEFING</span></div><div class="tcard-grid">${cells}</div></div>` : ''}
+    <div class="tcard-act"><button class="btn" data-act="brief-dismiss" title="Schließen">${ic('x', 14)}</button><button class="btn" data-go="ready">${ic('sparkles', 13)}Prepared</button><button class="tcard-cta" data-act="brief-speak" data-text="${esc(b.speech || b.summary || '')}">${ic('play', 14)}Briefing anhören <span class="kbd" style="background:rgba(0,0,0,.12);color:inherit;box-shadow:none">⌘↵</span></button></div>
+    <div class="tcard-foot"><span>${ic('shield', 11)} Read-only Update · Schreibaktionen warten in Prepared for you</span><span class="mono">${esc(b.file || 'Workflows/daily-brief')}</span></div>
+  </div>`;
+}
+function videoInlineHtml(v) {
+  return `<div class="vid-inline">
+    ${v.src ? `<video controls preload="metadata" src="${esc(v.src)}"></video>` : `<div style="aspect-ratio:16/9;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;text-align:center;background:linear-gradient(145deg,#0d111d,#141022)"><b style="font-size:15px">${esc(v.title || 'Tandem Video')}</b><span class="tiny muted" style="margin-top:6px">${esc(v.caption || 'Video bereit zum Abspielen')}</span></div>`}
+    <div class="vid-inline-bar"><span><b>${esc(v.title || 'Video')}</b></span>${v.speech ? `<button class="btn xs" data-act="brief-speak" data-text="${esc(v.speech)}">${ic('play', 11)}Stimme</button>` : ''}</div>
+  </div>`;
+}
 function msgHtml(m) {
   if (m.day) return `<div class="daysep">${esc(m.day)}</div>`;
   const a = m.who === 'me' ? { id: 'me' } : J.agents.find((x) => x.id === m.who) || J.agents[0];
@@ -22,7 +38,8 @@ function msgHtml(m) {
       <div class="small">${esc(m.card.title)}</div><div class="bar ${l.status === 'done' ? 'g' : ''}"><i style="width:${l.pct}%"></i></div>
       <div class="row tiny muted">${ic('shield', 11)}<span class="sp">${esc(ag.sandbox || 'Strands Box')}</span>${l.status === 'done' && m.card.go ? `<button class="btn xs" data-go="${m.card.go}" ${m.card.thread ? `data-thread="${m.card.thread}"` : ''}>Open result ${ic('arrow', 10)}</button>` : ''}</div></div>`;
   }
-  return `<div class="msg ${m.who === 'me' ? 'me' : ''}"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(nameOf(m.who))}</b><span>${m.t}</span></div><div class="m-text">${txt}</div>${m.steps ? `<div class="steps">${m.steps.map((s) => `<span class="step">${ic('check', 11, 2.4)}${esc(s)}</span>`).join('')}</div>` : ''}${card}</div></div>`;
+  const extra = (m.briefing ? briefingCardHtml(m.briefing) : '') + (m.video ? videoInlineHtml(m.video) : '');
+  return `<div class="msg ${m.who === 'me' ? 'me' : ''}"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(nameOf(m.who))}</b><span>${m.t}</span></div>${m.text ? `<div class="m-text">${txt}</div>` : ''}${m.steps ? `<div class="steps">${m.steps.map((s) => `<span class="step">${ic('check', 11, 2.4)}${esc(s)}</span>`).join('')}</div>` : ''}${card}${extra}</div></div>`;
 }
 J.msgHtml = msgHtml;
 function handoff(text, source) {
@@ -38,6 +55,8 @@ function handoff(text, source) {
   return null;
 }
 const SLASH_COMMANDS = [
+  { cmd: '/briefing', desc: 'Morning Briefing Karte im Chat anzeigen' },
+  { cmd: '/browser ', desc: 'B3 Browser-Sheet im Chat öffnen (z.B. /browser https://...)' },
   { cmd: '/clear', desc: 'Chat-Verlauf dieses Agenten leeren' },
   { cmd: '/dream', desc: 'Memory-Dreaming & Konsolidierung jetzt ausführen' },
   { cmd: '/status', desc: 'Aktives Modell, Voice-Modus, Apps & Ziele anzeigen' },
@@ -46,6 +65,18 @@ const SLASH_COMMANDS = [
   { cmd: '/help', desc: 'Alle verfügbaren /commands anzeigen' },
 ];
 J.slashCommands = SLASH_COMMANDS;
+J.browserSheet = null;
+function openBrowserSheet(url, status = 'Agent Browser') {
+  const safeUrl = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+  J.browserSheet = { url: safeUrl, status };
+  J.renderStage(true);
+}
+function closeBrowserSheet() {
+  if (!J.browserSheet) return;
+  J.browserSheet = null;
+  J.renderStage(true);
+}
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && J.browserSheet) closeBrowserSheet(); });
 function greetingText() {
   const h = new Date().getHours();
   const sal = h < 11 ? 'Guten Morgen' : h < 18 ? 'Hallo' : 'Guten Abend';
@@ -60,6 +91,39 @@ async function runSlashCommand(id, raw) {
   const trimmed = raw.trim();
   const [cmd, ...rest] = trimmed.split(/\s+/);
   const arg = rest.join(' ').trim();
+  if (cmd === '/briefing') {
+    const events = read('event').length;
+    const threads = read('thread').filter((t) => t.unread).length;
+    const cards = read('card').filter((c) => !c.done).length;
+    const autos = read('automation').filter((a) => a.on).length;
+    const now = new Date().toTimeString().slice(0, 5);
+    const summary = `${greetingText()} — ${events} Termine im Kalender, ${threads} ungelesene Nachrichten und ${cards} vorbereitete Karten warten auf dich.`;
+    await apply({
+      entity: 'message', op: 'insert',
+      data: {
+        id: 'msg_' + J.uid(), agent: id, who: id, t: now, text: '',
+        briefing: {
+          eyebrow: `Morning Briefing · ${now}`,
+          title: `${events} Termine · ${threads} ungelesen · ${cards} Prepared`,
+          summary,
+          speech: summary,
+          gridTitle: 'Heute im Überblick',
+          cells: [
+            { k: 'Kalender', v: `${events} Termine`, d: 'Synchronisiert aus deinen Konten' },
+            { k: 'Unified Inbox', v: `${threads} Ungelesen`, d: 'Deterministische Triage aktiv' },
+            { k: 'Automations', v: `${autos} Aktiv`, d: 'Inkl. Morning Brief & Dreaming' },
+          ],
+          file: 'Workflows/daily-brief',
+        },
+      },
+    });
+    await refresh('message'); J.renderStage(true);
+    return true;
+  }
+  if (cmd === '/browser') {
+    openBrowserSheet(arg || 'https://example.com', 'B3 Browser · Tandem bereit');
+    return true;
+  }
   if (cmd === '/clear') {
     await request('chat.clear', { agent: id });
     await refresh('message');
@@ -159,7 +223,7 @@ J.page('chat', {
     const th = J.threads[a.id] || [];
     return `<div class="chat"><div class="chat-h">${J.avatar(a, 36)}<div class="sp" style="min-width:0"><div class="row"><b style="font-size:14px">${esc(a.name)}</b>${a.pinned ? '<span class="pill a">Main</span>' : '<span class="pill">Role agent</span>'}<span class="pill">${esc(a.model)}</span></div><div class="tiny muted" style="margin-top:2px">${ic('shield', 11)} ${esc(a.sandbox)} · can reach: ${esc(a.scopes.join(', ') || 'No folders granted')}</div></div>
       <div class="row">${J.agents.filter((x) => x.id !== a.id).map((x) => `<button class="btn xs" data-act="handoff" data-name="${esc(x.name)}" title="Hand off with @mention">@${esc(x.name.split(' ')[0])}</button>`).join('')}</div></div>
-      <div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${Object.entries(J.chatStreams).filter(([, stream]) => stream.thread === a.id).map(([runId, stream]) => `<div class="msg live" data-run="${esc(runId)}"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(nameOf(a.id))}</b><span>now</span></div><div class="m-text">${esc(stream.text)}</div></div></div>`).join('')}${J.typing === a.id && !Object.values(J.chatStreams).some((stream) => stream.thread === a.id) ? `<div class="msg thinking"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>arbeitet…</span></div><div class="think"><span class="m-spin" style="display:inline-block"></span><span class="tx">${esc(J.thinkLbl || 'denkt nach…')}</span></div></div></div>` : ''}${!th.length && J.typing !== a.id ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="Was steht heute an?">Was steht heute an?</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}</div></div>`;
+      <div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${Object.entries(J.chatStreams).filter(([, stream]) => stream.thread === a.id).map(([runId, stream]) => `<div class="msg live" data-run="${esc(runId)}"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(nameOf(a.id))}</b><span>now</span></div><div class="m-text">${esc(stream.text)}</div></div></div>`).join('')}${J.typing === a.id && !Object.values(J.chatStreams).some((stream) => stream.thread === a.id) ? `<div class="msg thinking"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>arbeitet…</span></div><div class="think"><span class="m-spin" style="display:inline-block"></span><span class="tx">${esc(J.thinkLbl || 'denkt nach…')}</span></div></div></div>` : ''}${!th.length && J.typing !== a.id ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}</div>${J.browserSheet ? `<div class="b3-backdrop"><div class="b3-sheet"><div class="b3-bar"><span class="pill a">● ${esc(J.browserSheet.status)}</span><form class="b3-url" data-act="b3-nav" onsubmit="return false">${ic('lock', 11)}<input id="b3-url-in" value="${esc(J.browserSheet.url)}" aria-label="Browser URL"></form><button class="btn xs" data-act="b3-go">Öffnen</button><button class="btn xs ghost" data-act="b3-ext">Extern ↗</button><button class="btn xs ghost" data-act="b3-close">Esc ✕</button></div><iframe class="b3-frame" src="${esc(J.browserSheet.url)}" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe></div></div>` : ''}</div>`;
   },
   after: () => { const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; },
   context: () => { const a = J.agents.find((x) => x.id === J.S.agent) || J.agents[0]; return a ? `<div class="card"><div class="lbl" style="margin-bottom:8px">Agent sandbox</div><div class="col small" style="gap:6px"><div class="row">${ic('shield', 13)}<span>${esc(a.sandbox)}</span></div><div class="row">${ic('folder', 13)}<span>${esc(a.scopes.join(', ') || 'No folders granted')}</span></div><div class="row">${ic('lock', 13)}<span>Credentials injected by the box, never visible to the agent</span></div></div></div>` : '<div class="card small muted">No active workspace agent.</div>'; },
@@ -176,6 +240,17 @@ J.page('chat', {
 J.act['chat-style'] = async (el) => { await J.set({ chat: el.dataset.v }); J.refresh(); };
 J.act['handoff'] = (el) => { const i = $('#ask-in'); i.value = '@' + el.dataset.name + ' '; i.focus(); };
 J.act['quick-ask'] = (el) => { const q = el.dataset.q || ''; if (!q) return; J.chatSend(q); };
+J.act['b3-close'] = closeBrowserSheet;
+J.act['b3-go'] = () => { const v = $('#b3-url-in')?.value?.trim(); if (v) openBrowserSheet(v, 'B3 Browser · aktiv'); };
+J.act['b3-ext'] = () => { const url = J.browserSheet?.url; if (url && globalThis.__TAURI__?.core?.invoke) globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'open_link', url } }).catch(() => {}); };
+J.act['brief-speak'] = (el) => {
+  const txt = el.dataset.text || '';
+  if (!txt || !('speechSynthesis' in window)) return;
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(txt); u.lang = 'de-DE'; u.rate = 1.04;
+  window.speechSynthesis.speak(u);
+};
+J.act['brief-dismiss'] = (el) => { el.closest('.tcard')?.remove(); };
 J.dlg('agent', {
   page: 'chat', title: 'New agent', sub: 'Create a DM and a workspace agent you can mention with @.',
   tool: 'agents.create(name, role, color)', ok_label: 'Create agent', gate: 'Uses the configured model. Edit AGENT.md to grant folder access.',

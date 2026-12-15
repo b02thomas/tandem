@@ -20,8 +20,8 @@ def handlers(store):
 
 def test_all_committed_tool_schemas_are_valid_and_match_callable_inputs(store):
     registry = create_registry(store)
-    assert len(registry.schemas) == 32
-    assert len([name for name in registry.schemas if name not in {"calendar.read", "inbox.draft"}]) == 30
+    assert len(registry.schemas) == 33
+    assert len([name for name in registry.schemas if name not in {"calendar.read", "inbox.draft"}]) == 31
     by_name = {fn.__name__: fn for fn in registry.functions}
     for name, schema in registry.schemas.items():
         Draft202012Validator.check_schema(schema["inputSchema"])
