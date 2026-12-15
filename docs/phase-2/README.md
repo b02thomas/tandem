@@ -34,6 +34,7 @@ Phase 2 macht **Tandem** zu einer konsistenten, schlanken, eigenständigen macOS
    - Workspace-Größe von ~11 GB auf **< 2 GB**, `Tandem.app` von ~322 MB auf **< 220 MB**.
    - Lokal signierte DMG (`Tandem Self-Signed` oder Developer ID) + GitHub-Release-Pipeline für Updates.
 7. **Phase-3-Vorbereitung (Tailscale / Web / Handy):**
+   - **Verschoben (15.12.2026):** Remote-Web/PWA/iPhone ist jetzt **Phase 4**; Phase 3 ist Einstieg, Wearables, Ordner und Agents (`docs/phase-3/README.md`, A3).
    - Remote-Web/PWA/iPhone kommt in Phase 3, aber Phase 2 hält alle UI-Seiten strikt auf `ui/brain.js` (WebSocket), sodass `tailscale serve` in Phase 3 ohne Umbau funktioniert.
 8. **Reihenfolge:** **M16 (Agent-Architektur) liegt vor M15 (Produktabnahme & finale DMG).**
 
