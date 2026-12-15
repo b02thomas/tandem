@@ -13,10 +13,13 @@ data Tandem handles and where it goes.
 
 ## What leaves your computer, and where it goes
 
-**Gmail inbox previews** use Composio when you choose Sync to Inbox for a linked account.
-Composio holds the Google authorization and processes the mailbox data. Tandem sends a random installation ID,
-the connected account ID and inbox query to Composio. It stores sender, subject, snippet, time, unread status
-and identifiers locally. Hiding Gmail in Inbox does not clear saved previews. This connector cannot send mail.
+**Connected Apps (Outlook, Gmail, Calendar, Drive via Composio BYOK)** use your own Composio API key stored in
+your macOS Keychain (`Settings → Connected Apps`). You may connect multiple accounts per service (`allow_multiple`).
+Composio holds the OAuth tokens for the accounts you link. Tandem sends a random local installation ID, the connected
+account ID, and allowlisted read/write actions (`composio-slugs.json`). Mail previews, thread bodies, and calendar
+events are cached locally in `~/Tandem/Data/tandem.db`. Every external send, invite, create, or share action requires
+your explicit click on an Approval-Card and a single-use grant token — nothing is sent automatically. Local Apple
+Calendar and Second Brain file search stay 100% on your Mac (`_raw/` is always read-only).
 
 **The AI provider you sign in to** (Anthropic via Claude Code, OpenAI/ChatGPT, or a provider you add with an API
 key) receives:

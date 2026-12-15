@@ -1,30 +1,183 @@
-import versions from './composio-slugs.json' with { type: 'json' };
+// Composio v3.1 BYOK & Multi-Account proxy (Phase 2 M14 · CONTRACTS §14).
+// Every user provides their own Composio API key stored in macOS Keychain (`secrets.get('composio')`).
+// Write/send slugs require a cryptographically random one-time `grant` token issued only after Approval-Card approval.
+import { randomBytes } from 'node:crypto';
+import slugs from './composio-slugs.json' with { type: 'json' };
+import { SAFE, checkLink } from './safety.mjs';
 import { HttpError } from './server.mjs';
 
-// Only inbox metadata is enabled. Never forward arbitrary tool arguments or a substitute credential.
+const COMPOSIO_BASE = 'https://backend.composio.dev/api/v3.1';
+const ALLOWED_TOOLKITS = new Set([
+  'outlook',
+  'gmail',
+  'googlecalendar',
+  'outlookcalendar',
+  'googledrive',
+  'onedrive',
+]);
+const GRANT_TTL_MS = 5 * 60_000;
+
+function slugSpec(slug) {
+  if (typeof slug !== 'string' || !Object.hasOwn(slugs, slug)) return null;
+  const entry = slugs[slug];
+  if (typeof entry === 'string') return { version: entry, mode: 'read' };
+  return entry && typeof entry.version === 'string' ? { version: entry.version, mode: entry.mode || 'read' } : null;
+}
+
+function sanitizeArgs(slug, args) {
+  const a = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+  if (slug === 'GMAIL_FETCH_EMAILS') {
+    return {
+      label_ids: Array.isArray(a.label_ids) ? a.label_ids : ['INBOX'],
+      max_results: Number.isInteger(a.max_results) ? Math.min(100, Math.max(1, a.max_results)) : 50,
+      include_payload: a.include_payload === true,
+      page_token: typeof a.page_token === 'string' ? a.page_token : undefined,
+    };
+  }
+  return a;
+}
+
 export function composioRoutes(secrets, request = fetch) {
+  const grants = new Map(); // token -> { slug, account, cardId, exp }
+
+  const requireKey = async () => {
+    const key = await secrets.get('composio');
+    if (!key) throw new HttpError(409, 'missing_key', 'Set your Composio API key first');
+    return key;
+  };
+
+  const pruneGrants = () => {
+    const now = Date.now();
+    for (const [tok, info] of grants) if (info.exp <= now) grants.delete(tok);
+  };
+
   return {
+    'POST /composio/link': async (_req, { body }) => {
+      const { toolkit, alias = '', user_id } = body || {};
+      const tk = String(toolkit || '').trim().toLowerCase();
+      if (!ALLOWED_TOOLKITS.has(tk)) {
+        throw new HttpError(400, 'bad_toolkit', `Unsupported toolkit ${tk || '(empty)'}`);
+      }
+      if (!user_id || typeof user_id !== 'string') {
+        throw new HttpError(400, 'bad_user', 'user_id is required');
+      }
+      const key = await requireKey();
+      const response = await request(`${COMPOSIO_BASE}/connected_accounts/link`, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+        headers: { 'x-api-key': key, 'content-type': 'application/json' },
+        body: JSON.stringify({ toolkit: tk, user_id, allow_multiple: true }),
+      });
+      const data = response.ok ? await response.json().catch(() => null) : null;
+      const redirectUrl = data?.redirect_url || data?.redirectUrl || '';
+      const requestId = data?.id || data?.connected_account_id || data?.request_id || '';
+      if (!redirectUrl || !requestId) {
+        throw new HttpError(502, 'link_failed', 'Composio could not start account linking');
+      }
+      const verdict = checkLink(redirectUrl);
+      if (verdict.level !== SAFE) {
+        throw new HttpError(403, 'unsafe_redirect', `Blocked unsafe OAuth redirect: ${verdict.reason}`);
+      }
+      return { redirect_url: redirectUrl, request_id: requestId, toolkit: tk, alias: String(alias || '').trim() };
+    },
+
+    'GET /composio/link/:id': async (_req, { params }) => {
+      const id = String(params?.id || '').trim();
+      if (!id || !/^[A-Za-z0-9_-]{3,128}$/.test(id)) {
+        throw new HttpError(400, 'bad_id', 'Invalid link request id');
+      }
+      const key = await requireKey();
+      const response = await request(`${COMPOSIO_BASE}/connected_accounts/${encodeURIComponent(id)}`, {
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
+        headers: { 'x-api-key': key },
+      });
+      const data = response.ok ? await response.json().catch(() => null) : null;
+      if (!data) throw new HttpError(502, 'link_status_failed', 'Could not read Composio link status');
+      const rawStatus = String(data.status || 'INITIATED').toUpperCase();
+      const status = ['ACTIVE', 'FAILED', 'INITIATED'].includes(rawStatus) ? rawStatus : 'INITIATED';
+      return { status, connected_account_id: data.id || data.connected_account_id || id };
+    },
+
+    'GET /composio/accounts': async (_req, { query }) => {
+      const userId = String(query?.get?.('user_id') || '').trim();
+      const key = await requireKey();
+      const qs = userId ? `?user_ids=${encodeURIComponent(userId)}` : '';
+      const response = await request(`${COMPOSIO_BASE}/connected_accounts${qs}`, {
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
+        headers: { 'x-api-key': key },
+      });
+      const data = response.ok ? await response.json().catch(() => null) : null;
+      if (!data) throw new HttpError(502, 'accounts_failed', 'Could not list Composio accounts');
+      const items = Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : [];
+      return {
+        accounts: items.map((item) => ({
+          id: item.id,
+          toolkit: item.toolkit?.slug || item.toolkit || '',
+          status: String(item.status || '').toUpperCase(),
+        })),
+      };
+    },
+
+    'DELETE /composio/accounts/:id': async (_req, { params }) => {
+      const id = String(params?.id || '').trim();
+      if (!id.startsWith('ca_') || !/^[A-Za-z0-9_-]{4,128}$/.test(id)) {
+        throw new HttpError(400, 'bad_account', 'Invalid connected account id');
+      }
+      const key = await requireKey();
+      const response = await request(`${COMPOSIO_BASE}/connected_accounts/${encodeURIComponent(id)}`, {
+        method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(15_000),
+        headers: { 'x-api-key': key },
+      });
+      if (!response.ok) throw new HttpError(502, 'disconnect_failed', 'Could not disconnect Composio account');
+      return { disconnected: true, id };
+    },
+
+    'POST /composio/grant': async (_req, { body }) => {
+      pruneGrants();
+      const { slug, account, card_id } = body || {};
+      const spec = slugSpec(slug);
+      if (!spec || spec.mode !== 'write') {
+        throw new HttpError(403, 'not_allowed', 'Grants are only issued for allowed write slugs');
+      }
+      if (typeof account !== 'string' || !account.startsWith('ca_') || !card_id) {
+        throw new HttpError(400, 'bad_grant_request', 'Grant requires a connected account id and card_id');
+      }
+      const token = randomBytes(24).toString('hex');
+      grants.set(token, { slug, account, cardId: String(card_id), exp: Date.now() + GRANT_TTL_MS });
+      return { grant: token, expires_in_ms: GRANT_TTL_MS };
+    },
+
     'POST /composio/execute': async (_req, { body }) => {
-      const { slug, account, user_id, arguments: args } = body || {};
-      if (typeof slug !== 'string' || !Object.hasOwn(versions, slug)) {
-        throw new HttpError(403, 'not_allowed', 'Only Gmail inbox reads are available');
+      pruneGrants();
+      const { slug, account, user_id, arguments: args, grant } = body || {};
+      const spec = slugSpec(slug);
+      if (!spec) {
+        throw new HttpError(403, 'not_allowed', 'This Composio action is not on the allowlist');
       }
       if (typeof account !== 'string' || !account.startsWith('ca_') || !user_id) {
-        throw new HttpError(400, 'bad_account', 'Select a connected Gmail account');
+        throw new HttpError(400, 'bad_account', 'Select a connected account');
       }
-      const key = await secrets.get('composio');
-      if (!key) throw new HttpError(409, 'missing_key', 'Set the Composio project key first');
-      const response = await request('https://backend.composio.dev/api/v3.1/tools/execute/' + slug, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+      if (spec.mode === 'write') {
+        const entry = typeof grant === 'string' ? grants.get(grant) : null;
+        if (!entry || entry.slug !== slug || entry.account !== account || entry.exp <= Date.now()) {
+          throw new HttpError(403, 'grant_required', 'Write actions require a valid one-time approval grant');
+        }
+        // Single-use grant token: consume immediately before executing upstream.
+        grants.delete(grant);
+      }
+      const key = await requireKey();
+      const response = await request(`${COMPOSIO_BASE}/tools/execute/${slug}`, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
         headers: { 'x-api-key': key, 'content-type': 'application/json' },
         body: JSON.stringify({
-          connected_account_id: account, user_id, version: versions[slug],
-          arguments: { label_ids: ['INBOX'], max_results: 50, include_payload: false, page_token: args?.page_token },
+          connected_account_id: account,
+          user_id,
+          version: spec.version,
+          arguments: sanitizeArgs(slug, args),
         }),
       });
-      const result = response.ok && await response.json();
-      if (!result.successful || !Array.isArray(result.data?.messages)) {
-        throw new HttpError(502, 'mail_fetch_failed', 'Composio could not read this inbox');
+      const result = response.ok ? await response.json().catch(() => null) : null;
+      if (!result || !result.successful || (slug === 'GMAIL_FETCH_EMAILS' && !Array.isArray(result.data?.messages))) {
+        throw new HttpError(502, 'mail_fetch_failed', 'Composio could not execute this connector action');
       }
       return result.data;
     },

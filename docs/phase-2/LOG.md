@@ -48,6 +48,12 @@ Fakten-Korrekturen: `FACT CHANGED: <Plan> / <Code> / <Datei:Zeile>`
 - T13b.3 · 2026-12-15 · feat/m13b-build-hygiene · `scripts/setup-signing.sh` (erzeugt/erkennt `Tandem Self-Signed` / `Developer ID Application`) + `.github/workflows/release.yml` (YAML-validiert); `codesign --verify --deep --strict Tandem.app` und `hdiutil verify Tandem_0.2.12_aarch64.dmg` → VALID.
 - REVIEW (Gate M13b) · 2026-12-15 · Dev-Build + Release-DMG-Build + Signatur- & DMG-Prüfung grün. Code-Guardian Diff-Review grün (keine Secrets im Workflow, sauberer `trap`-Cleanup, reproduzierbares Release-Bundling).
 
+## M14 · Datenquellen integrieren (Composio BYOK Multi-Account)
+- T14.1 · 2026-12-15 · feat/m14-connectors · `cd senses && node test/m14-composio.test.mjs && node test/composio.test.mjs` → Composio v3.1 BYOK (`secrets.get('composio')`), `allow_multiple: true`, `safety.mjs` `redirect_url`-Check, One-Time-`grant`-Token (Replay → 403), `ui/pages/apps.js` ohne Desktop-Sperre mit BYOK-Key-Card (`last4` only).
+- T14.2–T14.5 · 2026-12-15 · feat/m14-connectors · `cd brain && uv run --frozen pytest -q tests/test_m14_connectors.py tests/test_composio.py` → Prio 1a Outlook & Prio 1b Gmail (je 2 parallele Konten, volle Bodies, idempotente Watermarks, Approval-Card + One-Time-Grant bei Send), Prio 2 Google/Outlook Calendar + Google Drive/OneDrive, Prio 3 Apple Calendar & lokale Second-Brain-Suche (`_raw/` strikt read-only) grün; `PRIVACY.md` aktualisiert. Live-OAuth mit echtem Nutzer-Key: `BLOCKED` bis Owner eigenen Composio-BYOK-Key in `Settings → Connected Apps` einträgt.
+- REVIEW (Gate M14) · 2026-12-15 · Alle 4 Suites (`brain` 198 passed, `ui` 39 commands + 9/9 Playwright specs, `desktop` 42 passed, `senses` komplett grün inkl. `m14-composio.test.mjs`) + `./scripts/build.sh dev` grün. Code-Guardian Diff-Review: keine Approval-Bypässe, One-Time-Grant sofort konsumiert, kein Key-Leak, `_raw/`-Write blockiert.
+
+
 
 
 

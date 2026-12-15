@@ -1,3 +1,18 @@
 {
-  "GMAIL_FETCH_EMAILS": "20261208_00"
+  "OUTLOOK_LIST_MESSAGES": { "version": "20261208_00", "mode": "read" },
+  "OUTLOOK_GET_MESSAGE": { "version": "20261208_00", "mode": "read" },
+  "OUTLOOK_SEND_EMAIL": { "version": "20261208_00", "mode": "write" },
+  "OUTLOOK_REPLY_EMAIL": { "version": "20261208_00", "mode": "write" },
+  "GMAIL_FETCH_EMAILS": { "version": "20261208_00", "mode": "read" },
+  "GMAIL_FETCH_MESSAGE_BY_THREAD_ID": { "version": "20261208_00", "mode": "read" },
+  "GMAIL_SEND_EMAIL": { "version": "20261208_00", "mode": "write" },
+  "GMAIL_REPLY_TO_THREAD": { "version": "20261208_00", "mode": "write" },
+  "GOOGLECALENDAR_EVENTS_LIST": { "version": "20261208_00", "mode": "read" },
+  "GOOGLECALENDAR_CREATE_EVENT": { "version": "20261208_00", "mode": "write" },
+  "OUTLOOK_LIST_EVENTS": { "version": "20261208_00", "mode": "read" },
+  "OUTLOOK_CREATE_EVENT": { "version": "20261208_00", "mode": "write" },
+  "GOOGLEDRIVE_FIND_FILE": { "version": "20261208_00", "mode": "read" },
+  "GOOGLEDRIVE_GET_FILE_METADATA": { "version": "20261208_00", "mode": "read" },
+  "ONEDRIVE_SEARCH_ITEMS": { "version": "20261208_00", "mode": "read" },
+  "ONEDRIVE_GET_ITEM_CONTENT": { "version": "20261208_00", "mode": "read" }
 }

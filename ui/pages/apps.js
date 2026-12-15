@@ -1,4 +1,4 @@
-// Connected Apps: one row per connected app with its accounts (entity `connection`); Inbox sources are a setting.
+// Connected Apps (Phase 2 M14 · CONTRACTS §14): Composio BYOK API key + Multi-Account OAuth + Approval-gated actions.
 import { J } from '../core.js';
 import { apply, read, request, refresh } from '../brain.js';
 
@@ -8,69 +8,193 @@ const { ic, esc, $ } = J;
 Object.defineProperty(J, 'conn', { get: () => Object.fromEntries(read('connection').map((c) => [c.id, c])) });
 const connApply = (op, id, data) => apply({ entity: 'connection', op, id, data });
 const setSources = (sources) => J.set({ sources });
-J.acctLbl = (c) => c.accts.length > 1 ? `${c.accts.length} accounts` : c.accts[0].n;
+J.acctLbl = (c) => c.accts.length > 1 ? `${c.accts.length} accounts` : (c.accts[0]?.n || 'Account');
 const desktop = !!globalThis.__TAURI__;
+
+// Prioritized toolkits (M14): Outlook & Gmail first, then Calendar & Drive.
+const TOOLKIT_MAP = {
+  outlook: 'outlook',
+  gmail: 'gmail',
+  gcal: 'googlecalendar',
+  ocal: 'outlookcalendar',
+  drive: 'googledrive',
+  onedrive: 'onedrive',
+};
+const PRIORITY_ORDER = ['outlook', 'gmail', 'gcal', 'drive', 'acal'];
+
+let composioLast4 = null;
+let composioLoaded = false;
+let composioEditing = false;
+
+async function loadComposioKey() {
+  try {
+    const keys = await request('keys.list');
+    const row = Array.isArray(keys) ? keys.find((k) => k.id === 'composio') : null;
+    composioLast4 = row?.last4 || null;
+  } catch {
+    composioLast4 = null;
+  } finally {
+    composioLoaded = true;
+  }
+}
+
 const runOAuth = (steps, done) => { let i = 0; const draw = () => { $('#oauth').innerHTML = steps.map((s, k) => `<div class="${k < i ? 'done' : k === i ? 'cur' : ''}"><span class="ob">${k < i ? ic('check', 11, 3) : ''}</span>${s}${k === i ? '…' : ''}</div>`).join(''); }; draw(); const t = setInterval(() => { i++; draw(); if (i >= steps.length) { clearInterval(t); setTimeout(done, 400); } }, 650); };
 let pick = null;
+
+function orderedApps() {
+  const entries = Object.entries(J.APPS);
+  return entries.sort(([a], [b]) => {
+    const ia = PRIORITY_ORDER.indexOf(a), ib = PRIORITY_ORDER.indexOf(b);
+    if (ia >= 0 && ib >= 0) return ia - ib;
+    if (ia >= 0) return -1;
+    if (ib >= 0) return 1;
+    return 0;
+  });
+}
+
 J.page('apps', {
-  title: 'Connected Apps', icon: 'plug', sub: desktop ? 'Gmail inbox previews via Composio · Read only' : 'One-click sign-in · keys in macOS Keychain · every write goes through the safety layer',
+  title: 'Connected Apps', icon: 'plug', sub: 'BYOK via Composio · Multi-Account · keys in macOS Keychain · every write needs an Approval-Card',
   badge: () => ({ v: Object.keys(J.conn).length }),
   actions: () => `<button class="btn sm p" data-dlg="connect">${ic('plus', 13)}Connect app</button>`,
-  onGo: (o) => { if (o.connect) setTimeout(() => J.dialog('connect', { pick: o.connect }), 50); },
+  onGo: (o) => {
+    if (!composioLoaded) loadComposioKey().then(() => J.refresh());
+    if (o.connect) setTimeout(() => J.dialog('connect', { pick: o.connect }), 50);
+  },
   render() {
     J.setCtx({ activeView: 'apps', selection: null });
+    if (!composioLoaded) loadComposioKey().then(() => { if (J.S.page === 'apps') J.refresh(); });
     const ids = Object.keys(J.conn);
-    return `<div class="grid g3">${ids.map((id) => { const a = J.APPS[id], c = J.conn[id]; return `<div class="appc"><div class="row" style="gap:12px">${J.tile(id, 38)}<div class="sp"><b style="font-size:13.5px">${a.name}</b><div class="tiny muted">${esc(J.acctLbl(c))} · ${a.cat}</div></div><span class="pill g"><span class="dot g"></span>Connected</span></div>
-      <div class="col" style="gap:4px">${c.accts.map((x) => `<div class="row tiny"><span class="dot ${x.on ? 'g' : ''}"></span><b>${esc(x.n)}</b><span class="muted sp">${esc(x.d)}</span>${id === 'gmail' && x.on && x.connectedAccountId ? `<button class="btn xs" data-act="gmail-sync" data-account="${esc(x.connectedAccountId)}">Sync to Inbox</button>` : ''}</div>`).join('')}<button class="btn xs ghost" style="align-self:flex-start" data-dlg="account" data-app="${id}">${ic('plus', 11)}Add account</button></div>
-      <div class="row"><span class="small sub sp">Access</span><div class="seg sm"><button class="${c.access === 'read' ? 'on' : ''}" data-act="app-acc" data-a="${id}" data-v="read">Read only</button><button class="${c.access === 'actions' ? 'on' : ''}" data-act="app-acc" data-a="${id}" data-v="actions" ${desktop ? 'disabled' : ''}>Allow actions</button></div></div>
-      ${a.inbox ? `<div class="row"><span class="small sub sp">Show in Inbox</span><button class="tog ${J.S.sources.includes(id) ? 'on' : ''}" data-act="src-tog" data-a="${id}"></button></div>` : `<div class="row"><span class="small sub sp">Used by</span><span class="tiny">${a.cat === 'Calendar' ? 'Calendar, Mission Control' : a.cat === 'Health' ? 'Health & Sleep, Fitness' : 'Projects'}</span></div>`}
-      <div class="row"><span class="tiny muted sp">${c.access === 'actions' ? 'Writes ask for approval' : 'Tandem can only read'}</span><button class="btn xs ghost danger" data-act="app-off" ${desktop ? 'disabled' : ''} data-a="${id}">Disconnect</button></div></div>`; }).join('')}
-      <button class="appc" data-dlg="connect" style="align-items:center;justify-content:center;box-shadow:inset 0 0 0 1.5px var(--line2);background:none;min-height:150px;color:var(--sub)">${ic('plus', 20)}<b style="font-size:13px">Connect another app</b><span class="tiny muted">Telegram, Linear, Garmin, Strava, Notion…</span></button></div>`;
+    const byokCard = `<div class="card" style="margin-bottom:14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+      <div class="sp" style="min-width:220px">
+        <b style="font-size:13px">Composio API Key (BYOK)</b>
+        <div class="tiny muted" style="margin-top:2px">${composioLast4 ? `Key saved in macOS Keychain · •••• ${esc(composioLast4)}` : 'Enter your own Composio API key to link Outlook, Gmail, Calendar & Drive (multi-account).'}</div>
+      </div>
+      ${composioEditing ? `<div class="row" style="gap:6px"><input class="inp" style="width:230px" type="password" placeholder="Paste Composio API key" data-in="comp-key" autocomplete="off" spellcheck="false"><button class="btn sm p" data-act="comp-key-save">Save</button><button class="btn sm ghost" data-act="comp-key-x">Cancel</button></div>`
+        : composioLast4 ? `<div class="row" style="gap:6px"><span class="pill g"><span class="dot g"></span>•••• ${esc(composioLast4)}</span><button class="btn sm ghost" data-act="comp-key-edit">Replace</button><button class="btn sm ghost danger" data-act="comp-key-del">Remove</button></div>`
+        : `<button class="btn sm p" data-act="comp-key-edit">${ic('plus', 12)}Add Composio key</button>`}
+    </div>`;
+    return `${byokCard}<div class="grid g3">${ids.map((id) => {
+      const a = J.APPS[id] || { name: id, cat: 'App', inbox: false }, c = J.conn[id];
+      const syncable = id === 'outlook' || id === 'gmail' || id === 'gcal';
+      return `<div class="appc"><div class="row" style="gap:12px">${J.tile(id, 38)}<div class="sp"><b style="font-size:13.5px">${esc(a.name)}</b><div class="tiny muted">${esc(J.acctLbl(c))} · ${esc(a.cat)}</div></div><span class="pill g"><span class="dot g"></span>Connected</span></div>
+      <div class="col" style="gap:4px">${c.accts.map((x, idx) => `<div class="row tiny"><span class="dot ${x.on ? 'g' : ''}"></span><b>${esc(x.n)}</b><span class="muted sp">${esc(x.d || '')}</span>${syncable && x.on && x.connectedAccountId ? `<button class="btn xs" data-act="conn-sync" data-app="${esc(id)}" data-account="${esc(x.connectedAccountId)}">Sync</button>` : ''}<button class="btn xs ghost" data-act="acct-tog" data-a="${esc(id)}" data-i="${idx}" title="Toggle account">${x.on ? 'On' : 'Off'}</button></div>`).join('')}<button class="btn xs ghost" style="align-self:flex-start" data-dlg="account" data-app="${esc(id)}">${ic('plus', 11)}Add account</button></div>
+      <div class="row"><span class="small sub sp">Access</span><div class="seg sm"><button class="${c.access === 'read' ? 'on' : ''}" data-act="app-acc" data-a="${esc(id)}" data-v="read">Read only</button><button class="${c.access === 'actions' ? 'on' : ''}" data-act="app-acc" data-a="${esc(id)}" data-v="actions">Allow actions</button></div></div>
+      ${a.inbox ? `<div class="row"><span class="small sub sp">Show in Inbox</span><button class="tog ${J.S.sources.includes(id) ? 'on' : ''}" data-act="src-tog" data-a="${esc(id)}"></button></div>` : `<div class="row"><span class="small sub sp">Used by</span><span class="tiny">${a.cat === 'Calendar' ? 'Calendar, Mission Control' : a.cat === 'Health' ? 'Health & Sleep, Fitness' : 'Projects'}</span></div>`}
+      <div class="row"><span class="tiny muted sp">${c.access === 'actions' ? 'Writes require Approval-Card' : 'Tandem can only read'}</span><button class="btn xs ghost danger" data-act="app-off" data-a="${esc(id)}">Disconnect</button></div></div>`;
+    }).join('')}
+      <button class="appc" data-dlg="connect" style="align-items:center;justify-content:center;box-shadow:inset 0 0 0 1.5px var(--line2);background:none;min-height:150px;color:var(--sub)">${ic('plus', 20)}<b style="font-size:13px">Connect another app</b><span class="tiny muted">Outlook, Gmail, Calendar, Drive…</span></button></div>`;
   },
-  context: () => `<div class="card"><div class="lbl" style="margin-bottom:8px">Safety</div><div class="col tiny sub" style="gap:5px;line-height:1.5"><span>${ic('lock', 11)} Keys stored in macOS Keychain, injected per call by the sandbox.</span><span>${ic('shield', 11)} “Allow actions” is off by default; every write still needs approval.</span><span>${ic('eye', 11)} The UI shows plain labels (“Checked Slack”), never raw tool names.</span></div></div>`,
+  context: () => `<div class="card"><div class="lbl" style="margin-bottom:8px">Safety & Privacy</div><div class="col tiny sub" style="gap:5px;line-height:1.5"><span>${ic('lock', 11)} Your Composio API key stays in macOS Keychain (BYOK); Tandem never logs or exposes it.</span><span>${ic('shield', 11)} “Allow actions” is off by default; every send/create still requires an Approval-Card + one-time grant.</span><span>${ic('eye', 11)} Multi-account linking isolates watermarks and labels each account in Unified Inbox.</span></div></div>`,
   prd: {
-    goal: 'Connect the apps Tandem may read or act in, with one sign-in each. Access is per app and starts read-only.',
-    functions: ['Catalog by category: mail, chat, engineering, calendar, health, docs, files', 'One-click OAuth in the browser; progress steps shown in the dialog', 'Per app: Read only / Allow actions (confirm), Show in Inbox (for messaging apps), Disconnect', 'Messaging apps appear as Inbox sources (also editable in Settings → Inbox sources)'],
-    data: ['Tokens in macOS Keychain; account metadata in local settings'],
-    notify: ['OAuth stepper animation; toast when the first sync finishes'],
+    goal: 'Connect the apps Tandem may read or act in via BYOK Composio multi-account OAuth. Access starts read-only.',
+    functions: ['Composio BYOK API key stored in macOS Keychain', 'Priority order: Outlook, Gmail, Calendar, Drive, Apple Calendar', 'Multi-account support per app (allow_multiple: true)', 'Approval-Card + one-time grant required for all external writes'],
+    data: ['API key in macOS Keychain; account metadata in local Store'],
+    notify: ['Toast when sync or account linking completes'],
     context: ['activeView: apps'],
-    decisions: ['No integration-provider tool names in the UI', 'App icons on every card'],
+    decisions: ['BYOK from day one so every user brings their own Composio key', 'No unapproved write/send actions'],
   },
 });
-J.act['app-acc'] = (el) => { const c = J.conn[el.dataset.a], a = J.APPS[el.dataset.a]; if (el.dataset.v === 'actions' && c.access !== 'actions') return J.confirm({ title: `Allow actions in ${a.name}?`, body: 'Tandem may then prepare sends, edits and moves in this app. Each one still asks you first.', tool: `set_app_access("${el.dataset.a}", "actions")`, ok_label: 'Allow', async ok() { await connApply('update', c.id, { access: 'actions' }); J.refresh(); } }); connApply('update', c.id, { access: el.dataset.v }).then(J.refresh); };
+
+J.act['comp-key-edit'] = () => { composioEditing = true; J.refresh(); setTimeout(() => $('[data-in="comp-key"]')?.focus(), 0); };
+J.act['comp-key-x'] = () => { composioEditing = false; J.refresh(); };
+J.act['comp-key-save'] = async () => {
+  const input = $('[data-in="comp-key"]');
+  const value = (input?.value || '').trim();
+  if (value.length < 8) { J.toast({ kind: 'warn', title: 'Key looks too short' }); return; }
+  try {
+    const res = await request('keys.set', { id: 'composio', value });
+    if (input) input.value = '';
+    composioLast4 = res?.last4 || value.slice(-4);
+    composioEditing = false;
+    J.refresh();
+    J.toast({ kind: 'ok', title: 'Composio key saved', body: `Stored in Keychain (•••• ${composioLast4})` });
+  } catch (e) {
+    J.toast({ kind: 'warn', title: 'Could not save key', body: e.message || String(e) });
+  }
+};
+J.act['comp-key-del'] = async () => {
+  await request('keys.delete', { id: 'composio' });
+  composioLast4 = null;
+  J.refresh();
+  J.toast({ kind: 'ok', title: 'Composio key removed' });
+};
+
+J.act['app-acc'] = (el) => { const c = J.conn[el.dataset.a], a = J.APPS[el.dataset.a]; if (el.dataset.v === 'actions' && c.access !== 'actions') return J.confirm({ title: `Allow actions in ${a.name}?`, body: 'Tandem may then prepare sends, edits and moves in this app. Each one still asks you first via an Approval-Card.', tool: `set_app_access("${el.dataset.a}", "actions")`, ok_label: 'Allow', async ok() { await connApply('update', c.id, { access: 'actions' }); J.refresh(); } }); connApply('update', c.id, { access: el.dataset.v }).then(J.refresh); };
 J.act['src-tog'] = async (el) => { const id = el.dataset.a, s = J.S.sources; await setSources(s.includes(id) ? s.filter((x) => x !== id) : [...s, id]); J.refresh(); };
-J.act['app-off'] = (el) => { const id = el.dataset.a; J.confirm({ title: `Disconnect ${J.APPS[id].name}?`, body: 'The token is removed from Keychain. Cached messages stay until you clear them.', tool: `disconnect_app("${id}")`, ok_label: 'Disconnect', async ok() { await connApply('delete', id); await setSources(J.S.sources.filter((x) => x !== id)); J.refresh(); } }); };
-J.act['gmail-sync'] = async (el) => {
+J.act['app-off'] = (el) => { const id = el.dataset.a; J.confirm({ title: `Disconnect ${J.APPS[id].name}?`, body: 'The account tokens are removed. Cached messages stay until you clear them.', tool: `disconnect_app("${id}")`, ok_label: 'Disconnect', async ok() { for (const a of J.conn[id]?.accts || []) if (a.connectedAccountId) await request('connectors.disconnect', { account: a.connectedAccountId }).catch(() => {}); await connApply('delete', id); await setSources(J.S.sources.filter((x) => x !== id)); J.refresh(); } }); };
+J.act['conn-sync'] = async (el) => {
+  const appId = el.dataset.app, account = el.dataset.account;
+  const toolkit = TOOLKIT_MAP[appId] || appId;
   el.disabled = true;
   el.textContent = 'Syncing…';
   try {
-    const { changed } = await request('gmail.sync', { account: el.dataset.account });
-    await refresh('thread');
-    if (!J.S.sources.includes('gmail')) await setSources([...J.S.sources, 'gmail']);
-    J.toast({ title: 'Gmail synced', body: changed ? `${changed} conversations updated` : 'Inbox is up to date' });
+    const { changed } = appId === 'gmail'
+      ? await request('gmail.sync', { account })
+      : await request('connectors.sync', { toolkit, account });
+    await refresh(toolkit.includes('calendar') ? 'event' : 'thread');
+    if ((appId === 'gmail' || appId === 'outlook') && !J.S.sources.includes(appId)) await setSources([...J.S.sources, appId]);
+    J.toast({ title: `${J.APPS[appId]?.name || appId} synced`, body: changed ? `${changed} items updated` : 'Already up to date' });
   } catch (error) {
-    J.toast({ kind: 'warn', title: 'Gmail sync failed', body: error.message });
-  } finally { el.disabled = false; }
+    J.toast({ kind: 'warn', title: 'Sync failed', body: error.message });
+  } finally { el.disabled = false; el.textContent = 'Sync'; }
 };
+J.act['gmail-sync'] = (el) => { el.dataset.app = 'gmail'; return J.act['conn-sync'](el); };
 
-const unavailable = {
-  page: 'apps', title: 'Account connections', ok_label: 'Close',
-  sub: 'Gmail sign-in is unavailable in this build. No account has been connected.',
-  fields: [{ type: 'html', html: 'For linked accounts, Composio handles Google tokens and passes inbox previews to Tandem. Previews are saved locally. Sending is disabled.' }],
-};
-J.dlg('connect', desktop ? unavailable : { page: 'apps', title: 'Connect an app', wide: true, sub: 'Sign in once in your browser. Tandem starts with read-only access.', tool: 'connect_app(app_id) → oauth', ok_label: 'Sign in',
-  fields: (d) => { pick = d.pick || pick; return [{ type: 'html', html: () => `<div class="cat">${Object.entries(J.APPS).map(([id, a]) => `<button class="${pick === id ? 'on' : ''}" data-act="conn-pick" data-a="${id}" ${J.conn[id] ? 'disabled' : ''}>${J.tile(id, 30)}<span>${a.name}</span><span class="tiny muted">${J.conn[id] ? 'connected' : a.cat}</span></button>`).join('')}</div><div class="oauth" id="oauth" style="margin-top:12px"></div>` }]; },
+async function finishDesktopLink(appId, label, kind) {
+  const toolkit = TOOLKIT_MAP[appId];
+  if (!toolkit) throw new Error(`${appId} linking is not configured yet.`);
+  const link = await request('connectors.link', { toolkit, alias: label || 'Primary' });
+  if (link?.redirect_url && globalThis.__TAURI__?.core?.invoke) {
+    await globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'open_link', url: link.redirect_url } }).catch(() => {});
+  }
+  const st = await request('connectors.status', { request_id: link.request_id });
+  const acct = { n: label || 'Primary', d: kind || J.APPS[appId].name, on: true, connectedAccountId: st?.connected_account_id || link.request_id };
+  const existing = J.conn[appId];
+  if (existing) await connApply('update', appId, { accts: [...existing.accts, acct] });
+  else await connApply('insert', undefined, { id: appId, access: 'read', accts: [acct] });
+  if (J.APPS[appId]?.inbox && !J.S.sources.includes(appId)) await setSources([...J.S.sources, appId]);
+}
+
+J.dlg('connect', { page: 'apps', title: 'Connect an app', wide: true, sub: 'Sign in once in your browser via Composio (BYOK). Tandem starts with read-only access.', tool: 'connect_app(app_id) → oauth', ok_label: 'Sign in',
+  fields: (d) => { pick = d.pick || pick; return [{ type: 'html', html: () => `<div class="cat">${orderedApps().map(([id, a]) => `<button class="${pick === id ? 'on' : ''}" data-act="conn-pick" data-a="${esc(id)}" ${J.conn[id] ? 'disabled' : ''}>${J.tile(id, 30)}<span>${esc(a.name)}</span><span class="tiny muted">${J.conn[id] ? 'connected' : esc(a.cat)}</span></button>`).join('')}</div><div class="oauth" id="oauth" style="margin-top:12px"></div>` }]; },
   ok() {
-    if (!pick || J.conn[pick]) return false; const id = pick;
+    if (!pick || J.conn[pick]) return false;
+    const id = pick;
+    if (desktop && TOOLKIT_MAP[id]) {
+      finishDesktopLink(id, 'Primary', J.APPS[id].name)
+        .then(() => { pick = null; J.closeDlg(); J.S.page === 'apps' ? J.refresh() : J.go('apps'); J.toast({ kind: 'ok', title: `${J.APPS[id].name} connected`, body: 'Read-only access active.' }); })
+        .catch((e) => J.toast({ kind: 'warn', title: 'Connect failed', body: e.message || String(e) }));
+      return false;
+    }
     const steps = ['Opening browser sign-in', 'Permission granted', 'Token saved in macOS Keychain', 'First sync'];
-    let i = 0; const draw = () => { $('#oauth').innerHTML = steps.map((s, k) => `<div class="${k < i ? 'done' : k === i ? 'cur' : ''}"><span class="ob">${k < i ? ic('check', 11, 3) : ''}</span>${s}${k === i ? '…' : ''}</div>`).join(''); };
-    draw(); const t = setInterval(() => { i++; draw(); if (i >= steps.length) { clearInterval(t); setTimeout(async () => { await connApply('insert', undefined, { id, access: 'read', accts: [{ n: 'Personal', d: J.APPS[id].name + ' account', on: true }] }); if (J.APPS[id].inbox && !J.S.sources.includes(id)) await setSources([...J.S.sources, id]); pick = null; J.closeDlg(); J.S.page === 'apps' ? J.refresh() : J.go('apps'); J.toast({ kind: 'ok', title: `${J.APPS[id].name} connected`, body: J.APPS[id].inbox ? 'Added to your Inbox sources.' : 'Read-only access.' }); }, 400); } }, 650);
+    runOAuth(steps, async () => {
+      await connApply('insert', undefined, { id, access: 'read', accts: [{ n: 'Personal', d: J.APPS[id].name + ' account', on: true }] });
+      if (J.APPS[id].inbox && !J.S.sources.includes(id)) await setSources([...J.S.sources, id]);
+      pick = null; J.closeDlg(); J.S.page === 'apps' ? J.refresh() : J.go('apps');
+      J.toast({ kind: 'ok', title: `${J.APPS[id].name} connected`, body: J.APPS[id].inbox ? 'Added to your Inbox sources.' : 'Read-only access.' });
+    });
     return false;
   } });
 J.act['conn-pick'] = (el) => { pick = el.dataset.a; J.$$('#dlg .cat button').forEach((b) => b.classList.toggle('on', b === el)); };
 
-J.dlg('account', desktop ? unavailable : { page: 'apps', title: (d) => `Add a ${J.APPS[d.app || 'gmail'].name} account`, sub: 'Each account signs in separately. Its mail shows in the same Inbox source, labelled with the account name.', tool: 'add_account(app_id, label) → oauth', ok_label: 'Sign in',
+J.dlg('account', { page: 'apps', title: (d) => `Add a ${J.APPS[d.app || 'outlook'].name} account`, sub: 'Each account signs in separately (allow_multiple). Its mail shows in the same Inbox source, labelled with the account name.', tool: 'add_account(app_id, label) → oauth', ok_label: 'Sign in',
   fields: (d) => [{ type: 'row', items: [{ k: 'label', label: 'Label in the Inbox', type: 'input', ph: 'e.g. Work, Verein, Uni' }, { k: 'kind', label: 'Account type', type: 'select', opts: d.app === 'outlook' ? ['Microsoft 365', 'Exchange', 'Outlook.com'] : d.app === 'slack' ? ['Workspace'] : ['Personal', 'Workspace / Business'] }] }, { k: 'inbox', label: 'Show in Unified Inbox', type: 'toggle', val: true }, { type: 'html', html: () => '<div class="oauth" id="oauth"></div>' }],
-  ok(v, d) { const id = d.app || 'gmail'; runOAuth(['Opening browser sign-in', 'Permission granted', 'Token saved in macOS Keychain', 'First sync'], async () => { const c = J.conn[id]; await connApply('update', id, { accts: [...c.accts, { n: v.label || 'Account ' + (c.accts.length + 1), d: v.kind, on: v.inbox !== false }] }); J.closeDlg(); J.refresh(); J.toast({ kind: 'ok', title: `${J.APPS[id].name} · ${v.label || 'account'} added`, body: 'Its messages are labelled with the account name in the Inbox.' }); }); return false; } });
+  ok(v, d) {
+    const id = d.app || 'outlook';
+    const label = v.label || 'Account ' + ((J.conn[id]?.accts?.length || 0) + 1);
+    if (desktop && TOOLKIT_MAP[id]) {
+      finishDesktopLink(id, label, v.kind)
+        .then(() => { J.closeDlg(); J.refresh(); J.toast({ kind: 'ok', title: `${J.APPS[id].name} · ${label} added` }); })
+        .catch((e) => J.toast({ kind: 'warn', title: 'Add account failed', body: e.message || String(e) }));
+      return false;
+    }
+    runOAuth(['Opening browser sign-in', 'Permission granted', 'Token saved in macOS Keychain', 'First sync'], async () => {
+      const c = J.conn[id];
+      await connApply('update', id, { accts: [...c.accts, { n: label, d: v.kind, on: v.inbox !== false }] });
+      J.closeDlg(); J.refresh();
+      J.toast({ kind: 'ok', title: `${J.APPS[id].name} · ${label} added`, body: 'Its messages are labelled with the account name in the Inbox.' });
+    });
+    return false;
+  } });
 J.act['acct-tog'] = async (el) => { const c = J.conn[el.dataset.a], i = +el.dataset.i; await connApply('update', c.id, { accts: c.accts.map((x, k) => (k === i ? { ...x, on: !x.on } : x)) }); J.refresh(); };
-J.act['acct-rm'] = (el) => { const id = el.dataset.a, c = J.conn[id], x = c.accts[+el.dataset.i]; J.confirm({ title: `Remove ${J.APPS[id].name} · ${x.n}?`, body: 'Its token is removed from Keychain. Other accounts of this app stay connected.', tool: `remove_account("${id}", "${x.n}")`, ok_label: 'Remove', async ok() { const accts = c.accts.filter((_, k) => k !== +el.dataset.i); if (accts.length) await connApply('update', id, { accts }); else { await connApply('delete', id); await setSources(J.S.sources.filter((s) => s !== id)); } J.refresh(); } }); };
+J.act['acct-rm'] = (el) => { const id = el.dataset.a, c = J.conn[id], x = c.accts[+el.dataset.i]; J.confirm({ title: `Remove ${J.APPS[id].name} · ${x.n}?`, body: 'Its token is removed. Other accounts of this app stay connected.', tool: `remove_account("${id}", "${x.n}")`, ok_label: 'Remove', async ok() { if (x.connectedAccountId) await request('connectors.disconnect', { account: x.connectedAccountId }).catch(() => {}); const accts = c.accts.filter((_, k) => k !== +el.dataset.i); if (accts.length) await connApply('update', id, { accts }); else { await connApply('delete', id); await setSources(J.S.sources.filter((x) => x !== id)); } J.refresh(); } }); };

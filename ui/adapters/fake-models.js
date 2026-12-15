@@ -17,6 +17,7 @@ const MODELS = {
   // API key slots; Gemini first (chat and Live voice). last4 is all that is kept of a saved key.
   keys: [
     { id: 'gemini', name: 'Gemini · chat and Live voice', logo: 'gemini', last4: '3f9a' },
+    { id: 'composio', name: 'Composio · Connected Apps (BYOK)', logo: null, last4: null },
     { id: 'grok', name: 'xAI · Grok', logo: 'grok', last4: '8c1d' },
     { id: 'openrouter', name: 'OpenRouter', logo: 'openrouter', last4: null },
     { id: 'deepseek', name: 'DeepSeek', logo: 'deepseek', last4: null },
