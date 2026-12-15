@@ -137,6 +137,13 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     },
     // Your message is stored at once; the agent answers a moment later (canned replies, or a handoff to the agent
     // named with @). The brain streams the same rows as `changed` events.
+    'chat.clear': ({ agent }) => {
+      const rows = (data.message || []).filter((m) => m.agent === agent);
+      data.message = (data.message || []).filter((m) => m.agent !== agent);
+      for (const r of rows) emit('changed', { entity: 'message', op: 'delete', id: r.id, rev: ++rev });
+      return { ok: true, agent, cleared: rows.length };
+    },
+    'memory.dream': () => ({ ok: true, summary: 'Consolidated recent notes into Memory/topics/.' }),
     'chat.send': ({ agent, text, via = 'workspace' }) => {
       const a = table('agent').find((x) => x.id === agent) || fail('not_found', `No agent ${agent}`);
       const t = now();

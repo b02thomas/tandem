@@ -21,9 +21,17 @@ class Chat:
         return {
             "chat.send": self.send,
             "chat.mention": self.mention,
+            "chat.clear": self.clear,
             "chat.voice_state": self.voice_state,
             "runs.start": self.start_lane,
         }
+
+    def clear(self, args: dict[str, Any]) -> dict[str, Any]:
+        agent = self._text(args, "agent")
+        rows = [m for m in self.store.read({"entity": "message"}) if m.get("agent") == agent]
+        for row in rows:
+            self.store.apply({"entity": "message", "op": "delete", "id": row["id"]}, by="you")
+        return {"ok": True, "agent": agent, "cleared": len(rows)}
 
     def voice_state(self, args: dict[str, Any]) -> dict[str, Any]:
         state = str(args.get("state") or "").strip().lower()

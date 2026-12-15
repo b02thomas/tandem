@@ -262,6 +262,12 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
 {
   const saved = readJson(CONFIG_PATH, { backup: true }); // an unreadable file is set aside, never overwritten
   if (saved && typeof saved === 'object' && !Array.isArray(saved)) config = { ...DEFAULTS, ...saved };
+  try {
+    const modelsToml = readFileSync(path.join(path.dirname(path.dirname(CONFIG_PATH)), '_config', 'models.toml'), 'utf8');
+    const vm = /^\s*voice\s*=\s*"([^"]+)"/m.exec(modelsToml)?.[1];
+    if (vm === 'gemini-live') setVoiceMode(config, 'live');
+    else if (vm === 'parakeet+chat') setVoiceMode(config, 'classic');
+  } catch {}
   // A look that's gone (the old blob or the anime girl) is JARVIS now.
   if (!LOOKS.some(([id]) => id === config.look)) config.look = DEFAULT_LOOK;
   // Before voices were per look: the one picked becomes the current look's.
@@ -3453,6 +3459,15 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
       ...brainMcpRoutes({ mcp }),
       'POST /v1/chat/completions': chatRoute({ models: modelsNow, credentials: credsFor, stream: ggStream, log: logLine }),
       ...composioRoutes(secrets),
+      'POST /voice/mode': async (_req, { body }) => {
+        const mode = body?.mode === 'live' ? 'live' : 'classic';
+        const was = voiceModeOf(config);
+        setVoiceMode(config, mode);
+        saveConfig();
+        if (voiceModeOf(config) !== was) liveCall.hangUp('switch');
+        voiceConfig();
+        return { ok: true, voiceMode: voiceModeOf(config) };
+      },
       ...authRoutes({
         state: async () => { await refreshAuth({ cached: true }); return { providers: providerRows(), subs: modelSubscriptions(), ...signInState() }; },
         oauthProviders: () => Object.keys(OAUTH),

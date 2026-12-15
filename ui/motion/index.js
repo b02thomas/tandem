@@ -365,27 +365,43 @@ J.fly = (fromEl, toSel, label) => {
   setTimeout(() => { g.remove(); const ic2 = to.querySelector('svg') || to; ic2.animate([{ transform: 'rotate(0)' }, { transform: 'rotate(-12deg) scale(1.15)' }, { transform: 'rotate(6deg)' }, { transform: 'none' }], { duration: 360, easing: 'ease-out' }); to.classList.add('ping'); setTimeout(() => to.classList.remove('ping'), 700); }, 800);
 };
 
-/* ---------- 28 · Voice: oscilloscope line + words appear while you speak ---------- */
+/* ---------- 28 · Voice: real oscilloscope wave synced to live voice state (no fake demo text) ---------- */
 J.orbSpring = true;
-const O = J.orb, SAMPLES = { calendar: 'verschieb die Vorstandssitzung um 30 Minuten', fitness: 'log 5 km run in 27 minutes', inbox: 'fasse die ungelesenen Mails zusammen', chat: '@Fitness Coach plan my long run on Saturday', ready: 'mach die Antwort kürzer' };
-const wave = $('#ask .wave'); wave.innerHTML = '<svg width="110" height="26" viewBox="0 0 110 26" aria-hidden="true"><path class="w1"/><path class="w2"/><path class="w3"/></svg>';
+const O = J.orb;
+const wave = $('#ask .wave');
+if (wave) wave.innerHTML = '<svg width="110" height="26" viewBox="0 0 110 26" aria-hidden="true"><path class="w1"/><path class="w2"/><path class="w3"/></svg>';
 let vTok = 0;
-const stopVoice = () => { vTok++; O.listening = false; $('#orb').classList.remove('listening'); $('#ask').classList.remove('listening'); $('#ask').style.boxShadow = ''; };
-const startVoice = () => {
-  const tok = ++vTok, inp = $('#ask-in'), text = SAMPLES[J.S.page] || 'was steht heute noch an?', words = text.split(' ');
-  O.listening = true; $('#orb').classList.add('listening'); $('#ask').classList.add('listening'); inp.value = ''; inp.placeholder = 'Listening… (Gemini Live, barge-in on)';
-  const ps = [...wave.querySelectorAll('path')], t0 = performance.now(); let lv = 0;
-  const amp = (s) => (s < words.length * .3 + .2 ? Math.min(1, s * 2) : 0) * (.35 + .3 * Math.abs(Math.sin(s * 5.3)) + .25 * Math.abs(Math.sin(s * 11.7 + 1)) + .1 * Math.random());
-  const frame = (t) => { if (tok !== vTok) return; const s = (t - t0) / 1000; lv += (amp(s) - lv) * .2; ps.forEach((p, k) => { let d = ''; for (let i = 0; i <= 55; i++) { const env = Math.sin(Math.PI * i / 55), Y = 13 + Math.sin(i * (.35 + k * .12) + t / (160 - k * 30)) * env * lv * (10 - k * 2.5); d += (i ? 'L' : 'M') + i * 2 + ' ' + (RM() ? 13 : Y).toFixed(1); } p.setAttribute('d', d); }); $('#ask').style.boxShadow = `0 0 0 1.5px var(--accent), 0 0 ${(14 + lv * 30).toFixed(0)}px rgba(0,112,243,${(.15 + lv * .25).toFixed(2)})`; requestAnimationFrame(frame); };
+function runWaveLoop() {
+  const tok = ++vTok;
+  const ps = wave ? [...wave.querySelectorAll('path')] : [];
+  if (!ps.length) return;
+  const t0 = performance.now();
+  let lv = 0;
+  const frame = (t) => {
+    if (tok !== vTok || !O.listening) { $('#ask').style.boxShadow = ''; return; }
+    const s = (t - t0) / 1000;
+    const target = 0.35 + 0.3 * Math.abs(Math.sin(s * 5.3)) + 0.2 * Math.abs(Math.sin(s * 11.1 + 1));
+    lv += (target - lv) * 0.2;
+    ps.forEach((p, k) => {
+      let d = '';
+      for (let i = 0; i <= 55; i++) {
+        const env = Math.sin(Math.PI * i / 55);
+        const Y = 13 + Math.sin(i * (0.35 + k * 0.12) + t / (160 - k * 30)) * env * lv * (10 - k * 2.5);
+        d += (i ? 'L' : 'M') + i * 2 + ' ' + (RM() ? 13 : Y).toFixed(1);
+      }
+      p.setAttribute('d', d);
+    });
+    $('#ask').style.boxShadow = `0 0 0 1.5px var(--accent), 0 0 ${(14 + lv * 26).toFixed(0)}px rgba(0,112,243,${(0.15 + lv * 0.22).toFixed(2)})`;
+    requestAnimationFrame(frame);
+  };
   requestAnimationFrame(frame);
-  words.forEach((w, i) => setTimeout(() => { if (tok !== vTok) return; inp.value += (i ? ' ' : '') + w; if (i === words.length - 1) setTimeout(() => { if (tok === vTok) { stopVoice(); inp.focus(); } }, 450); }, 300 + i * 260));
-};
+}
 
 /* ---------- 38–41 · Orb: spring follow + trail, window grows from the orb, double ripple, HUD unrolls ---------- */
 const _orb = J.act['orb'];
 J.act['orb'] = (el) => {
-  if (O.mode === 'docked') return O.listening ? stopVoice() : startVoice();
   _orb(el);
+  if (O.mode === 'docked') { if (O.listening) runWaveLoop(); else { vTok++; $('#ask').style.boxShadow = ''; } return; }
   const h = $('#hud'); if (O.hud && !RM()) { h.animate([{ clipPath: 'inset(0 100% 0 0 round 14px)', opacity: .6 }, { clipPath: 'inset(0 0% 0 0 round 14px)', opacity: 1 }], { duration: 240, easing: OUT }); [...h.children].forEach((b, i) => b.animate([{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 200, delay: 60 + i * 30, easing: OUT, fill: 'backwards' })); }
 };
 J.orbPulse = () => {

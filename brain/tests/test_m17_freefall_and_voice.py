@@ -92,3 +92,45 @@ def test_freefall_engine_find_frame_and_background_act():
 def test_freefall_tools_registered_in_brain_schemas():
     names = set(load_schemas().keys())
     assert {"screen.find", "screen.act", "screen.check", "screen.task"} <= names
+
+
+def test_every_registered_tool_compiles_with_langchain_structured_tool():
+    from langchain_core.tools import StructuredTool
+    from tandem_brain.store import Store
+    from tandem_brain.tools.registry import create_registry
+
+    store = Store(":memory:")
+    try:
+        registry = create_registry(store)
+        assert len(registry.functions) == 32
+        for fn in registry.functions:
+            tool = StructuredTool.from_function(fn)
+            assert tool.name == fn.__name__
+    finally:
+        store.close()
+
+
+def test_chat_clear_and_starter_automations():
+    from tandem_brain.chat import Chat
+    from tandem_brain.main import _ensure_starter_automations
+    from tandem_brain.store import Store
+
+    store = Store(":memory:")
+    try:
+        _ensure_starter_automations(store)
+        autos = store.read({"entity": "automation"})
+        assert len(autos) == 4
+        assert any("Dreaming" in a["n"] for a in autos)
+        # Idempotent
+        _ensure_starter_automations(store)
+        assert len(store.read({"entity": "automation"})) == 4
+
+        store.apply({"entity": "message", "op": "insert", "data": {"id": "m1", "agent": "main", "who": "me", "t": "10:00", "text": "hi"}}, by="you")
+        store.apply({"entity": "message", "op": "insert", "data": {"id": "m2", "agent": "other", "who": "me", "t": "10:01", "text": "keep"}}, by="you")
+        chat = Chat(None, store, lambda *_a: None)
+        res = chat.clear({"agent": "main"})
+        assert res["cleared"] == 1
+        remaining = store.read({"entity": "message"})
+        assert [m["id"] for m in remaining] == ["m2"]
+    finally:
+        store.close()

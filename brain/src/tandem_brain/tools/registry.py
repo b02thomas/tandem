@@ -56,11 +56,16 @@ def create_registry(store: Store) -> ToolRegistry:
     schemas = load_schemas()
     functions = []
     for name, schema in schemas.items():
+        sig = _signature(schema["inputSchema"])
         handler = _handler(name, store, schema)
         handler.__name__ = name
         handler.__qualname__ = name
         handler.__doc__ = schema["description"]
-        handler.__signature__ = _signature(schema["inputSchema"])
+        handler.__signature__ = sig
+        handler.__annotations__ = {
+            **{param.name: param.annotation for param in sig.parameters.values()},
+            "return": Any,
+        }
         functions.append(handler)
     return ToolRegistry(tuple(functions), schemas)
 

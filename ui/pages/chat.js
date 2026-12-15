@@ -37,13 +37,83 @@ function handoff(text, source) {
   }
   return null;
 }
+const SLASH_COMMANDS = [
+  { cmd: '/clear', desc: 'Chat-Verlauf dieses Agenten leeren' },
+  { cmd: '/dream', desc: 'Memory-Dreaming & Konsolidierung jetzt ausführen' },
+  { cmd: '/status', desc: 'Aktives Modell, Voice-Modus, Apps & Ziele anzeigen' },
+  { cmd: '/screen ', desc: 'Freefall Screen-Agent direkt starten (z.B. /screen Öffne Safari)' },
+  { cmd: '/automations', desc: 'Automations & Zeitpläne öffnen' },
+  { cmd: '/help', desc: 'Alle verfügbaren /commands anzeigen' },
+];
+J.slashCommands = SLASH_COMMANDS;
+function greetingText() {
+  const h = new Date().getHours();
+  const sal = h < 11 ? 'Guten Morgen' : h < 18 ? 'Hallo' : 'Guten Abend';
+  const name = (J.profile?.name || '').trim();
+  return name ? `${sal}, ${name}` : sal;
+}
+function localNote(agentId, text) {
+  const now = new Date().toTimeString().slice(0, 5);
+  return apply({ entity: 'message', op: 'insert', data: { id: 'msg_' + J.uid(), agent: agentId, who: agentId, t: now, text } });
+}
+async function runSlashCommand(id, raw) {
+  const trimmed = raw.trim();
+  const [cmd, ...rest] = trimmed.split(/\s+/);
+  const arg = rest.join(' ').trim();
+  if (cmd === '/clear') {
+    await request('chat.clear', { agent: id });
+    await refresh('message');
+    J.renderStage(true);
+    J.toast({ kind: 'ok', title: 'Chat geleert' });
+    return true;
+  }
+  if (cmd === '/dream') {
+    J.typing = id; J.thinkLbl = 'dreaming · consolidating memory'; J.renderStage(true);
+    try {
+      const res = await request('memory.dream', {});
+      await localNote(id, `Dreaming abgeschlossen: ${res?.summary || res?.status || 'Memory/buffer.md konsolidiert.'}`);
+    } catch (e) {
+      await localNote(id, `Dreaming Hinweis: ${e?.message || String(e)}`);
+    } finally {
+      J.typing = null; await refresh('message'); J.renderStage(true);
+    }
+    return true;
+  }
+  if (cmd === '/status') {
+    const ag = J.agents.find((x) => x.id === id) || J.agents[0];
+    const apps = Object.keys(J.conn || {}).length;
+    const autos = read('automation').filter((a) => a.on).length;
+    await localNote(id, `Status · ${J.profile?.workspaceTitle || 'Tandem'}\n• Agent: ${ag?.name || 'Tandem'} (${ag?.model || 'default'})\n• Verbundene Apps: ${apps}\n• Aktive Automations: ${autos}\n• Voice Hotkey: ${$('#ask-talk-kbd')?.textContent || '⌥⌘ talk'}`);
+    await refresh('message'); J.renderStage(true);
+    return true;
+  }
+  if (cmd === '/automations') { J.go('automations'); return true; }
+  if (cmd === '/help') {
+    await localNote(id, `Verfügbare Befehle:\n${SLASH_COMMANDS.map((c) => `• ${c.cmd.trim()} — ${c.desc}`).join('\n')}`);
+    await refresh('message'); J.renderStage(true);
+    return true;
+  }
+  if (cmd === '/screen') {
+    if (!arg) { J.toast({ kind: 'warn', title: 'Screen-Aufgabe fehlt', body: 'Beispiel: /screen Suche in Safari nach...' }); return true; }
+    return false; // pass through to chat.send with Freefall instruction
+  }
+  return false;
+}
 // The agent's answer arrives as a `changed` event; until then the thread shows the thinking line.
 J.chatSend = async (text) => {
   const id = J.S.agent;
   if (!id) return;
+  if (text.trim().startsWith('/')) {
+    const handled = await runSlashCommand(id, text);
+    if (handled) return;
+    if (text.trim().startsWith('/screen ')) {
+      text = `Use the Freefall screen agent tools (screen.find / screen.act / screen.task, starting in background or dry_run mode as appropriate) to complete this on my Mac: ${text.trim().slice(8)}`;
+    }
+  }
   const mentioned = handoff(text, id);
   J.typing = id;
   J.thinkLbl = mentioned ? 'handing off' : 'thinking';
+  J.renderStage(true);
   try {
     const result = mentioned
       ? await request('chat.mention', { agent: id, target: mentioned.target, text: mentioned.task })
@@ -61,6 +131,11 @@ function handleRunEvent(event) {
   const thread = event.thread || J.chatRunThreads[event.runId];
   if (!thread) return;
   J.chatRunThreads[event.runId] = thread;
+  if (event.kind === 'step') {
+    const lbl = event.data?.name || event.data?.tool || event.data?.step || 'working';
+    J.thinkLbl = String(lbl);
+    if (J.S.page === 'chat' && J.S.agent === thread) J.renderStage(true);
+  }
   if (event.kind === 'progress' && typeof event.data?.text === 'string') {
     J.chatStreams[event.runId] = { thread, text: event.data.text };
     if (J.S.page === 'chat' && J.S.agent === thread) J.renderStage(true);
@@ -84,7 +159,7 @@ J.page('chat', {
     const th = J.threads[a.id] || [];
     return `<div class="chat"><div class="chat-h">${J.avatar(a, 36)}<div class="sp" style="min-width:0"><div class="row"><b style="font-size:14px">${esc(a.name)}</b>${a.pinned ? '<span class="pill a">Main</span>' : '<span class="pill">Role agent</span>'}<span class="pill">${esc(a.model)}</span></div><div class="tiny muted" style="margin-top:2px">${ic('shield', 11)} ${esc(a.sandbox)} · can reach: ${esc(a.scopes.join(', ') || 'No folders granted')}</div></div>
       <div class="row">${J.agents.filter((x) => x.id !== a.id).map((x) => `<button class="btn xs" data-act="handoff" data-name="${esc(x.name)}" title="Hand off with @mention">@${esc(x.name.split(' ')[0])}</button>`).join('')}</div></div>
-      <div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${Object.entries(J.chatStreams).filter(([, stream]) => stream.thread === a.id).map(([runId, stream]) => `<div class="msg live" data-run="${esc(runId)}"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>now</span></div><div class="m-text">${esc(stream.text)}</div></div></div>`).join('')}${J.typing === a.id && !Object.values(J.chatStreams).some((stream) => stream.thread === a.id) ? `<div class="msg"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b></div><div class="think">${J.orbSvg(16)}<span class="tx">Thinking · ${esc(J.thinkLbl || 'reading context')}</span></div></div></div>` : ''}${!th.length ? `<div class="empty">New conversation with ${esc(a.name)}.</div>` : ''}</div></div>`;
+      <div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${Object.entries(J.chatStreams).filter(([, stream]) => stream.thread === a.id).map(([runId, stream]) => `<div class="msg live" data-run="${esc(runId)}"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(nameOf(a.id))}</b><span>now</span></div><div class="m-text">${esc(stream.text)}</div></div></div>`).join('')}${J.typing === a.id && !Object.values(J.chatStreams).some((stream) => stream.thread === a.id) ? `<div class="msg thinking"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>arbeitet…</span></div><div class="think"><span class="m-spin" style="display:inline-block"></span><span class="tx">${esc(J.thinkLbl || 'denkt nach…')}</span></div></div></div>` : ''}${!th.length && J.typing !== a.id ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="Was steht heute an?">Was steht heute an?</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}</div></div>`;
   },
   after: () => { const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; },
   context: () => { const a = J.agents.find((x) => x.id === J.S.agent) || J.agents[0]; return a ? `<div class="card"><div class="lbl" style="margin-bottom:8px">Agent sandbox</div><div class="col small" style="gap:6px"><div class="row">${ic('shield', 13)}<span>${esc(a.sandbox)}</span></div><div class="row">${ic('folder', 13)}<span>${esc(a.scopes.join(', ') || 'No folders granted')}</span></div><div class="row">${ic('lock', 13)}<span>Credentials injected by the box, never visible to the agent</span></div></div></div>` : '<div class="card small muted">No active workspace agent.</div>'; },
@@ -100,6 +175,7 @@ J.page('chat', {
 });
 J.act['chat-style'] = async (el) => { await J.set({ chat: el.dataset.v }); J.refresh(); };
 J.act['handoff'] = (el) => { const i = $('#ask-in'); i.value = '@' + el.dataset.name + ' '; i.focus(); };
+J.act['quick-ask'] = (el) => { const q = el.dataset.q || ''; if (!q) return; J.chatSend(q); };
 J.dlg('agent', {
   page: 'chat', title: 'New agent', sub: 'Create a DM and a workspace agent you can mention with @.',
   tool: 'agents.create(name, role, color)', ok_label: 'Create agent', gate: 'Uses the configured model. Edit AGENT.md to grant folder access.',

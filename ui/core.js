@@ -342,17 +342,28 @@ function submitAsk(e) {
   if (r) return J.reply(r.html, r.steps || []);
   J.reply(`Got it. I’ll use what’s on screen (<b>${esc(J.pages[J.S.page].title instanceof Function ? J.S.page : J.pages[J.S.page].title)}</b>) as context. Open <a href="#" data-go="chat" data-agent="${esc(J.agents[0]?.id || '')}" style="color:var(--accent)">Agent Chat</a> for a longer conversation.`, ['Read in-app context']);
 }
-/* @mention autocomplete */
+/* @mention & /command autocomplete */
 function closeMention() { $('#mention').classList.remove('show'); }
 J.inp['ask'] = (el) => {
+  if (J.S.page !== 'chat') return closeMention();
+  const s = /^\/([\w-]*)$/i.exec(el.value.trimStart());
+  if (s && Array.isArray(J.slashCommands)) {
+    const q = '/' + s[1].toLowerCase();
+    const cmds = J.slashCommands.filter((c) => c.cmd.toLowerCase().startsWith(q));
+    if (!cmds.length) return closeMention();
+    $('#mention').innerHTML = `<span class="lbl" style="padding:4px 8px">Slash commands</span>` + cmds.map((c) => `<button type="button" data-act="slash" data-cmd="${esc(c.cmd)}"><b class="mono" style="font-size:12px">${esc(c.cmd.trim())}</b><span class="tiny muted">${esc(c.desc)}</span></button>`).join('');
+    $('#mention').classList.add('show');
+    return;
+  }
   const m = /@([\wäöü-]*)$/i.exec(el.value);
-  if (!m || J.S.page !== 'chat') return closeMention();
+  if (!m) return closeMention();
   const list = J.agents.filter((a) => a.id !== J.S.agent && a.name.toLowerCase().startsWith(m[1].toLowerCase()));
   if (!list.length) return closeMention();
   $('#mention').innerHTML = `<span class="lbl" style="padding:4px 8px">Hand off to agent</span>` + list.map((a) => `<button type="button" data-act="mention" data-name="${esc(a.name)}">${J.avatar(a, 20)}<b style="font-size:12.5px">${esc(a.name)}</b><span class="tiny muted">${esc(a.role)}</span></button>`).join('');
   $('#mention').classList.add('show');
 };
 J.act['mention'] = (el) => { const inp = $('#ask-in'); inp.value = inp.value.replace(/@([\wäöü-]*)$/i, '@' + el.dataset.name + ' '); closeMention(); inp.focus(); };
+J.act['slash'] = (el) => { const inp = $('#ask-in'); const cmd = el.dataset.cmd || ''; inp.value = cmd; closeMention(); inp.focus(); if (!cmd.endsWith(' ')) { inp.value = ''; J.chatSend(cmd); } };
 J.refreshMentions = () => { const inp = $('#ask-in'); if (inp) J.inp.ask(inp); };
 
 /* ---------- dialogs (every manual dialog = a future agent tool) ---------- */

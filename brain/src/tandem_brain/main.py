@@ -181,7 +181,14 @@ def _model_commands(home: Path, senses: Senses | None) -> dict[str, Any]:
         return list(dict.fromkeys([*model_ids, *cli_harnesses]))
 
     async def set_role(args: dict[str, Any]) -> dict[str, str]:
-        return settings.set_role(args.get("role"), args.get("model"), await available())
+        updated = settings.set_role(args.get("role"), args.get("model"), await available())
+        if args.get("role") == "voice" and senses is not None:
+            mode = "live" if updated.get("voice") == "gemini-live" else "classic"
+            try:
+                await senses.call("POST", "/voice/mode", {"mode": mode})
+            except Exception:
+                pass
+        return updated
 
     async def get_roles(_args: dict[str, Any]) -> dict[str, Any]:
         avail = await available()
@@ -254,6 +261,21 @@ def seed_demo() -> None:
     print(f"seeded {n} rows into {home / 'Data' / 'tandem.db'}")
 
 
+_STARTER_AUTOMATIONS = (
+    {"id": "auto-morning-brief", "n": "Morning Brief", "tk": "07:30 · Daily", "tl": "07:30", "act": "Workflows/daily-brief — Calendar, Inbox & Goals summary", "ap": "None (read-only)", "box": "Workspace read-only", "last": "Ready", "on": True},
+    {"id": "auto-inbox-triage", "n": "Inbox Triage", "tk": "Every 30 min", "tl": "30m", "act": "Workflows/inbox-triage — BM25 scoring & cited drafts", "ap": "Approval-Card for sends", "box": "Inbox read + draft", "last": "Ready", "on": True},
+    {"id": "auto-nightly-dreaming", "n": "Nightly Dreaming", "tk": "02:30 · Daily", "tl": "02:30", "act": "Consolidate Memory/buffer.md into Memory/topics/ & conflict diffs", "ap": "None (memory-only)", "box": "Memory sandbox", "last": "Ready", "on": True},
+    {"id": "auto-weekly-fitness", "n": "Weekly Fitness Review", "tk": "Sun 18:00", "tl": "Sun", "act": "Workflows/weekly-fitness-review — Deterministic workout & goal recap", "ap": "None (read-only)", "box": "Fitness read-only", "last": "Ready", "on": True},
+)
+
+
+def _ensure_starter_automations(store: Store) -> None:
+    if store.read({"entity": "automation"}):
+        return
+    for row in _STARTER_AUTOMATIONS:
+        store.apply({"entity": "automation", "op": "insert", "data": row}, by="system")
+
+
 def main() -> None:
     if sys.argv[1:] == ["--seed", "demo"]:
         return seed_demo()
@@ -264,12 +286,14 @@ def main() -> None:
     if config.senses_port and not (config.home / "_config" / "owner.md").exists():
         copy_missing_templates(TEMPLATE_ROOT, config.home)
     store = Store(config.home / "Data" / "tandem.db")
+    _ensure_starter_automations(store)
     # Without a senses port (the brain started on its own) there is no one to relay sign-ins and keys to.
     senses = Senses(config) if config.senses_port else None
     hub = Hub(senses.auth_events) if senses else Hub()
     store.subscribe(lambda e: hub.publish("changed", e))
     commands = {**store_commands(store, home=config.home), **(relay_commands(senses) if senses else {}), **_model_commands(config.home, senses)}
     modules = compose_modules(config, store, hub, senses=senses)
+    commands["memory.dream"] = lambda _args: modules.memory.dream()
     if senses:
         commands.update(connector_commands(store, senses))
     commands.update(detection_commands(config.home, senses, hub.publish))
