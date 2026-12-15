@@ -1,0 +1,17 @@
+{
+  "name": "screen.check",
+  "title": "Check screen action",
+  "description": "Fast Decision check: evaluates whether a screen action is risky, requires an Approval-Card, or was stopped by Esc×2 / user input.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "goal": { "type": "string" },
+      "step": { "type": "string" },
+      "target_label": { "type": "string" },
+      "text": { "type": "string" },
+      "mode": { "type": "string", "enum": ["dry_run", "background", "drive"] }
+    },
+    "required": ["goal"],
+    "additionalProperties": false
+  }
+}

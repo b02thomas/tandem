@@ -3246,6 +3246,15 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   // "Hey Tandem" in Live: opens a call like a tap when none is open; during one it's ignored (never a hang-up).
   else if (m.type === 'live_wake') { if (voiceModeOf(config) === 'live' && liveCall.wakeOk()) { interruptQuietly('live'); speech.stop(); liveCall.toggle().catch((e) => console.error('live', e)); } }
   else if (m.type === 'live_toggle') { if (voiceModeOf(config) === 'live') { if (!liveCall.open) { interruptQuietly('live'); speech.stop(); } liveCall.toggle().catch((e) => console.error('live', e)); } }
+  else if (m.type === 'voice_toggle') {
+    if (voiceModeOf(config) === 'live') {
+      if (!liveCall.open) { interruptQuietly('live'); speech.stop(); }
+      liveCall.toggle().catch((e) => console.error('live', e));
+    } else if (VOICE_OK) {
+      if (!voiceReady()) startVoiceDownload();
+      else send({ type: 'talk_toggle' });
+    }
+  }
   // The overlay's Esc in a call. No call to hang up (the sidecar respawned mid-call): still say closed, so Esc is let go.
   // Holding the highlight keys in Live: the call opens straight away, so she listens while the circle is drawn.
   else if (m.type === 'live_open') { if (voiceModeOf(config) === 'live') openForHighlight(liveCall, { quiet: () => { interruptQuietly('live'); speech.stop(); } }).catch((e) => console.error('live', e)); }

@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="de" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tandem · LED-Globus Animation Studio</title>
+<style>
+  :root {
+    --bg: #08090c; --surface: #101218; --card: #141720; --line: rgba(255,255,255,.08); --line2: rgba(255,255,255,.15);
+    --text: #f4f4f6; --sub: #a1a1aa; --muted: #71717a; --accent: #0070f3; --accent-soft: rgba(0,112,243,.16);
+    --ok: #10b981; --warn: #f59e0b;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  }
+  html[data-theme="light"] {
+    --bg: #f6f7f9; --surface: #ffffff; --card: #f2f4f7; --line: rgba(15,23,42,.08); --line2: rgba(15,23,42,.16);
+    --text: #0f172a; --sub: #475569; --muted: #64748b; --accent: #0070f3; --accent-soft: rgba(0,112,243,.12);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.5; padding: 28px 28px 64px; -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 1280px; margin: 0 auto; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 22px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  h1 { font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
+  .subtitle { color: var(--sub); font-size: 13.5px; margin-top: 3px; max-width: 720px; }
+  .controls {
+    position: sticky; top: 12px; z-index: 20;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+    padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(16px); border: 1px solid var(--line2); margin-bottom: 22px;
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-family: var(--mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+  .seg { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 2px; gap: 2px; }
+  .seg button {
+    border: none; background: none; color: var(--sub); font: 500 12px var(--sans); padding: 6px 10px;
+    border-radius: 7px; cursor: pointer; transition: all .15s; white-space: nowrap;
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .pal-btn { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px;
+    display: flex; flex-direction: column; gap: 14px; transition: border-color .18s, transform .18s;
+  }
+  .card:hover { border-color: var(--line2); }
+  .card.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 12px 32px rgba(0,112,243,.16); }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .badge {
+    font-family: var(--mono); font-size: 10px; padding: 3px 7px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent); font-weight: 600; white-space: nowrap;
+  }
+  .badge.warn { background: rgba(245,158,11,.15); color: var(--warn); }
+  .card h2 { font-size: 15.5px; font-weight: 620; letter-spacing: -.01em; }
+  .desc { font-size: 12.5px; color: var(--sub); margin-top: 3px; }
+  .stage-row {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px;
+  }
+  .preview-box { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 126px; }
+  .preview-box .cap { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+  .ask-pill {
+    display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 6px; border-radius: 12px;
+    background: var(--surface); border: 1px solid var(--line2); width: 100%; max-width: 196px;
+  }
+  .ask-pill span { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .orb-well {
+    width: 38px; height: 38px; border-radius: 50%; background: var(--card); border: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .states-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 11.5px; color: var(--sub); }
+  .states-list b { color: var(--text); font-weight: 600; }
+  .card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line); }
+  .btn {
+    border: 1px solid var(--line2); background: var(--card); color: var(--text); font: 500 12px var(--sans);
+    padding: 7px 12px; border-radius: 8px; cursor: pointer; transition: all .15s;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .divider { margin: 28px 0 14px; display: flex; align-items: center; gap: 10px; }
+  .divider h3 { font-size: 13px; font-family: var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  .toast {
+    position: fixed; right: 20px; bottom: 20px; padding: 10px 14px; border-radius: 10px;
+    background: var(--surface); border: 1px solid var(--accent); color: var(--text); font-size: 12.5px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.4); opacity: 0; transform: translateY(8px); transition: all .2s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; transform: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="brand">
+        <svg width="28" height="28" viewBox="0 0 100 100" aria-hidden="true">
+          <path d="M82.68 45.41A33 33 0 1 1 54.59 17.32" fill="none" stroke="currentColor" stroke-width="13" stroke-linecap="round"/>
+          <circle cx="73.33" cy="26.67" r="9" fill="#0070F3"/>
+        </svg>
+        <h1>Tandem · LED-Globus Animation Studio</h1>
+      </div>
+      <p class="subtitle">
+        Einheitliche Animation für <b>Desktop-Overlay</b> und <b>Workspace Ask-Bar</b> — ohne die alte Jarvis-Herz-Animation.
+        Teste alle Zustände live und wähle deinen Favoriten (A–E), dann bauen wir genau diese Engine an beiden Stellen ein.
+      </p>
+    </div>
+  </header>
+
+  <div class="controls">
+    <div class="ctrl-group">
+      <span class="lbl">Zustand</span>
+      <div class="seg" id="state-seg">
+        <button data-state="idle" class="on">Idle</button>
+        <button data-state="listening">Listening</button>
+        <button data-state="thinking">Thinking</button>
+        <button data-state="executing">Executing</button>
+        <button data-state="speaking">Speaking</button>
+        <button data-state="done">Done</button>
+        <button data-state="alert">Alert</button>
+      </div>
+    </div>
+    <div class="ctrl-group">
+      <span class="lbl">Farbe</span>
+      <div class="seg" id="pal-seg">
+        <button data-pal="amber" class="pal-btn on"><i class="swatch" style="background:#F59E0B"></i>Amber</button>
+        <button data-pal="blue" class="pal-btn"><i class="swatch" style="background:#3B82F6"></i>Blue</button>
+        <button data-pal="emerald" class="pal-btn"><i class="swatch" style="background:#10B981"></i>Emerald</button>
+        <button data-pal="mono" class="pal-btn"><i class="swatch" style="background:#E4E4E7"></i>Mono</button>
+      </div>
+    </div>
+    <div class="ctrl-group" style="margin-left:auto">
+      <button class="btn" id="auto-cycle">Auto-Cycle: Aus</button>
+      <button class="btn" id="theme-toggle">Light Mode</button>
+    </div>
+  </div>
+
+  <div class="grid" id="options-grid"></div>
+
+  <div class="divider"><h3>Aktueller Unterschied (Ist-Zustand zum Vergleich)</h3></div>
+  <div class="grid" id="legacy-grid"></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const PALETTES = {
+  amber:   [[150, 90, 20], [245, 165, 36], [255, 200, 90], [255, 236, 190]],
+  blue:    [[30, 58, 138], [59, 130, 246], [125, 211, 252], [224, 242, 254]],
+  emerald: [[6, 95, 70],   [16, 185, 129], [110, 231, 183], [209, 250, 229]],
+  mono:    [[63, 63, 70],  [161, 161, 170],[228, 228, 231], [255, 255, 255]],
+};
+const ALERT_PAL = [[127, 29, 29], [239, 68, 68], [252, 165, 165], [254, 226, 226]];
+
+const sphere = (n) => Array.from({ length: n }, (_, i) => {
+  const y = 1 - (2 * (i + 0.5)) / n, r = Math.sqrt(1 - y * y), a = i * Math.PI * (3 - Math.sqrt(5));
+  return [Math.cos(a) * r, y, Math.sin(a) * r];
+});
+const SPH_BIG = sphere(420);
+const SPH_SM = sphere(220);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const OPTIONS = [
+  {
+    id: 'A', name: 'A · Orbital Precision', badge: 'Empfohlen',
+    desc: 'Ruhige, präzise 3D-LED-Sphäre ohne Gimmicks. Klare Zustands-Signale durch Scanner-Arc, akustische Wellen und sauberen Bestätigungsring.',
+    notes: [
+      ['Idle', 'Ruhige Äquator-Rotation'],
+      ['Listening', 'Konzentrische Schallwellen'],
+      ['Thinking', 'Präziser Orbital-Scanner'],
+      ['Executing', 'Gegenläufige Meridian-Ringe'],
+      ['Speaking', 'Sprach-modulierte Bänder'],
+      ['Done', 'Klarer Lichtring (kein Herz)'],
+    ],
+    render(grid, N, t, st, isSmall) {
+      const cx = N / 2, cy = N / 2, rad = N * 0.36, dots = isSmall ? SPH_SM : SPH_BIG;
+      const put = (x, y, l) => { const i = Math.floor(x), j = Math.floor(y); if (i >= 0 && j >= 0 && i < N && j < N && l > grid[j * N + i]) grid[j * N + i] = l; };
+      const v = st === 'speaking' ? clamp(0.45 + 0.35 * Math.abs(Math.sin(t * 10.5)) * Math.abs(Math.sin(t * 2.7 + 1)), 0, 1)
+        : st === 'listening' ? clamp(0.35 + 0.3 * Math.abs(Math.sin(t * 4.2)), 0, 1)
+        : st === 'executing' ? 0.32 : st === 'thinking' ? 0.25 : 0.1;
+      const spin = t * (st === 'thinking' ? 1.55 : st === 'executing' ? 1.15 : 0.34);
+      const cyw = Math.cos(spin), syw = Math.sin(spin), cp = Math.cos(-0.38), sp = Math.sin(-0.38);
+      const breath = 1 + (st === 'alert' ? 0.06 * Math.abs(Math.sin(t * 7)) : 0.015 * Math.sin(t * 1.4));
+      const wavy = (st === 'speaking' || st === 'listening') ? v : 0.08;
+      for (const p of dots) {
+        const band = st === 'listening'
+          ? Math.sin(Math.hypot(p[0], p[2]) * 9 - t * 6.5)
+          : Math.sin(p[1] * 6.5 - t * (st === 'speaking' ? 9 : 2.6)) * 0.6 + Math.sin(Math.atan2(p[2], p[0]) * 4 + t * 3.2) * 0.4;
+        const r = rad * breath * (1 + wavy * 0.15 * band);
+        let X = p[0] * cyw + p[2] * syw, Z = -p[0] * syw + p[2] * cyw;
+        const Y = p[1] * cp - Z * sp; Z = p[1] * sp + Z * cp;
+        const x = cx + X * r, y = cy + Y * r;
+        if (Z < -0.15) { put(x, y, 1); continue; }
+        const lam = clamp(-X * 0.42 - Y * 0.58 + Z * 0.68, 0, 1);
+        put(x, y, clamp(Math.round(1 + lam * 1.7 + Math.max(0, band) * wavy * 1.5 + (Z > 0.72 ? 0.4 : 0)), 1, 3));
+      }
+      // Clean core (subtle, no blinking eyes / no heart)
+      const cr = Math.max(1, Math.round(rad * (0.14 + v * 0.06)));
+      for (let y = -cr; y <= cr; y++) for (let x = -cr; x <= cr; x++) {
+        const d = Math.hypot(x, y) / (cr + 0.5);
+        if (d < 1.1) put(cx + x, cy + y, d < 0.55 ? 4 : 3);
+      }
+      if (st === 'thinking') {
+        for (let i = 0; i < 10; i++) {
+          const a = t * 3.4 - i * 0.09;
+          put(cx + Math.cos(a) * (rad + 2), cy + Math.sin(a) * (rad + 2) * 0.96, i < 3 ? 4 : i < 6 ? 3 : 2);
+        }
+      }
+      if (st === 'executing') {
+        for (let i = 0; i < 18; i++) {
+          const a = (i / 18) * Math.PI * 2 + t * 2.2;
+          put(cx + Math.cos(a) * (rad + 1.8), cy + Math.sin(a) * (rad * 0.38), i % 3 === 0 ? 4 : 2);
+          const b = (i / 18) * Math.PI * 2 - t * 1.8;
+          put(cx + Math.cos(b) * (rad * 0.38), cy + Math.sin(b) * (rad + 1.8), i % 3 === 0 ? 3 : 2);
+        }
+      }
+      if (st === 'done') {
+        const p = (t * 0.9) % 1;
+        const rr = rad * (0.55 + p * 0.65);
+        const lv = p < 0.7 ? 4 : 2;
+        for (let i = 0; i < 36; i++) {
+          const a = (i / 36) * Math.PI * 2;
+          put(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, lv);
+        }
+      }
+    }
+  },
+  {
+    id: 'B', name: 'B · Acoustic Matrix', badge: 'Audio-fokussiert',
+    desc: 'Sphärischer 3D-Equalizer: LED-Bänder reagieren beim Sprechen & Zuhören wie ein präziser Studio-Analyser direkt auf der Kugel.',
+    notes: [
+      ['Idle', 'Sanfte Meridian-Drift'],
+      ['Listening', '5-Band-Mikrofon-Spektrum'],
+      ['Thinking', 'Nord-Süd-Scanwelle'],
+      ['Executing', 'Stabiler Äquator-Takt'],
+      ['Speaking', 'Volle 3D-Equalizer-Bänder'],
+      ['Done', 'Zentrierter Licht-Impuls'],
+    ],
+    render(grid, N, t, st, isSmall) {
+      const cx = N / 2, cy = N / 2, rad = N * 0.36, dots = isSmall ? SPH_SM : SPH_BIG;
+      const put = (x, y, l) => { const i = Math.floor(x), j = Math.floor(y); if (i >= 0 && j >= 0 && i < N && j < N && l > grid[j * N + i]) grid[j * N + i] = l; };
+      const spin = t * (st === 'thinking' ? 1.2 : 0.28);
+      const cyw = Math.cos(spin), syw = Math.sin(spin);
+      const scanY = Math.sin(t * 2.8);
+      for (const p of dots) {
+        let X = p[0] * cyw + p[2] * syw, Z = -p[0] * syw + p[2] * cyw, Y = p[1];
+        let boost = 0;
+        if (st === 'speaking' || st === 'listening') {
+          const col = Math.floor((X + 1) * 4);
+          const amp = 0.25 + 0.75 * Math.abs(Math.sin(t * (st === 'speaking' ? 9.5 : 4.5) + col * 1.35));
+          if (Math.abs(Y) < amp * 0.85) boost = 1.8;
+        } else if (st === 'thinking') {
+          boost = Math.max(0, 1 - Math.abs(Y - scanY) * 4.5) * 2.2;
+        } else if (st === 'executing') {
+          boost = Math.abs(Y) < 0.22 ? 1.5 * (0.5 + 0.5 * Math.sin(t * 6 + Math.atan2(Z, X) * 3)) : 0;
+        } else if (st === 'done') {
+          const d = Math.hypot(X, Y);
+          const ring = (t * 1.1) % 1;
+          boost = Math.max(0, 1 - Math.abs(d - ring) * 5) * 2.4;
+        }
+        const r = rad * (1 + boost * 0.05);
+        const x = cx + X * r, y = cy + Y * r;
+        if (Z < -0.15) { put(x, y, 1); continue; }
+        const lam = clamp(-X * 0.35 - Y * 0.45 + Z * 0.75, 0, 1);
+        put(x, y, clamp(Math.round(1 + lam * 1.5 + boost), 1, 4));
+      }
+    }
+  },
+  {
+    id: 'C', name: 'C · Quantum Gyro', badge: 'Tech / HUD',
+    desc: 'Ruhige Kern-Sphäre, die nur bei Aktivität feine 3D-Gyroskop-Ringe einblendet — maximal klarer Kontrast zwischen Ruhezustand und Arbeit.',
+    notes: [
+      ['Idle', 'Reine Sphäre ohne Ringe'],
+      ['Listening', 'Einwärts atmender Fokusring'],
+      ['Thinking', 'Zwei gekippte Gyro-Ringe'],
+      ['Executing', 'Einrastender Präzisionsring'],
+      ['Speaking', 'Modulierter Außenring'],
+      ['Done', 'Ring kollabiert in Kern'],
+    ],
+    render(grid, N, t, st, isSmall) {
+      const cx = N / 2, cy = N / 2, rad = N * 0.33, dots = isSmall ? SPH_SM : SPH_BIG;
+      const put = (x, y, l) => { const i = Math.floor(x), j = Math.floor(y); if (i >= 0 && j >= 0 && i < N && j < N && l > grid[j * N + i]) grid[j * N + i] = l; };
+      const spin = t * 0.35, cyw = Math.cos(spin), syw = Math.sin(spin);
+      for (const p of dots) {
+        let X = p[0] * cyw + p[2] * syw, Z = -p[0] * syw + p[2] * cyw, Y = p[1];
+        const x = cx + X * rad, y = cy + Y * rad;
+        if (Z < -0.2) { put(x, y, 1); continue; }
+        const lam = clamp(-X * 0.4 - Y * 0.5 + Z * 0.72, 0, 1);
+        put(x, y, clamp(Math.round(1 + lam * 1.8), 1, 3));
+      }
+      const drawRing = (rx, ry, tilt, phase, segs, lv) => {
+        const ct = Math.cos(tilt), stt = Math.sin(tilt);
+        for (let i = 0; i < segs; i++) {
+          const a = (i / segs) * Math.PI * 2 + phase;
+          const x0 = Math.cos(a) * rx, y0 = Math.sin(a) * ry;
+          put(cx + x0 * ct - y0 * stt, cy + x0 * stt + y0 * ct, lv);
+        }
+      };
+      if (st === 'listening') {
+        const r = rad * (1.28 - 0.14 * Math.abs(Math.sin(t * 3.2)));
+        drawRing(r, r, 0, t * 0.8, 32, 3);
+      } else if (st === 'thinking') {
+        drawRing(rad * 1.28, rad * 0.48, 0.55 + t * 0.6, t * 2.6, 28, 4);
+        drawRing(rad * 1.28, rad * 0.48, -0.55 - t * 0.4, -t * 2.1, 28, 3);
+      } else if (st === 'executing') {
+        drawRing(rad * 1.24, rad * 0.42, 0, t * 3.2, 24, 4);
+      } else if (st === 'speaking') {
+        const amp = 1.15 + 0.2 * Math.abs(Math.sin(t * 9.2));
+        drawRing(rad * amp, rad * amp, 0, t * 1.5, 36, 4);
+      } else if (st === 'done') {
+        const p = (t * 0.9) % 1;
+        const r = rad * (1.35 - p * 0.9);
+        drawRing(r, r, 0, 0, 32, p > 0.75 ? 4 : 3);
+      } else if (st === 'alert') {
+        drawRing(rad * 1.26, rad * 1.26, 0, 0, 28, Math.sin(t * 10) > 0 ? 4 : 2);
+      }
+    }
+  },
+  {
+    id: 'D', name: 'D · Living Aurora', badge: 'Organisch',
+    desc: 'Fließende Lichtströme über die LED-Kugel — warm, lebendig und weich, ohne harte Kanten oder hektisches Blinken.',
+    notes: [
+      ['Idle', 'Sanftes Nordlicht-Band'],
+      ['Listening', 'Einwärts fließende Spirale'],
+      ['Thinking', 'Doppelte Lichtströmung'],
+      ['Executing', 'Fokussierter Äquator-Strahl'],
+      ['Speaking', 'Leuchtende Klangwellen'],
+      ['Done', 'Ruhiges Aufleuchten'],
+    ],
+    render(grid, N, t, st, isSmall) {
+      const cx = N / 2, cy = N / 2, rad = N * 0.37, dots = isSmall ? SPH_SM : SPH_BIG;
+      const put = (x, y, l) => { const i = Math.floor(x), j = Math.floor(y); if (i >= 0 && j >= 0 && i < N && j < N && l > grid[j * N + i]) grid[j * N + i] = l; };
+      const speed = st === 'thinking' ? 2.4 : st === 'speaking' ? 3.5 : st === 'executing' ? 2.0 : 0.7;
+      const spin = t * (st === 'thinking' ? 0.9 : 0.25), cyw = Math.cos(spin), syw = Math.sin(spin);
+      for (const p of dots) {
+        let X = p[0] * cyw + p[2] * syw, Z = -p[0] * syw + p[2] * cyw, Y = p[1];
+        const phi = Math.atan2(Z, X);
+        const flow = Math.sin(phi * 2 + Y * 4.5 - t * speed) * 0.5 + 0.5;
+        const r = rad * (1 + (st === 'speaking' ? 0.08 * flow * Math.abs(Math.sin(t * 8)) : 0.02 * flow));
+        const x = cx + X * r, y = cy + Y * r;
+        if (Z < -0.15) { put(x, y, 1); continue; }
+        let lv = 1 + flow * (st === 'idle' ? 1.5 : 2.6);
+        if (st === 'executing' && Math.abs(Y) < 0.25) lv += 1.2;
+        if (st === 'done') lv = 2 + 2 * (0.5 + 0.5 * Math.sin(t * 3.5));
+        put(x, y, clamp(Math.round(lv), 1, 4));
+      }
+    }
+  },
+  {
+    id: 'E', name: 'E · Minimalist Core', badge: 'Ultra-ruhig',
+    desc: 'Maximale Zurückhaltung für Deep-Work: kaum Bewegung im Ruhezustand, ein einzelner klarer Fokus-Punkt beim Denken.',
+    notes: [
+      ['Idle', 'Fast statisches Schimmern'],
+      ['Listening', 'Weicher Rand-Glow'],
+      ['Thinking', 'Einzelner Orbit-Punkt'],
+      ['Executing', '1-Hz-Fokus-Takt im Kern'],
+      ['Speaking', 'Sanftes Helligkeits-Atmen'],
+      ['Done', 'Kurzer ruhiger Peak'],
+    ],
+    render(grid, N, t, st, isSmall) {
+      const cx = N / 2, cy = N / 2, rad = N * 0.35, dots = isSmall ? SPH_SM : SPH_BIG;
+      const put = (x, y, l) => { const i = Math.floor(x), j = Math.floor(y); if (i >= 0 && j >= 0 && i < N && j < N && l > grid[j * N + i]) grid[j * N + i] = l; };
+      const spin = t * 0.14, cyw = Math.cos(spin), syw = Math.sin(spin);
+      const pulse = st === 'speaking' ? 0.5 + 0.5 * Math.abs(Math.sin(t * 7.5))
+        : st === 'executing' ? (Math.sin(t * 6.28) > 0 ? 0.8 : 0.2)
+        : st === 'done' ? Math.max(0, Math.sin((t * 1.4) % Math.PI)) : 0.15;
+      for (const p of dots) {
+        let X = p[0] * cyw + p[2] * syw, Z = -p[0] * syw + p[2] * cyw, Y = p[1];
+        const x = cx + X * rad, y = cy + Y * rad;
+        if (Z < -0.2) { put(x, y, 1); continue; }
+        const lam = clamp(-X * 0.35 - Y * 0.55 + Z * 0.72, 0, 1);
+        const rim = st === 'listening' && Z < 0.35 ? 1.1 : 0;
+        put(x, y, clamp(Math.round(1 + lam * (1.2 + pulse) + rim), 1, 4));
+      }
+      if (st === 'thinking') {
+        const a = t * 2.6;
+        put(cx + Math.cos(a) * (rad + 2), cy + Math.sin(a) * (rad + 2), 4);
+        put(cx + Math.cos(a - 0.14) * (rad + 2), cy + Math.sin(a - 0.14) * (rad + 2), 2);
+      }
+    }
+  }
+];
+
+const LEGACY = [
+  {
+    id: 'OLD_DESKTOP', name: 'Bisher: Desktop-Overlay (mit Jarvis-Herz)', badge: 'Altlast', warn: true,
+    desc: 'Altes jarvis.js: zeigt bei "Done/Hype" das Retro-Pixel-Herz + Bounce/Squash neben dem Globus.',
+    render(grid, N, t, st, isSmall) {
+      OPTIONS[0].render(grid, N, t, st === 'done' ? 'idle' : st, isSmall);
+      if (st === 'done' || st === 'idle') {
+        const heart = ['.##.##.', '#######', '#######', '.#####.', '..###..', '...#...'];
+        const ox = Math.floor(N * 0.66), oy = Math.floor(N * 0.1);
+        heart.forEach((row, j) => {
+          for (let i = 0; i < row.length; i++) if (row[i] === '#') {
+            const x = ox + i, y = oy + j;
+            if (x < N && y < N) grid[y * N + x] = 4;
+          }
+        });
+      }
+    }
+  },
+  {
+    id: 'OLD_WORKSPACE', name: 'Bisher: Workspace-Orb (ui/motion/index.js)', badge: 'Abweichend', warn: true,
+    desc: 'Einfacherer 30×30-Globus mit festem Kern, kennt kein Executing/Done und weicht vom Desktop-Overlay ab.',
+    render(grid, N, t, st, isSmall) {
+      OPTIONS[0].render(grid, N, t, st === 'executing' || st === 'done' ? 'idle' : st, isSmall);
+    }
+  }
+];
+
+let curState = 'idle', curPal = 'amber', pickedId = 'A', autoCycle = false;
+const STATES = ['idle', 'listening', 'thinking', 'executing', 'speaking', 'done', 'alert'];
+const runners = [];
+
+function makeCard(opt, isLegacy = false) {
+  const card = document.createElement('div');
+  card.className = 'card' + (!isLegacy && opt.id === pickedId ? ' picked' : '');
+  card.dataset.id = opt.id;
+  card.innerHTML = `
+    <div class="card-head">
+      <div><h2>${opt.name}</h2><p class="desc">${opt.desc}</p></div>
+      <span class="badge ${opt.warn ? 'warn' : ''}">${opt.badge}</span>
+    </div>
+    <div class="stage-row">
+      <div class="preview-box">
+        <canvas width="96" height="96" style="width:96px;height:96px"></canvas>
+        <span class="cap">Desktop-Overlay (96px)</span>
+      </div>
+      <div class="preview-box">
+        <div class="ask-pill">
+          <div class="orb-well"><canvas width="34" height="34" style="width:34px;height:34px"></canvas></div>
+          <span>Ask Tandem…</span>
+        </div>
+        <span class="cap">Workspace Ask-Bar (38px)</span>
+      </div>
+    </div>
+    ${opt.notes ? `<div class="states-list">${opt.notes.map(([k, v]) => `<div><b>${k}:</b> ${v}</div>`).join('')}</div>` : ''}
+    ${!isLegacy ? `<div class="card-foot">
+      <span class="cap" style="font-family:var(--mono);font-size:11px;color:var(--muted)">1 Engine für Desktop + Workspace</span>
+      <button class="btn ${opt.id === pickedId ? 'primary' : ''}" data-pick="${opt.id}">${opt.id === pickedId ? '✓ Ausgewählt' : 'Option ' + opt.id + ' wählen'}</button>
+    </div>` : ''}
+  `;
+  const [cvBig, cvSm] = card.querySelectorAll('canvas');
+  runners.push({ opt, cv: cvBig, N: 36, isSmall: false });
+  runners.push({ opt, cv: cvSm, N: 24, isSmall: true });
+  return card;
+}
+
+const gridEl = document.getElementById('options-grid');
+OPTIONS.forEach((o) => gridEl.appendChild(makeCard(o, false)));
+const legEl = document.getElementById('legacy-grid');
+LEGACY.forEach((o) => legEl.appendChild(makeCard(o, true)));
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._tm); t._tm = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+document.getElementById('state-seg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-state]'); if (!b) return;
+  curState = b.dataset.state;
+  document.querySelectorAll('#state-seg button').forEach((x) => x.classList.toggle('on', x === b));
+});
+document.getElementById('pal-seg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-pal]'); if (!b) return;
+  curPal = b.dataset.pal;
+  document.querySelectorAll('#pal-seg button').forEach((x) => x.classList.toggle('on', x === b));
+});
+document.getElementById('theme-toggle').addEventListener('click', (e) => {
+  const light = document.documentElement.dataset.theme === 'light';
+  document.documentElement.dataset.theme = light ? 'dark' : 'light';
+  e.target.textContent = light ? 'Light Mode' : 'Dark Mode';
+});
+document.getElementById('auto-cycle').addEventListener('click', (e) => {
+  autoCycle = !autoCycle;
+  e.target.textContent = autoCycle ? 'Auto-Cycle: An' : 'Auto-Cycle: Aus';
+  e.target.classList.toggle('primary', autoCycle);
+});
+gridEl.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-pick]'); if (!b) return;
+  pickedId = b.dataset.pick;
+  document.querySelectorAll('#options-grid .card').forEach((c) => {
+    const on = c.dataset.id === pickedId;
+    c.classList.toggle('picked', on);
+    const btn = c.querySelector('button[data-pick]');
+    btn.classList.toggle('primary', on);
+    btn.textContent = on ? '✓ Ausgewählt' : 'Option ' + c.dataset.id + ' wählen';
+  });
+  const text = `Tandem LED-Globus Wahl: Option ${pickedId} (${curPal})`;
+  navigator.clipboard?.writeText?.(text).catch(() => {});
+  toast(`Option ${pickedId} gewählt — sag mir einfach „Option ${pickedId}“, dann baue ich sie ein!`);
+});
+
+let lastCycle = performance.now();
+function loop(now) {
+  const t = now / 1000;
+  if (autoCycle && now - lastCycle > 2600) {
+    lastCycle = now;
+    curState = STATES[(STATES.indexOf(curState) + 1) % STATES.length];
+    document.querySelectorAll('#state-seg button').forEach((x) => x.classList.toggle('on', x.dataset.state === curState));
+  }
+  const pal = curState === 'alert' ? ALERT_PAL : PALETTES[curPal];
+  for (const r of runners) {
+    const { cv, N, opt, isSmall } = r;
+    const D = Math.min(2, devicePixelRatio || 1);
+    const px = Math.round(cv.clientWidth * D) || 64;
+    if (cv.width !== px) { cv.width = cv.height = px; }
+    const ctx = cv.getContext('2d');
+    const grid = new Uint8Array(N * N);
+    opt.render(grid, N, t, curState, isSmall);
+    const C = px / N;
+    ctx.clearRect(0, 0, px, px);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const lv = grid[j * N + i];
+      if (!lv) continue;
+      const c = pal[lv - 1];
+      ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+      ctx.fillRect(i * C + C * 0.1, j * C + C * 0.1, C * 0.8, C * 0.8);
+    }
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "screen.task",
+  "title": "Run screen task",
+  "description": "Run a multi-step Freefall screen task with per-step SafetyGate (dry_run/background/drive), Esc×2 stop, and Approval-Card checks.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "goal": { "type": "string", "description": "High-level user goal." },
+      "target": { "type": "string", "description": "Target app or 'front'." },
+      "mode": { "type": "string", "enum": ["dry_run", "background", "drive"] },
+      "steps": { "type": "array", "items": { "type": "object" }, "description": "Optional concrete steps to execute." },
+      "approved": { "type": "boolean" }
+    },
+    "required": ["goal"],
+    "additionalProperties": false
+  }
+}

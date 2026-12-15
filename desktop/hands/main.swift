@@ -1767,6 +1767,78 @@ case "locate-control":
     guard id >= 1, id <= items.count else { fail("No control \(id) in \(w.app). Read the window again.") }
     out(["ok": true, "window": winInfo(w), "control": items[id - 1].1])
 
+case "freefall-find":
+    // freefall-find <target> <query> [limit]: AXUIElement-first target search with secure-field protection.
+    guard AXIsProcessTrusted() else { fail("Tandem needs Accessibility permission to read other apps.") }
+    guard args.count >= 3, let w = resolve(args[1]) else { fail("usage: freefall-find <target> <query> [limit]") }
+    let query = args[2].lowercased()
+    let qWords = query.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    let limit = args.count >= 4 ? max(1, min(25, Int(args[3]) ?? 8)) : 8
+    let walked = walk(axApp(w), w)
+    var scored: [(Int, [String: Any])] = []
+    for (el, info) in walked {
+        let role = axRole(el)
+        let secure = role == "AXSecureTextField" || str(el, kAXSubroleAttribute) == "AXSecureTextField"
+        let label = String(describing: info["label"] ?? info["name"] ?? info["title"] ?? "").lowercased()
+        let kind = String(describing: info["kind"] ?? role).lowercased()
+        let val = secure ? "" : String(describing: info["value"] ?? "").lowercased()
+        let hay = "\(label) \(kind) \(val)"
+        var score = 0
+        if !query.isEmpty && label == query { score += 100 }
+        else if !query.isEmpty && label.contains(query) { score += 60 }
+        else if !query.isEmpty && hay.contains(query) { score += 35 }
+        for word in qWords where word.count >= 2 {
+            if label.contains(word) { score += 20 }
+            else if hay.contains(word) { score += 10 }
+        }
+        if score > 0 || query.isEmpty {
+            var item = info
+            item["secure"] = secure
+            item["score"] = score
+            if secure { item.removeValue(forKey: "value") }
+            scored.append((score, item))
+        }
+    }
+    scored.sort { $0.0 > $1.0 }
+    out(["ok": true, "window": winInfo(w), "query": args[2], "matches": Array(scored.prefix(limit).map { $0.1 })])
+
+case "freefall-frame":
+    // freefall-frame <out> <target> [maxPx] [prevHash]: change-gated ScreenCaptureKit / window capture.
+    guard args.count >= 3 else { fail("usage: freefall-frame <out> <target> [maxPx] [prevHash]") }
+    let fOut = args[1], fTarget = args[2]
+    let fMax = args.count >= 4 ? (Int(args[3]) ?? 1024) : 1024
+    let prevHash = args.count >= 5 ? args[4] : ""
+    var meta: [String: Any] = ["ok": true, "file": fOut]
+    if fTarget == "screen" {
+        let px = Shot.capture(nil, to: fOut, png: false, maxPx: fMax)
+        if px == nil { guard run("/usr/sbin/screencapture", ["-x", "-t", "jpg", fOut]) == 0 else { fail("Screen capture failed.") } }
+        let d = CGDisplayBounds(CGMainDisplayID())
+        meta["what"] = "screen"
+        meta["bounds"] = [Int(d.minX), Int(d.minY), Int(d.width), Int(d.height)]
+        if let px { meta["pixels"] = px }
+    } else {
+        guard let w = resolve(fTarget) else { fail("No matching window is open for \(fTarget).") }
+        guard run("/usr/sbin/screencapture", ["-x", "-o", "-t", "jpg", "-l", String(w.id), fOut]) == 0 else { fail("Window capture failed.") }
+        meta["window"] = winInfo(w)
+    }
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: fOut)) else { fail("Could not read captured frame.") }
+    var h: UInt64 = 14695981039346656037
+    let step = max(1, data.count / 4096)
+    var idx = 0
+    while idx < data.count {
+        h ^= UInt64(data[idx])
+        h = h &* 1099511628211
+        idx += step
+    }
+    let hash = String(format: "%016llx", h)
+    meta["hash"] = hash
+    if !prevHash.isEmpty && prevHash == hash {
+        try? FileManager.default.removeItem(atPath: fOut)
+        out(["ok": true, "changed": false, "hash": hash])
+    }
+    meta["changed"] = true
+    out(meta)
+
 case "refine":
     // refine '[[x,y,w,h],…]' [window:<id>]: boxes guessed from a screenshot (global points) fitted to what's really
     // drawn there; null where nothing clear is there. With a window: its own pixels, as its screenshot showed them.

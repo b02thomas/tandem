@@ -1,0 +1,15 @@
+{
+  "name": "screen.find",
+  "title": "Find screen control",
+  "description": "Find UI controls on macOS via AXUIElement accessibility tree first (password fields masked, target-app isolated).",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "query": { "type": "string", "description": "Visible label, button name, or field description to locate." },
+      "target": { "type": "string", "description": "Window target: 'front' or 'app:<AppName>'." },
+      "limit": { "type": "integer", "description": "Max matches to return (1-25)." }
+    },
+    "required": ["query"],
+    "additionalProperties": false
+  }
+}

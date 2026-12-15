@@ -314,10 +314,17 @@ J.act['run-sub'] = () => {
 };
 
 /* ---------- ask bar (centered) ---------- */
+const TALK_GLYPHS = { control: '⌃', option: '⌥', alt: '⌥', shift: '⇧', command: '⌘', meta: '⌘' };
+function formatTalkChord(chord) {
+  if (!Array.isArray(chord) || !chord.length) return '⌥⌘';
+  return chord.map((k) => TALK_GLYPHS[String(k).toLowerCase()] || String(k).toUpperCase()).join('');
+}
 function renderAsk() {
   const p = J.pages[J.S.page];
   const ph = J.S.page === 'chat' ? `Message ${(J.agents.find((a) => a.id === J.S.agent) || {}).name || 'Tandem'} · type @ to hand off to another agent` : (p.askPh || 'Ask Tandem about this page…');
   $('#ask-in').placeholder = ph;
+  const kbd = $('#ask-talk-kbd');
+  if (kbd) kbd.textContent = `${formatTalkChord(J.S.hotkeys?.talk)} talk`;
 }
 const hideReply = () => $('#reply').classList.remove('show');
 J.reply = (html, steps = []) => {
@@ -523,16 +530,37 @@ J.act['open-win'] = () => {
 J.act['toggle-full'] = () => J.toast({ kind: 'ok', title: 'Zoom', body: 'The real window is resizable and remembers its size per display.' });
 J.act['toggle-side'] = async () => { await J.set({ sideOff: !J.S.sideOff }); $('#app').classList.toggle('side-off', J.S.sideOff); if (J.S.page === 'settings') J.renderStage(true); };
 J.act['toggle-right'] = async () => { await J.set({ rightOff: !J.S.rightOff }); $('#app').classList.toggle('right-off', J.S.rightOff); renderTop(); if (J.S.page === 'settings') J.renderStage(true); };
-function startListening() {
-  O.listening = true; $('#orb').classList.add('listening'); $('#ask').classList.add('listening'); $('#ask-in').placeholder = 'Listening… (Gemini Live, barge-in on)';
-  clearTimeout(J._lt); J._lt = setTimeout(() => { const samples = { calendar: 'verschieb die Vorstandssitzung um 30 Minuten', fitness: 'log 5 km run in 27 minutes', inbox: 'fasse die ungelesenen Mails zusammen', chat: '@Fitness Coach plan my long run on Saturday' }; $('#ask-in').value = samples[J.S.page] || 'what’s next today?'; stopListening(); $('#ask-in').focus(); }, 2600);
+function applyVoiceState(state) {
+  const st = String(state || 'idle').toLowerCase();
+  const map = { listening: 'listen', thinking: 'think', executing: 'execute', speaking: 'talk', done: 'done', alert: 'alert', idle: 'idle' };
+  J._orbState = map[st] || 'idle';
+  O.listening = st === 'listening';
+  $('#orb')?.classList.toggle('listening', O.listening);
+  $('#ask')?.classList.toggle('listening', O.listening);
+  const inp = $('#ask-in');
+  if (!inp) return;
+  if (st === 'listening') inp.placeholder = 'Listening… (speak now, click orb or press Esc to stop)';
+  else if (st === 'thinking') inp.placeholder = 'Thinking…';
+  else if (st === 'executing') inp.placeholder = 'Executing…';
+  else if (st === 'speaking') inp.placeholder = 'Speaking…';
+  else renderAsk();
 }
-function stopListening() { O.listening = false; $('#orb').classList.remove('listening'); $('#ask')?.classList.remove('listening'); renderAsk(); }
+on('voice.state', (ev) => applyVoiceState(ev?.state));
+function toggleVoice() {
+  if (globalThis.__TAURI__?.core?.invoke) {
+    globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'voice_toggle' } })
+      .then(() => applyVoiceState(O.listening ? 'idle' : 'listening'))
+      .catch((e) => J.toast({ kind: 'warn', title: 'Voice unavailable', body: e?.message || String(e) }));
+    return;
+  }
+  applyVoiceState(O.listening ? 'idle' : 'listening');
+}
+function stopListening() { applyVoiceState('idle'); }
 J.act['orb'] = () => {
-  if (O.mode === 'docked') return O.listening ? stopListening() : startListening();
+  if (O.mode === 'docked') return toggleVoice();
   O.hud = !O.hud; $('#hud').classList.toggle('open', O.hud);
 };
-J.act['hud-talk'] = () => { O.hud = false; $('#hud').classList.remove('open'); J.toast({ kind: 'ok', title: 'Talk', body: 'Live voice runs on the desktop. The workspace stays closed.' }); };
+J.act['hud-talk'] = () => { O.hud = false; $('#hud').classList.remove('open'); toggleVoice(); };
 J.act['hud-look'] = () => { O.hud = false; $('#hud').classList.remove('open'); J.toast({ kind: 'ok', title: 'Look', body: 'Tandem reads the active app via accessibility + OCR.' }); };
 J.act['hud-draw'] = () => { O.hud = false; $('#hud').classList.remove('open'); J.toast({ kind: 'ok', title: 'Draw', body: 'Screen ink overlay: Tandem can point and annotate.' }); };
 

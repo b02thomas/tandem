@@ -14,7 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from tandem_brain.errors import CommandError
+from tandem_brain.screen import FreefallScreenEngine
 from tandem_brain.store import Store
+
+_SCREEN_ENGINE = FreefallScreenEngine()
 
 SCHEMAS = Path(__file__).parent / "schemas"
 CONNECTOR_TOOLS = frozenset({"connect_app", "add_account"})
@@ -186,6 +189,36 @@ def _invoke(name: str, store: Store, args: dict[str, Any]) -> Any:
         return _insert(store, "triage_rule", {"id": _id(), "kw": args["keyword"], "where": "subject or body", "w": _int(args["weight"]), "route": args["project"]})
     if name == "create_automation":
         return _insert(store, "automation", {"id": _id(), "n": args["name"], "tk": args["trigger"], "tl": "", "act": args["action"], "ap": args["approval"], "box": args["sandbox_policy"], "last": "Never", "on": True})
+    if name == "screen.find":
+        return _SCREEN_ENGINE.find(args.get("query", ""), target=args.get("target", "front"), limit=int(args.get("limit", 8)))
+    if name == "screen.check":
+        return _SCREEN_ENGINE.check(
+            goal=args.get("goal", ""),
+            step=args.get("step", ""),
+            target_label=args.get("target_label", ""),
+            text=args.get("text", ""),
+            mode=args.get("mode", "dry_run"),
+        )
+    if name == "screen.act":
+        return _SCREEN_ENGINE.act(
+            action=args.get("action", "click"),
+            target=args.get("target", "front"),
+            target_label=args.get("target_label", ""),
+            text=args.get("text", ""),
+            control_id=args.get("control_id"),
+            key=args.get("key", ""),
+            direction=args.get("direction", "down"),
+            mode=args.get("mode", "dry_run"),
+            approved=bool(args.get("approved", False)),
+        )
+    if name == "screen.task":
+        return _SCREEN_ENGINE.run_task(
+            goal=args.get("goal", ""),
+            target=args.get("target", "front"),
+            mode=args.get("mode", "dry_run"),
+            steps=args.get("steps"),
+            approved=bool(args.get("approved", False)),
+        )
     raise CommandError("unknown_tool", f"No tool {name}")
 
 
