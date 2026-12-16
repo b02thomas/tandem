@@ -3,6 +3,7 @@
 // Not shipped in release builds (T8.17).
 import { DATA, SETTINGS } from './fake-data.js';
 import { modelsHandlers } from './fake-models.js';
+import { automationHandlers } from './fake-automations.js';
 
 const SETTINGS_KEY = 'tandem_fake_settings';
 const clone = (v) => (v === undefined ? v : structuredClone(v));
@@ -214,6 +215,9 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     'cards.snooze': ({ id, until }) => setCard(card(id, ['open']), { status: 'snoozed', snooze_until: until }),
     'cards.reopen': ({ id }) => setCard(card(id, ['snoozed']), { status: 'open', snooze_until: null }),
     ...modelsHandlers({ emit, fail }),
+    ...automationHandlers({ table, insert, changed, fail, emit, tick,
+      models: () => handlers['models.list'](),
+      defaultModel: async () => { const chat = (await handlers['models.roles']())?.chat; return (await handlers['models.list']()).includes(chat) ? chat : null; } }),
   };
 
   const pending = new Map(); // card id -> undo timer
