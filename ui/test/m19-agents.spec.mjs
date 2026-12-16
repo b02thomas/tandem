@@ -23,7 +23,7 @@ test('spawn a Claude Code agent for Verein: dialog, sidebar row, scope chips, St
   const dlg = page.locator('#dlg');
   await expect(dlg.locator('[data-access]')).toContainText('Reads Verein/');
   await expect(dlg.locator('[data-access]')).toContainText('Drafts only in Verein/research/');
-  await expect(dlg.locator('[data-access]')).toContainText('No network or terminal');
+  await expect(dlg.locator('[data-access]')).toContainText('No network, mail or terminal');
   await page.screenshot({ path: SHOTS + 'm19-spawn-dialog.png' });
 
   // Codex is not installed in the fake: the dialog says so and offers the install command.
