@@ -57,7 +57,8 @@ function draftBlock(c) {
 }
 const changeBlock = (c) => c.change ? `<div class="ac-blk"><div class="ac-bh">${ic('calendar', 14)}<b>${esc(c.change.what)}</b><span class="sp"></span><span class="ac-tag">Change</span></div>
   <div class="ac-diff"><span class="old">${esc(c.change.from)}</span>${ic('arrow', 14)}<span class="new">${esc(c.change.to)}</span></div><div class="tiny muted">${esc(c.change.note)}</div></div>` : '';
-const fileBlock = (c) => c.fields && c.kind !== 'folder_migration' && !BLOCKS[c.kind] ? `<div class="ac-blk"><div class="ac-bh">${ic('receipt', 14)}<b>Invoice</b><span class="tiny muted">${esc(c.invoice || 'Extracted details')}</span><span class="sp"></span><span class="ac-tag">Extracted</span></div>
+// A kind's own block, or (when it has nothing to show, e.g. a shift card without `events`) every field as a list.
+const fileBlock = (c) => c.fields && c.kind !== 'folder_migration' && !BLOCKS[c.kind]?.(c) ? `<div class="ac-blk"><div class="ac-bh">${ic('receipt', 14)}<b>Invoice</b><span class="tiny muted">${esc(c.invoice || 'Extracted details')}</span><span class="sp"></span><span class="ac-tag">Extracted</span></div>
   <div class="ac-fields">${(Array.isArray(c.fields) ? c.fields : Object.entries(c.fields)).map(([k, v]) => `<span class="muted">${esc(k)}</span><b>${esc(v)}</b>`).join('')}</div></div>` : '';
 const ruleBlock = (c) => c.rule ? `<div class="ac-blk"><div class="ac-bh">${ic('zap', 14)}<b>Automation</b><span class="sp"></span><span class="ac-tag">Suggestion</span></div>
   <div class="ac-fields"><span class="muted">When</span><b>${esc(c.rule.when)}</b><span class="muted">Then</span><b>${esc(c.rule.then)}</b><span class="muted">Sandbox</span><b class="mono" style="font-size:11.5px">${esc(c.rule.scope)}</b></div></div>` : '';

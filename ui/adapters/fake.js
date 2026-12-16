@@ -328,7 +328,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     if (c.thread && c.change) update('thread', c.thread, { cal: null });
     if (c.invoice) update('invoice', c.invoice, { status: 'filed' });
     if (c.suggestion) update('automation_suggestion', c.suggestion, { gone: true });
-    fitness.finish(c);
+    if (fitness.finish(c) === false) { setCard(c, { status: 'open' }, 'agent'); return; } // the brain's bad_card
     const styleNote = edited ? `${c.sent_draft.length < c.draft.length ? 'Shorter replies' : 'More detail'} for ${c.to}` : undefined;
     setCard(c, { status: 'done', ...(styleNote ? { styleNote } : {}) }, 'agent');
   }

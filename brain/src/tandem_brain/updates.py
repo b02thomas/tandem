@@ -17,6 +17,7 @@ from typing import Any
 from tandem_brain.calc.calendar import calendar_week
 from tandem_brain.calc.training import goals_reached, weekly_training_stats
 from tandem_brain.errors import CommandError
+from tandem_brain.fitness import validate_plan
 from tandem_brain.store import Store
 
 log = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ DEFAULT_THRESHOLD = 50
 REMINDER_TOOL = "updates.reminder"
 WEEK_REVIEW = (6, 20)  # Sunday 20:00
 RENEWAL_DAYS = 7
+CYCLES = ("mo", "yr")  # subscription cycles the Finance page knows
 
 
 def rank_updates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -39,11 +41,17 @@ def rank_updates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(unread, key=lambda row: AREAS.index(row["area"]))
 
 
-def _slug(text: str) -> str:
+def _slug(text: str, limit: int = 60) -> str:
     clean = re.sub(r"[^A-Za-z0-9_-]+", "-", text)
-    if clean == text and len(clean) <= 60:
+    if clean == text and len(clean) <= limit:
         return clean
-    return clean[:43] + "-" + hashlib.sha256(text.encode()).hexdigest()[:16]
+    return clean[:limit - 17] + "-" + hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _uid(key: str) -> str:
+    """An update's id: at most 60 safe characters, so its card `upd-<id>` needs no further cut and the UI
+    (ui/updates-contract.js) computes the same card id."""
+    return "upd_" + _slug(key, 56)
 
 
 class Updates:
@@ -103,7 +111,7 @@ class Updates:
         now = self.clock()
         data = {"kind": kind, "area": area, "title": title[:120], "body": body[:240], "time": now.strftime("%H:%M"),
                 "go": go, "action": action}
-        uid = "upd_" + _slug(key)
+        uid = _uid(key)
         existing = self.store.read({"entity": "notification", "id": uid})
         if existing:
             if any(existing[0].get(k) != v for k, v in data.items() if k != "time"):  # the hourly tick rewrites nothing
@@ -116,7 +124,7 @@ class Updates:
     def synced(self, source: dict[str, Any]) -> None:
         """After every successful wearable sync: `day_synced` (counted, silent) and, once a day, `recovery`."""
         today = self.clock().date().isoformat()
-        uid = "upd_" + _slug(f"synced-{source['id']}-{today}")
+        uid = _uid(f"synced-{source['id']}-{today}")
         count = int((self.store.read({"entity": "notification", "id": uid}) or [{}])[0].get("body", "0").split(" ")[0] or 0) + 1
         self.post(f"synced-{source['id']}-{today}", "day_synced", "health", f"{source['label']} synced",
                   f"{count} sync{'s' if count > 1 else ''} today", go="health", read=True)
@@ -165,7 +173,7 @@ class Updates:
         return value if isinstance(value, int) and 0 < value <= 100 else DEFAULT_THRESHOLD
 
     def _recovery(self, today: str) -> None:
-        uid = "upd_" + _slug(f"recovery-{today}")
+        uid = _uid(f"recovery-{today}")
         if self.store.read({"entity": "notification", "id": uid}):
             return
         days = [d for d in self.store.read({"entity": "health_daily"}) if d.get("date") == today and d.get("readiness") is not None]
@@ -198,7 +206,7 @@ class Updates:
         if "sessions" not in goals_reached(weekly_training_stats([w for w in workouts if w.get("done")]), goals):
             return
         key = f"goal-{monday.isoformat()}"
-        if not self.store.read({"entity": "notification", "id": "upd_" + _slug(key)}):
+        if not self.store.read({"entity": "notification", "id": _uid(key)}):
             self.post(key, "goal_reached", "fitness", "Weekly goal reached", f"{goals['sessions']} sessions this week.", go="fitness")
 
     def _week_review(self, now: datetime) -> None:
@@ -206,7 +214,13 @@ class Updates:
             return
         monday, workouts = self._week(now.date())
         stats = weekly_training_stats([w for w in workouts if w.get("done")])
-        planned = sorted({w["day"]: w for w in workouts if isinstance(w.get("day"), int)}.values(), key=lambda w: w["day"])
+        planned = []  # only this week's plan rows (synced activities are not a plan) that pass the plan check alone
+        for w in sorted((w for w in workouts if str(w.get("id", "")).startswith("plan:")), key=lambda w: w.get("day", -1)):
+            entry = {"day": w.get("day"), "sport": w.get("sport"), "title": w.get("title"), "dur": w.get("dur")}
+            try:
+                planned.extend(validate_plan({"days": [entry]}))
+            except ValueError:
+                continue
         action = None
         if planned:
             nxt = (monday + timedelta(days=7)).isoformat()
@@ -214,7 +228,7 @@ class Updates:
                 "title": "Next week's plan", "agent": "fitness-coach", "cta": "Accept", "tool": "fitness.plan",
                 "why": "The same sessions as this week; change any day before you accept.",
                 "fields": {"week": nxt, "personalised": True,
-                           "days": [{"day": w["day"], "sport": w["sport"], "title": w["title"], "dur": int(w["dur"])} for w in planned]}}}
+                           "days": planned}}}
         self.post(f"week-{monday.isoformat()}", "week_review", "fitness", "Your week in review",
                   f"{stats['sessions']} sessions · {stats['total_min']} min · {stats['total_km']} km", action=action, go="fitness")
 
@@ -247,26 +261,40 @@ class Updates:
 
     def on_card(self, card: dict[str, Any]) -> dict[str, Any] | None:
         fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
+        if card.get("run"):  # a card an agent run waits on goes back to that run
+            return None
         if card.get("kind") == "plan_adjust":
+            source = self._source(card)
+            if source is None:
+                return None
+            fields = source  # what the brain wrote into the update, not what the card carries
             rows = self.store.read({"entity": "workout", "id": fields.get("workout")}) if fields.get("workout") else []
             if not rows or not isinstance(fields.get("dur"), int):
                 raise CommandError("bad_card", "The workout of this card is gone")
             if rows[0].get("done"):
                 raise CommandError("bad_card", "The workout is already complete")
+            if rows[0].get("date") != self.clock().date().isoformat() or not 10 <= fields["dur"] < int(rows[0].get("dur") or 0):
+                raise CommandError("bad_card", "Only today's workout can be made shorter")
             sport = rows[0]["sport"]
             self.store.apply({"entity": "workout", "op": "update", "id": rows[0]["id"],
                               "data": {"dur": fields["dur"], "title": f"Easy {sport}"}}, by="you")
             return {"status": "adjusted", "workout": rows[0]["id"]}
         if card.get("kind") == "subscription_add":
             try:
-                data = {"n": str(fields["name"])[:80], "price": float(fields["price"]), "cyc": str(fields["cycle"]), "next": str(fields["next"])}
+                data = {"n": str(fields["name"]).strip()[:80], "price": float(fields["price"]), "cyc": fields["cycle"],
+                        "next": date.fromisoformat(str(fields["next"])).isoformat()}
+                if not data["n"] or not 0 <= data["price"] < 1e6 or data["cyc"] not in CYCLES:
+                    raise ValueError
             except (KeyError, TypeError, ValueError):
-                raise CommandError("bad_card", "The subscription needs name, price, cycle and next renewal") from None
+                raise CommandError("bad_card", "The subscription needs a name, a price, a cycle (mo or yr) and a renewal date") from None
             self.store.apply({"entity": "subscription", "op": "insert", "data": {"id": "sub_" + _slug(card["id"]), **data}}, by="you")
             return {"status": "added"}
         if card.get("kind") == "shift" and card.get("tool") == REMINDER_TOOL:
             for event in fields.get("events") or []:
-                when = date.fromisoformat(event["date"])
+                try:
+                    when = date.fromisoformat(str(event["date"]))
+                except (KeyError, TypeError, ValueError):
+                    raise CommandError("bad_card", "A reminder needs a date") from None
                 self.store.apply({"entity": "event", "op": "insert", "data": {
                     "id": "rem_" + _slug(card["id"] + "-" + event["date"]), "att": 0, "src": "tandem", "hopTo": [],
                     "wk": calendar_week(when), "day": when.weekday(), "start": 9.0, "dur": 0.25,
@@ -275,6 +303,15 @@ class Updates:
         return None
 
     # --- helpers ---------------------------------------------------------------------------------------------------
+
+    def _source(self, card: dict[str, Any]) -> dict[str, Any] | None:
+        """The fields of the update whose follow-up prepared `card` (its id is `upd-<update id>`), else None."""
+        for row in self.store.read({"entity": "notification"}):
+            action = row.get("action") if isinstance(row.get("action"), dict) else {}
+            if action.get("kind") == "card" and card.get("id") == "upd-" + _slug(row["id"]):
+                payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+                return payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
+        return None
 
     @staticmethod
     def _area(value: Any) -> str | None:

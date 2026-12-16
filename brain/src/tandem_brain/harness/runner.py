@@ -273,7 +273,8 @@ class Harness:
         scoped = workspace.scope(self.root, agent, second_brain.get("root") if second_brain else None)
         model = self.models.chat_model(self._model_id(agent)) if name == "deepagents" else None
         available = {getattr(tool, "name", getattr(tool, "__name__", "")): tool for tool in self.tools}
-        if agent["id"] != "main":
+        confined = agent["id"] != "main" or agent.get("sandboxed") is True
+        if confined:
             available.pop("mcp_list", None)
             available.pop("mcp_call", None)
         requested = agent.get("tools")
@@ -284,9 +285,9 @@ class Harness:
         # terminal tools. The main agent is the user's own assistant and asks before external actions instead (A2 is
         # the rule for the agents it spawns).
         names = set(run_tool_names({n: available[n] for n in names}, scoped if is_cli else None,
-                                   network=scoped.network, terminal=scoped.terminal, confined=agent["id"] != "main"))
+                                   network=scoped.network, terminal=scoped.terminal, confined=confined))
         approvals = set(approval_tools(self.root))
-        if agent["id"] == "main" and "mcp_call" in names:
+        if not confined and "mcp_call" in names:
             approvals.add("mcp_call")
         if is_cli:
             # CLI adapters can call MCP tools without the brain's approval interrupt.
@@ -364,7 +365,9 @@ class Harness:
         if scope is not None:
             # An automation's folder replaces the agent's own scope for this run only (CONTRACTS §23).
             overrides["scope"] = scope
-        entry = {**entry, **overrides}
+        # A run with its own scope (an automation) is confined even as main: its sandbox holds (CONTRACTS §23), and
+        # an agent cannot reach main's mail, screen or network by writing an automation's "Do:" text.
+        entry = {**entry, **overrides, "sandboxed": "scope" in overrides}
         harness_id = entry.get("harness")
         harness_entry = next((item for item in snapshot.harnesses if item["id"] == harness_id), None)
         if harness_entry is None or harness_entry.get("error"):
@@ -408,7 +411,7 @@ class Harness:
                 raise CommandError("agent_archived", "Archived agents cannot resume approvals")
             agent = await self._configured_agent(agent, snapshot)
             overrides = saved.get("overrides") if isinstance(saved.get("overrides"), dict) else {}
-            agent = {**agent, **{key: overrides[key] for key in ("model", "scope") if key in overrides}}
+            agent = {**agent, **{key: overrides[key] for key in ("model", "scope") if key in overrides}, "sandboxed": "scope" in overrides}
             harness_entry = next((item for item in snapshot.harnesses if item["id"] == agent.get("harness")), None)
             if harness_entry is None:
                 raise CommandError("unknown_harness", f"Agent {agent['id']} references an invalid harness")

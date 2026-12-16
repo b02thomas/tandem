@@ -13,6 +13,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
+from tandem_brain.calc.calendar import calendar_week
 from tandem_brain.automations import CATEGORIES, NO_FOLDER, default_category, folder_name
 from tandem_brain.errors import CommandError
 from tandem_brain.screen import FreefallScreenEngine
@@ -25,6 +26,13 @@ CONNECTOR_TOOLS = frozenset({"connect_app", "add_account"})
 # What a registry tool reaches (A2, harness/fs_tools.reach): every other tool only reads or writes the local Store.
 REACH = {"screen.find": "terminal", "screen.check": "terminal", "screen.act": "terminal", "screen.task": "terminal",
          "stage.open": "network", "connect_app": "network", "add_account": "network"}
+# Tools that stay on this Mac (the store, the workspace files). A schema in neither list has no reach and is never
+# given to a confined agent (CONTRACTS §18); test_phase3_m19_scope fails until it is declared here.
+REACH.update(dict.fromkeys((
+    "add_food", "add_guardrail", "add_invoice", "add_keyword", "add_subscription", "add_supplement", "add_triage_rule",
+    "calendar.read", "create_automation", "create_event", "create_file", "create_folder", "create_project", "draft_message",
+    "export_accounting", "import_bank_csv", "import_health", "inbox.draft", "log_meal", "log_sleep", "log_vitals",
+    "log_weight", "log_workout", "save_week_template", "set_weekly_goals", "spawn_agent"), "local"))
 
 
 @dataclass(frozen=True)
@@ -66,7 +74,7 @@ def create_registry(store: Store) -> ToolRegistry:
         handler.__qualname__ = name
         handler.__doc__ = schema["description"]
         handler.__signature__ = sig
-        handler.tandem_reach = REACH.get(name, "local")
+        handler.tandem_reach = REACH.get(name)
         handler.__annotations__ = {
             **{param.name: param.annotation for param in sig.parameters.values()},
             "return": Any,
@@ -139,7 +147,7 @@ def _invoke(name: str, store: Store, args: dict[str, Any]) -> Any:
         return _insert(store, "triage_rule", {"id": _id(), "kw": args["keyword"], "where": args["where"], "w": _int(args["weight"]), "route": args["route"]})
     if name == "create_event":
         hop_to = args.get("hop_to")
-        return _insert(store, "event", {"id": _id(), "att": _int(args.get("attendees") or 0), "src": "manual", "hopTo": [hop_to] if hop_to and hop_to != "None" else [], "wk": date.today().isocalendar().week, "day": _int(args["day"]), "start": _hours(args["start"]), "dur": float(args["duration_min"]), "title": args["title"], "cat": args["category"], "hopIn": {"value": args["hop_in"]} if args.get("hop_in") else None})
+        return _insert(store, "event", {"id": _id(), "att": _int(args.get("attendees") or 0), "src": "manual", "hopTo": [hop_to] if hop_to and hop_to != "None" else [], "wk": calendar_week(date.today()), "day": _int(args["day"]), "start": _hours(args["start"]), "dur": float(args["duration_min"]), "title": args["title"], "cat": args["category"], "hopIn": {"value": args["hop_in"]} if args.get("hop_in") else None})
     if name == "log_workout":
         row = {"id": _id(), "done": bool(args.get("done", False)), "day": _int(args["day"]), "sport": args["sport"], "title": args["title"], "dur": _int(args["duration_min"])}
         if args.get("exercises") is not None: row["ex"] = args["exercises"]

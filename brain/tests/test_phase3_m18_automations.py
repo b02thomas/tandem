@@ -618,3 +618,29 @@ def test_editing_schedule_via_store_apply_replans_immediately(env):
     run(auto.on_schedule(planned[0][1]))
     assert len(planned) == 2
     assert env["store"].read({"entity": "automation_run"}) == []
+
+
+def test_an_automation_run_stays_in_its_sandbox_even_as_main(env):
+    """M22 review: an agent's create_automation ran its "Do:" text as main with mail, screen and network. A run that
+    carries its own scope (§23) is confined like any spawned agent; main's ordinary chat keeps its tools."""
+    def mail_send(**_kwargs):
+        return {}
+
+    def log_workout(**_kwargs):
+        return {}
+
+    mail_send.tandem_reach, log_workout.tandem_reach = "network", "local"
+    seen = []
+
+    class Tools(ProbeAdapter):
+        def __init__(self, *, tools, **kwargs):
+            super().__init__(**kwargs)
+            seen.append(sorted(t.__name__ for t in tools))
+
+    async def both():
+        async with Harness(env["home"], models=Models(), adapter_factories={"probe": Tools}, tools=(mail_send, log_workout)) as harness:
+            await harness.start("main", "chat")
+            await harness.start("main", "Automation: x", scope={"read": [], "write": [], "network": False, "terminal": False})
+
+    run(both())
+    assert seen == [["log_workout", "mail_send"], ["log_workout"]]

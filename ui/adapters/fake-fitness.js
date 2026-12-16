@@ -9,6 +9,10 @@ const TABLE = {
 };
 const LEVELS = ['beginner', 'intermediate', 'advanced'];
 const PROFILE_GOAL = { build: 'bulk', endurance: 'maintain', lose: 'cut', health: 'maintain' };
+// The brain's validate_plan limits (brain/src/tandem_brain/fitness.py): a plan outside them is refused, the card reopens.
+const validPlan = (days) => Array.isArray(days) && days.length >= 1 && days.length <= 7 && new Set(days.map((e) => e.day)).size === days.length
+  && days.every((e) => Number.isInteger(e.day) && e.day >= 0 && e.day <= 6 && e.sport in TITLES && typeof e.title === 'string' && e.title.trim() && e.title.length <= 80
+    && Number.isInteger(e.dur) && e.dur >= 10 && e.dur <= 240);
 const TITLES = { strength: 'Full body strength', run: 'Easy run', cycling: 'Endurance ride', swim: 'Technique swim', team: 'Team practice', mobility: 'Mobility', custom: 'Workout' };
 
 export function fitnessHandlers({ table, insert, changed, fail }) {
@@ -40,6 +44,7 @@ export function fitnessHandlers({ table, insert, changed, fail }) {
     },
     // Called when a card's undo window ends (the brain's resume): the plan becomes workouts plus a calendar card.
     finish(c) {
+      if (c.kind === 'workout_plan' && !validPlan(c.fields.days)) return false;
       if (c.kind === 'workout_plan') {
         for (const e of c.fields.days) upsert('workout', `plan:${dateOf(e.day)}`, { done: false, day: e.day, date: dateOf(e.day), sport: e.sport, title: e.title, dur: e.dur });
         insert('workout_template', { name: 'Week plan', d: c.fields.days.map((e) => e.title).join(' · '), used: dateOf(0) }, 'you');

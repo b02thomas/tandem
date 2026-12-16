@@ -28,6 +28,8 @@ COACH = "fitness-coach"
 CALENDAR_TOOL = "fitness.calendar"  # marks the calendar card this module issues
 WORKOUT_HOUR = 18.0  # calendar blocks start at 18:00 until the user moves them
 DEFAULTS = "defaults.json"
+COACH_TIMEOUT = 120  # seconds the coach may take before the template plan is used
+SEXES = {"m": "m", "male": "m", "f": "f", "female": "f"}
 
 
 def validate_plan(value: Any) -> list[dict[str, Any]]:
@@ -41,7 +43,7 @@ def validate_plan(value: Any) -> list[dict[str, Any]]:
         if not isinstance(item, dict):
             raise ValueError("every day is an object")
         day, sport, title, dur = item.get("day"), item.get("sport"), item.get("title"), item.get("dur")
-        if not isinstance(day, int) or not 0 <= day <= 6 or day in seen:
+        if type(day) is not int or not 0 <= day <= 6 or day in seen:  # a bool is no weekday
             raise ValueError("day is a weekday 0-6, each once")
         if sport not in SPORTS or not isinstance(title, str) or not title.strip() or len(title) > 80:
             raise ValueError("sport or title is invalid")
@@ -107,13 +109,15 @@ class Fitness:
         if goal not in GOALS or level not in LEVELS:
             raise CommandError("bad_args", f"goal is one of {', '.join(GOALS)}; level one of {', '.join(LEVELS)}")
         days, sports = args.get("days") or [], args.get("sports") or []
-        if not isinstance(days, list) or any(not isinstance(d, int) or not 0 <= d <= 6 for d in days):
+        if not isinstance(days, list) or any(type(d) is not int or not 0 <= d <= 6 for d in days):
             raise CommandError("bad_args", "days are weekdays 0-6")
         if not isinstance(sports, list) or any(s not in SPORTS for s in sports):
             raise CommandError("bad_args", f"sports are some of {', '.join(SPORTS)}")
         profile = args.get("profile") or {}
+        if not isinstance(profile, dict) or str(profile.get("sex", "m")).lower() not in SEXES:
+            raise CommandError("bad_args", "profile is an object with sex m or f, age, h (cm) and weight (kg)")
         try:
-            clean = {"sex": "m" if str(profile.get("sex", "m")).lower().startswith("m") else "f",
+            clean = {"sex": SEXES[str(profile.get("sex", "m")).lower()],
                      "age": int(profile["age"]), "h": int(profile["h"]), "weight": float(profile["weight"])}
             minutes, act = int(args.get("minutes") or 45), float(args.get("act") or 1.55)
         except (KeyError, TypeError, ValueError):
@@ -144,21 +148,28 @@ class Fitness:
 
     # --- the week plan ----------------------------------------------------------------------------------------------
 
-    async def _propose(self, answers: dict[str, Any]) -> str:
+    async def _propose(self, answers: dict[str, Any]) -> str | None:
         plan, note = None, ""
         try:
-            plan = await self._coach(answers)
-        except Exception as error:  # no model, a failed run or an invalid answer: the fixed proposal instead
+            plan = await asyncio.wait_for(self._coach(answers), COACH_TIMEOUT)
+        except Exception as error:  # no model, a failed or stuck run, an invalid answer: the fixed proposal instead
             log.info("fitness coach gave no plan: %s", error)
             note = "Template, not personalised: the fitness coach could not plan this week."
-        if plan is None:
-            plan = self._defaults(answers)
-        return self.cards.prepare({
-            "kind": "workout_plan", "app": "tandem", "agent": COACH, "cta": "Accept",
-            "title": "Your week plan" if not note else "Your week plan (template)",
-            "why": note or "Planned by the fitness coach from your answers; the goals were computed in code.",
-            "fields": {"days": plan, "personalised": not note},
-        })
+        try:
+            if plan is None:
+                plan = self._defaults(answers)
+            today = self.today()
+            # From Friday on the plan is for next week, so it does not start in the past.
+            monday = today - timedelta(days=today.weekday()) + timedelta(days=7 if today.weekday() >= 4 else 0)
+            return self.cards.prepare({
+                "kind": "workout_plan", "app": "tandem", "agent": COACH, "cta": "Accept",
+                "title": "Your week plan" if not note else "Your week plan (template)",
+                "why": note or "Planned by the fitness coach from your answers; the goals were computed in code.",
+                "fields": {"days": plan, "personalised": not note, "week": monday.isoformat()},
+            })
+        except Exception:  # a broken defaults file or card folder: logged, the setup itself already answered
+            log.exception("fitness: no week plan card")
+            return None
 
     async def _coach(self, answers: dict[str, Any]) -> list[dict[str, Any]]:
         if self.start_run is None:
@@ -194,7 +205,12 @@ class Fitness:
             from tandem_brain.workspace.onboarding import TEMPLATE_ROOT
 
             file = Path(TEMPLATE_ROOT) / "Skills" / "workout-plan" / DEFAULTS
-        sessions = json.loads(file.read_text(encoding="utf-8"))[answers["goal"]]
+        try:
+            sessions = json.loads(file.read_text(encoding="utf-8"))[answers["goal"]]
+        except (OSError, ValueError, KeyError, TypeError):  # the workspace copy is broken: the shipped one
+            from tandem_brain.workspace.onboarding import TEMPLATE_ROOT
+
+            sessions = json.loads((Path(TEMPLATE_ROOT) / "Skills" / "workout-plan" / DEFAULTS).read_text(encoding="utf-8"))[answers["goal"]]
         preferred = [s for s in sessions if s["sport"] in answers["sports"]] or sessions
         return [{"day": day, "sport": s["sport"], "title": s["title"], "dur": answers["minutes"]}
                 for day, s in zip(answers["days"], (preferred * 7)[:len(answers["days"])])]
@@ -203,6 +219,8 @@ class Fitness:
 
     def on_card(self, card: dict[str, Any]) -> dict[str, Any] | None:
         """An approved card of this module, else None (the caller resumes a run as usual)."""
+        if card.get("run"):
+            return None
         if card.get("kind") == "workout_plan":
             return self._accept(card)
         if card.get("kind") == "shift" and card.get("tool") == CALENDAR_TOOL:
@@ -229,20 +247,26 @@ class Fitness:
             raise CommandError("bad_card", f"The week plan is not valid: {error}") from None
         week = self._week((card.get("fields") or {}).get("week"))
         completed = {row["id"] for row in self.store.read({"entity": "workout"}) if row.get("done")}
-        plan = [entry for entry in plan if f"plan:{week[entry['day']].isoformat()}" not in completed]
+        plan = [entry for entry in plan if f"plan:{week[entry['day']].isoformat()}" not in completed
+                and week[entry["day"]] >= self.today()]  # a day already past is not planned any more
         if not plan:
-            raise CommandError("bad_card", "These workouts are already complete")
-        self.store.apply({"entity": "workout_template", "op": "insert", "data": {
-            "id": "tpl_" + uuid.uuid4().hex[:10], "name": "Week plan",
-            "d": " · ".join(f"{('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[e['day']]} {e['title']}" for e in plan),
-            "used": week[0].isoformat()}}, by="you")
+            raise CommandError("bad_card", "These workouts are already complete or past")
+        self._upsert("workout_template", f"tpl_week_{week[0].isoformat()}", {
+            "name": "Week plan", "used": week[0].isoformat(),
+            "d": " · ".join(f"{('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[e['day']]} {e['title']}" for e in plan)})
         for entry in plan:
             when = week[entry["day"]].isoformat()
             row = {"done": False, "day": entry["day"], "date": when, "sport": entry["sport"], "title": entry["title"],
                    "dur": entry["dur"], "ex": entry.get("ex", [])}
             self._upsert("workout", f"plan:{when}", row)
+        calendar_id = f"fit-cal-{week[0].isoformat()}"
+        old = self.store.read({"entity": "card", "id": calendar_id})
+        if old and old[0].get("status") == "open":  # a re-accepted plan replaces its open calendar card
+            self.cards.decide(calendar_id, "dismiss")
+        if old:
+            calendar_id += "-" + uuid.uuid4().hex[:6]
         calendar = self.cards.prepare({
-            "kind": "shift", "app": "tandem", "agent": COACH, "tool": CALENDAR_TOOL, "cta": "Add to calendar",
+            "id": calendar_id, "kind": "shift", "app": "tandem", "agent": COACH, "tool": CALENDAR_TOOL, "cta": "Add to calendar",
             "title": f"Block {len(plan)} workouts in your calendar",
             "why": "Calendar entries are only made with their own approval (CONTRACTS §20).",
             "fields": {"events": [{"date": week[e["day"]].isoformat(), "day": e["day"], "title": e["title"], "dur": e["dur"]} for e in plan]},
@@ -250,11 +274,21 @@ class Fitness:
         return {"status": "accepted", "workouts": len(plan), "calendar_card": calendar}
 
     def _calendar(self, card: dict[str, Any]) -> dict[str, Any]:
-        events = (card.get("fields") or {}).get("events") or []
+        """Only dates of accepted plan workouts become events, with that workout's title and length (CONTRACTS §20)."""
+        events = (card.get("fields") or {}).get("events")
+        if not isinstance(events, list) or not 1 <= len(events) <= 7:
+            raise CommandError("bad_card", "The calendar card lists 1 to 7 workouts")
+        rows = []
         for event in events:
-            when = date.fromisoformat(event["date"])
-            self._upsert("event", f"fit:{event['date']}", {
-                "att": 0, "src": "tandem", "hopTo": [{"l": "Workout plan", "s": f"Fitness · {event['title']}", "go": "fitness"}],
+            day = event.get("date") if isinstance(event, dict) else None
+            workout = self.store.read({"entity": "workout", "id": f"plan:{day}"}) if isinstance(day, str) else []
+            if not workout:
+                raise CommandError("bad_card", f"No planned workout on {day}")
+            rows.append(workout[0])
+        for w in rows:
+            when = date.fromisoformat(w["date"])
+            self._upsert("event", f"fit:{w['date']}", {
+                "att": 0, "src": "tandem", "hopTo": [{"l": "Workout plan", "s": f"Fitness · {w['title']}", "go": "fitness"}],
                 "wk": calendar_week(when), "day": when.weekday(), "start": WORKOUT_HOUR,
-                "dur": round(int(event["dur"]) / 60, 2), "title": str(event["title"])[:80], "cat": "fitness"})
-        return {"status": "added", "events": len(events)}
+                "dur": round(int(w["dur"]) / 60, 2), "title": str(w["title"])[:80], "cat": "fitness"})
+        return {"status": "added", "events": len(rows)}

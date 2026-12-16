@@ -161,8 +161,10 @@ def test_three_failed_syncs_post_sync_failed(tmp_path):
 def test_sunday_review_offers_next_week_and_the_card_plans_that_week(env, tmp_path):
     u, store, cards, clock = env
     monday = date(2026, 12, 14)
-    store.apply({"entity": "workout", "op": "insert", "data": workout("mon", monday, done=True, km=8.0)})
-    store.apply({"entity": "workout", "op": "insert", "data": workout("thu", monday + timedelta(days=3))})
+    store.apply({"entity": "workout", "op": "insert", "data": workout("plan:2026-12-14", monday, done=True, km=8.0)})
+    store.apply({"entity": "workout", "op": "insert", "data": workout("plan:2026-12-17", monday + timedelta(days=3))})
+    # a synced 5-minute walk is an activity, not part of the plan (M22 review)
+    store.apply({"entity": "workout", "op": "insert", "data": workout("garmin:1", monday + timedelta(days=3), done=True, dur=5, source="garmin")})
     clock["now"] = datetime(2026, 12, 20, 19, 0, tzinfo=TZ)
     asyncio.run(u.route())
     assert not updates_of(store, "week_review")  # Sunday, but before 20:00
@@ -170,12 +172,12 @@ def test_sunday_review_offers_next_week_and_the_card_plans_that_week(env, tmp_pa
     asyncio.run(u.route())
     asyncio.run(u.route())
     review = updates_of(store, "week_review")
-    assert len(review) == 1 and review[0]["body"] == "1 sessions · 40 min · 8.0 km"
+    assert len(review) == 1 and review[0]["body"] == "2 sessions · 45 min · 8.0 km"  # the walk counts as done, it is just not planned again
     card = store.read({"entity": "card", "id": u.act({"id": review[0]["id"]})["card"]})[0]
     assert card["kind"] == "workout_plan" and card["fields"]["week"] == "2026-12-21"
     fit = Fitness(tmp_path / "home", store, cards, today=lambda: date(2026, 12, 20))
     fit.on_card(card)
-    planned = sorted(w["date"] for w in store.read({"entity": "workout"}) if w["id"].startswith("plan:"))
+    planned = sorted(w["date"] for w in store.read({"entity": "workout"}) if w["id"].startswith("plan:") and w["date"] >= "2026-12-21")
     assert planned == ["2026-12-21", "2026-12-24"]
 
 
@@ -247,3 +249,32 @@ def test_calendar_week_counts_from_the_ui_week_zero():
 
     days = ("2026-12-06", "2026-12-07", "2026-12-13", "2026-12-14", "2027-03-29", "2027-04-05")
     assert [calendar_week(date.fromisoformat(d)) for d in days] == [-1, 0, 0, 1, 16, 17]
+
+
+def test_approved_cards_act_only_within_what_the_brain_issued(env):
+    """M22 review: a plan_adjust card counts only through its own update (an agent's look-alike changes nothing), a
+    subscription needs real values, and a long update id gives the card id the UI computes (ui/updates-contract.js)."""
+    import re
+
+    u, store, cards, _ = env
+    store.apply({"entity": "workout", "op": "insert", "data": workout("ride", WEDNESDAY.date() + timedelta(days=10), dur=120)})
+    forged = cards.prepare({"kind": "plan_adjust", "app": "tandem", "title": "Run · 40 → 30", "fields": {"workout": "ride", "dur": 10}})
+    assert u.on_card(store.read({"entity": "card", "id": forged})[0]) is None
+    assert store.read({"entity": "workout", "id": "ride"})[0]["dur"] == 120
+    for bad in ({"price": "-15"}, {"price": "inf"}, {"cycle": "weekly-ish"}, {"next": "next Tuesday"}, {"name": " "}):
+        fields = {"name": "Netflix", "price": "12.99", "cycle": "mo", "next": "2027-01-08", **bad}
+        with pytest.raises(CommandError):
+            u.on_card({"id": "c-sub", "kind": "subscription_add", "fields": fields})
+    assert u.on_card({"id": "c-sub", "kind": "subscription_add", "fields": {"name": "Netflix", "price": "12.99", "cycle": "mo", "next": "2027-01-08"}})
+    uid = u.post("renew-" + "s" * 70 + "-2027-01-08", "renewal", "finance", "Long", action={"kind": "card", "card_kind": "shift", "payload": {"title": "t"}})
+    ui_card_id = "upd-" + re.sub(r"[^A-Za-z0-9_-]+", "-", uid)[:60]
+    assert len(uid) <= 60 and u.act({"id": uid})["card"] == ui_card_id
+
+
+def test_the_agent_card_tool_cannot_pick_an_id_or_a_run(env):
+    from tandem_brain.cards import create_tool
+
+    _, store, cards, _ = env
+    card_id = create_tool(cards)({"id": "upd-upd_recovery-2026-12-16", "run": "r-main", "kind": "plan_adjust", "app": "tandem", "title": "x"})
+    row = store.read({"entity": "card", "id": card_id})[0]
+    assert card_id != "upd-upd_recovery-2026-12-16" and not row.get("run")

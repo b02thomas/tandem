@@ -118,3 +118,16 @@ test('fresh onboarding: the first station of a new workspace (M22 T22.1 screensh
   await page.screenshot({ path: '../docs/phase-3/shots/fresh-onboarding.png' });
   expect(errs).toEqual([]);
 });
+
+test('exercise rows from a plan are shown as text, never as markup (M22 review)', async ({ page }) => {
+  await page.goto('/?page=home');
+  await expect(page.locator('#stage')).not.toBeEmpty();
+  await page.evaluate(async () => {
+    const { apply } = await import('/brain.js');
+    await apply({ entity: 'workout', op: 'update', id: 'w1', data: { ex: [['Bench', '<img src=x onerror="window.__pwn=1">', 8, 60, '<b>9</b>', '<i>55</i>']] } });
+    (await import('/core.js')).J.go('fitness');
+  });
+  await expect(page.locator('#stage table.tbl')).toContainText('<img src=x');
+  expect(await page.locator('#stage table.tbl img, #stage table.tbl b:has-text("9"), #stage table.tbl i').count()).toBe(0);
+  expect(await page.evaluate(() => window.__pwn)).toBeUndefined();
+});

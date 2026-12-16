@@ -127,19 +127,19 @@ async def test_accepting_creates_template_and_this_weeks_workouts_and_only_a_cal
     await service.drain()
     plan = next(c for c in cards.list() if c["kind"] == "workout_plan")
     result = service.on_card(plan)
-    assert result["workouts"] == 3
+    assert result["workouts"] == 2, "Monday is already past on Wednesday: it is not planned any more"
     workouts = sorted(store.read({"entity": "workout"}), key=lambda w: w["date"])
-    assert [(w["date"], w["done"], w["sport"]) for w in workouts] == [
-        ("2026-12-14", False, "strength"), ("2026-12-16", False, "run"), ("2026-12-18", False, "strength")]
+    assert [(w["date"], w["done"], w["sport"]) for w in workouts] == [("2026-12-16", False, "run"), ("2026-12-18", False, "strength")]
     assert len(store.read({"entity": "workout_template"})) == 1
     assert store.read({"entity": "event"}) == [], "no calendar entry without its own approval"
     calendar = next(c for c in cards.list() if c["id"] == result["calendar_card"])
     assert calendar["kind"] == "shift" and calendar["status"] == "open"
-    assert service.on_card(calendar) == {"status": "added", "events": 3}
-    assert sorted((e["day"], e["start"], e["cat"]) for e in store.read({"entity": "event"})) == [
-        (0, 18.0, "fitness"), (2, 18.0, "fitness"), (4, 18.0, "fitness")]
-    service.on_card(plan)  # approving twice keeps one workout per day
-    assert len(store.read({"entity": "workout"})) == 3
+    assert service.on_card(calendar) == {"status": "added", "events": 2}
+    assert sorted((e["day"], e["start"], e["cat"]) for e in store.read({"entity": "event"})) == [(2, 18.0, "fitness"), (4, 18.0, "fitness")]
+    service.on_card(plan)  # approving twice keeps one workout per day, one template and one open calendar card
+    assert len(store.read({"entity": "workout"})) == 2
+    assert len(store.read({"entity": "workout_template"})) == 1
+    assert len([c for c in cards.list() if c["kind"] == "shift" and c["status"] == "open"]) == 1
 
 
 async def test_an_edited_plan_is_checked_again_and_other_cards_are_not_this_modules(home, tmp_path):
@@ -155,12 +155,34 @@ def test_replan_preserves_completed_workout_and_clears_obsolete_exercises(home, 
     service.on_card({"kind": "workout_plan", "fields": PLAN})
     store.apply({"entity": "workout", "op": "update", "id": "plan:2026-12-16", "data": {"done": True}}, by="you")
     service.on_card({"kind": "workout_plan", "fields": {"days": [
-        {"day": day, "sport": "cycling", "title": "Ride", "dur": 30} for day in (0, 2)]}})
+        {"day": day, "sport": "cycling", "title": "Ride", "dur": 30} for day in (2, 4)]}})
     rows = {r["date"]: r for r in store.read({"entity": "workout"})}
     assert rows["2026-12-16"]["done"] and rows["2026-12-16"]["sport"] == "run"
-    assert not rows["2026-12-14"].get("ex")
+    assert rows["2026-12-18"]["sport"] == "cycling" and not rows["2026-12-18"].get("ex")
 
 
 def test_plan_rejects_non_tabular_exercises():
     with pytest.raises(ValueError):
         validate_plan({"days": [{**PLAN["days"][0], "ex": [{"name": "Bench"}]}]})
+
+
+async def test_calendar_card_writes_only_accepted_workouts_and_run_cards_go_back_to_their_run(home, tmp_path):
+    """M22 review: the calendar card's own dates, titles and lengths are not trusted; a card a run waits on is the run's."""
+    service, store, *_ = fitness(home, tmp_path)
+    service.on_card({"kind": "workout_plan", "fields": PLAN})
+    forged = {"kind": "shift", "tool": "fitness.calendar", "fields": {"events": [{"date": "1999-01-01", "title": "x", "dur": 99999}]}}
+    with pytest.raises(CommandError):
+        service.on_card(forged)
+    service.on_card({**forged, "fields": {"events": [{"date": "2026-12-16", "title": "<b>other</b>", "dur": -60}]}})
+    [event] = store.read({"entity": "event"})
+    assert (event["day"], event["dur"], event["title"]) == (2, round(PLAN["days"][1]["dur"] / 60, 2), PLAN["days"][1]["title"])
+    assert service.on_card({"kind": "workout_plan", "run": "r1", "fields": PLAN}) is None
+
+
+async def test_profile_and_days_reject_wrong_types(home, tmp_path):
+    service, *_ = fitness(home, tmp_path)
+    for bad in ({**ANSWERS, "profile": [1]}, {**ANSWERS, "profile": {**ANSWERS["profile"], "sex": None}}, {**ANSWERS, "days": [True]}):
+        with pytest.raises(CommandError):
+            await service.setup(bad)
+    with pytest.raises(ValueError):
+        validate_plan({"days": [{**PLAN["days"][0], "day": True}]})

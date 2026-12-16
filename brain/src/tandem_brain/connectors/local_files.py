@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
+from tandem_brain.calc.calendar import calendar_week
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import in_read_only
 from tandem_brain.store import Store
@@ -105,7 +106,7 @@ class AppleCalendarConnector:
     def sync(self) -> list[dict[str, Any]]:
         raw_events = self.runner()
         changes = []
-        week = datetime.now().isocalendar().week
+        week = calendar_week(datetime.now().date())
         for i, ev in enumerate(raw_events):
             eid = str(ev.get("id") or f"local_{i}")
             rid = f"apple_calendar:{eid}"

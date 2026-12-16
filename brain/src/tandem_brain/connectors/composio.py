@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
+from tandem_brain.calc.calendar import calendar_week
 from tandem_brain.errors import CommandError
 from tandem_brain.store import Store
 
@@ -256,17 +257,19 @@ class CalendarConnector:
             start_raw = ev.get("start", {}).get("dateTime") if isinstance(ev.get("start"), dict) else str(ev.get("start") or "")
             day = 0
             start_h = 9.0
+            week = calendar_week(datetime.now().date())
             if start_raw:
                 try:
                     dt = datetime.fromisoformat(start_raw.replace("Z", "+00:00"))
                     day = dt.weekday()
+                    week = calendar_week(dt.date())
                     start_h = dt.hour + dt.minute / 60.0
                 except ValueError:
                     pass
             attendees = ev.get("attendees") or []
             data = {
                 "src": self.toolkit,
-                "wk": datetime.now().isocalendar().week,
+                "wk": week,
                 "day": day,
                 "start": start_h,
                 "dur": float(ev.get("duration_min") or 60.0),
