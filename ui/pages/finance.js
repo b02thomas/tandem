@@ -1,6 +1,6 @@
 // Finance & Admin: invoices, subscriptions and monthly totals (entities `invoice`, `subscription`, `finance_month`).
 import { J } from '../core.js';
-import { apply, one, read } from '../brain.js';
+import { apply, one, read, setSettings, setting } from '../brain.js';
 
 const { ic, esc, $ } = J;
 const TODAY = new Date('2026-12-09T12:00:00');
@@ -16,7 +16,23 @@ J.fin = {
   subsSoon() { return this.subs.map((s) => ({ name: s.n, price: s.price, days: this.days(s.next) })).filter((s) => s.days <= 7); },
   expense() { return this.invoices.reduce((a, i) => a + i.amt, 0); },
 };
-const FN = { tab: 'inv', filter: 'all' };
+const FN = { tab: 'inv', filter: 'all', list: true };
+// M21 (CONTRACTS §20): a new Finance area shows a checklist instead of zero KPIs; each step ticks itself.
+const finSteps = () => [
+  ['Capture receipts automatically', 'Connect Gmail or Outlook so invoices arrive by themselves.', (J.S.sources || []).some((x) => x === 'gmail' || x === 'outlook'), 'data-go="settings" data-tab="sources"', 'Connect'],
+  ['Add your first receipt', 'A PDF or photo with amount and date.', J.fin.invoices.length > 0, 'data-dlg="invoice"', 'Add'],
+  ['Import a bank statement', 'A CSV from your bank; nothing is sent anywhere.', read('finance_month').some((m) => m.income > 0 || m.expense > 0), 'data-dlg="fimport"', 'Import'],
+  ['Enter your subscriptions', 'Each renewal gets a reminder a week ahead.', J.fin.subs.length > 0, 'data-dlg="sub"', 'Add'],
+  ['Check the tax categories', 'Which costs the export marks as tax-deductible.', !!setting('finTaxSeen'), 'data-act="fn-tax"', 'Open'],
+];
+function finChecklist() {
+  const steps = finSteps(), done = steps.filter((x) => x[2]).length;
+  if (done === steps.length) return '';
+  return `<div class="card" data-start="finance" style="margin-bottom:14px"><div class="card-h"><h3>${ic('check', 15)}Get started with Finance</h3><span class="tiny muted">${done} of ${steps.length} done</span><button class="btn xs" data-act="fn-list" aria-expanded="${FN.list}">${FN.list ? 'Hide' : 'Show'}</button></div>
+    ${FN.list ? `<div class="col" style="gap:8px">${steps.map(([t, sub, ok, attrs, cta]) => `<div class="row" data-step="${ok ? 'done' : 'open'}"><span class="chk${ok ? ' on' : ''}" aria-hidden="true">${ic('check', 12, 2.4)}</span><span class="sp"><b style="font-size:13px">${t}</b><span class="tiny muted" style="display:block">${sub}</span></span>${ok ? '' : `<button class="btn xs" ${attrs}>${cta}</button>`}</div>`).join('')}</div>` : ''}</div>`;
+}
+J.act['fn-list'] = () => { FN.list = !FN.list; J.refresh(); };
+J.act['fn-tax'] = () => { setSettings({ finTaxSeen: true }); J.dialog('fexport'); };
 J.page('finance', {
   title: 'Finance & Admin', icon: 'wallet', sub: 'Invoices, receipts, subscriptions and monthly totals · local-first, no bank login',
   badge: () => { const n = J.fin.invoices.filter((i) => i.status === 'review').length; return n ? { v: n, hot: true } : null; },
@@ -26,16 +42,18 @@ J.page('finance', {
     const F = J.fin, exp = F.expense(), tax = F.invoices.filter((i) => i.tax).reduce((a, i) => a + i.amt, 0), burn = F.subs.reduce((a, s) => a + F.monthly(s), 0);
     J.setCtx({ activeView: 'finance', tab: FN.tab, selection: null, needsReview: F.invoices.filter((i) => i.status === 'review').map((i) => i.vendor) });
     const kpis = `<div class="grid g5" style="margin-bottom:14px">${[['Income · Dec', J.eur(F.income), J.fin.income ? 'Recorded income' : 'No income recorded'], ['Expenses · Dec', J.eur(exp), `${F.invoices.length} documents`], ['Net', J.eur(F.income - exp), 'so far this month'], ['Tax-deductible', J.eur(tax), 'flagged documents'], ['Subscriptions', J.eur(burn) + ' /mo', `${J.eur(burn * 12)} per year`]].map(([a, b, c]) => `<div class="kpi"><span class="lbl">${a}</span><div class="v" style="font-size:19px">${b}</div><span class="d">${c} <span class="det">${ic('check', 9, 2.6)}code</span></span></div>`).join('')}</div>`;
-    if (FN.tab === 'subs') return kpis + `<div class="card"><div class="card-h"><h3>${ic('repeat', 15)}Recurring subscriptions</h3><button class="btn xs" data-dlg="sub">${ic('plus', 11)}Subscription</button></div><table class="tbl"><tr><th>Service</th><th class="num">Price</th><th>Cycle</th><th class="num">Per month</th><th>Next renewal</th><th></th></tr>${F.subs.map((s, i) => { const d = F.days(s.next); return `<tr><td><b>${esc(s.n)}</b></td><td class="num mono">${J.eur(s.price)}</td><td class="sub">${s.cyc === 'yr' ? 'yearly' : 'monthly'}</td><td class="num mono">${J.eur(F.monthly(s))}</td><td>${s.next.split('-').reverse().join('.')} ${d <= 7 ? `<span class="pill r">in ${d} days</span>` : `<span class="tiny muted">in ${d} days</span>`}</td><td class="num"><button class="btn xs" data-act="sub-rem" data-i="${i}">${ic('bell', 11)}Remind</button></td></tr>`; }).join('')}<tr><td colspan="3"><b>Total burn</b></td><td class="num mono"><b>${J.eur(burn)}</b></td><td colspan="2" class="sub">${J.eur(burn * 12)} per year</td></tr></table><div class="tiny muted" style="margin-top:10px">${ic('bell', 11)} Renewals within 7 days trigger a notification and a Calendar reminder (Automation “Renewal reminder”).</div></div>`;
+    const steps = finSteps(), checklist = finChecklist();
+    if (!steps[1][2] && !steps[2][2]) return checklist; // no receipt and no statement yet: no zero KPIs, no empty table
+    if (FN.tab === 'subs') return checklist + kpis + `<div class="card"><div class="card-h"><h3>${ic('repeat', 15)}Recurring subscriptions</h3><button class="btn xs" data-dlg="sub">${ic('plus', 11)}Subscription</button></div><table class="tbl"><tr><th>Service</th><th class="num">Price</th><th>Cycle</th><th class="num">Per month</th><th>Next renewal</th><th></th></tr>${F.subs.map((s, i) => { const d = F.days(s.next); return `<tr><td><b>${esc(s.n)}</b></td><td class="num mono">${J.eur(s.price)}</td><td class="sub">${s.cyc === 'yr' ? 'yearly' : 'monthly'}</td><td class="num mono">${J.eur(F.monthly(s))}</td><td>${s.next.split('-').reverse().join('.')} ${d <= 7 ? `<span class="pill r">in ${d} days</span>` : `<span class="tiny muted">in ${d} days</span>`}</td><td class="num"><button class="btn xs" data-act="sub-rem" data-i="${i}">${ic('bell', 11)}Remind</button></td></tr>`; }).join('')}<tr><td colspan="3"><b>Total burn</b></td><td class="num mono"><b>${J.eur(burn)}</b></td><td colspan="2" class="sub">${J.eur(burn * 12)} per year</td></tr></table><div class="tiny muted" style="margin-top:10px">${ic('bell', 11)} Renewals within 7 days trigger a notification and a Calendar reminder (Automation “Renewal reminder”).</div></div>`;
     if (FN.tab === 'month') {
       const ms = [...F.months, ['Dec', F.income, exp]], mx = Math.max(1, ...ms.flatMap((m) => [m[1], m[2]])), w = 620, h = 180, bw = w / ms.length;
       const cats = {}; F.invoices.forEach((i) => { cats[i.cat] = (cats[i.cat] || 0) + i.amt; });
-      return kpis + `<div class="grid g3"><div class="card span2"><div class="card-h"><h3>${ic('activity', 15)}Income vs expenses · 6 months</h3><div class="legend"><span><i style="background:var(--green)"></i>Income</span><span><i style="background:var(--accent)"></i>Expenses</span></div></div>
+      return checklist + kpis + `<div class="grid g3"><div class="card span2"><div class="card-h"><h3>${ic('activity', 15)}Income vs expenses · 6 months</h3><div class="legend"><span><i style="background:var(--green)"></i>Income</span><span><i style="background:var(--accent)"></i>Expenses</span></div></div>
         <svg viewBox="0 0 ${w} ${h + 20}" style="width:100%;height:auto">${ms.map(([m, inc, ex], i) => `<rect x="${i * bw + 14}" y="${h - inc / mx * h}" width="${bw / 2 - 16}" height="${inc / mx * h}" rx="4" fill="var(--green)" opacity=".8"/><rect x="${i * bw + bw / 2 + 2}" y="${h - ex / mx * h}" width="${bw / 2 - 16}" height="${ex / mx * h}" rx="4" fill="var(--accent)" opacity=".85"/><text x="${i * bw + bw / 2}" y="${h + 15}" text-anchor="middle" font-size="11" fill="var(--muted)">${m}</text>`).join('')}</svg></div>
         <div class="card"><div class="card-h"><h3>${ic('grid', 15)}December by category</h3></div>${Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([c, v]) => `<div style="margin-bottom:9px"><div class="row small"><span class="sp">${esc(c)}</span><b class="mono">${J.eur(v)}</b></div><div class="bar" style="margin-top:4px"><i style="width:${v / exp * 100}%"></i></div></div>`).join('')}</div></div>`;
     }
     const rows = F.invoices.filter((i) => FN.filter === 'all' || i.status === FN.filter);
-    return kpis + `<div class="card"><div class="card-h"><h3>${ic('receipt', 15)}Invoices & receipts</h3><div class="seg sm">${[['all', 'All'], ['review', 'Needs review'], ['filed', 'Filed']].map(([k, l]) => `<button class="${FN.filter === k ? 'on' : ''}" data-act="fn-filter" data-v="${k}">${l}</button>`).join('')}</div></div>
+    return checklist + kpis + `<div class="card"><div class="card-h"><h3>${ic('receipt', 15)}Invoices & receipts</h3><div class="seg sm">${[['all', 'All'], ['review', 'Needs review'], ['filed', 'Filed']].map(([k, l]) => `<button class="${FN.filter === k ? 'on' : ''}" data-act="fn-filter" data-v="${k}">${l}</button>`).join('')}</div></div>
       <table class="tbl"><tr><th>Vendor</th><th>From</th><th class="num">Amount</th><th>Date</th><th>Due</th><th>Category</th><th>Tax</th><th>Status</th><th></th></tr>${rows.map((i) => `<tr data-row="${i.id}"><td><b>${esc(i.vendor)}</b></td><td>${i.src === 'manual' ? '<span class="pill">manual</span>' : `<span class="row" style="gap:5px">${J.tile(i.src, 16)}<span class="tiny muted">auto</span></span>`}</td><td class="num mono">${J.eur(i.amt)}</td><td class="sub">${i.date}</td><td class="sub">${i.due}</td><td>${esc(i.cat)}</td><td>${i.tax ? `<span class="grn">${ic('check', 13, 2.4)}</span>` : '<span class="muted">–</span>'}</td><td>${i.status === 'review' ? '<span class="pill y">Needs review</span>' : '<span class="pill g">Filed</span>'}</td><td class="num">${i.status === 'review' ? `<button class="btn xs a" data-act="fn-file" data-i="${i.id}">Approve & File</button>` : `<button class="btn xs ghost" data-act="fn-view" data-i="${i.id}">View</button>`}</td></tr>`).join('')}</table>
       <div class="tiny muted" style="margin-top:10px">${ic('inbox', 11)} Auto-captured by keyword rules (Rechnung, Invoice, Beleg) from Gmail and Outlook. Filing saves the PDF to <span class="mono">Admin & Finanzen/sources/2026-12/</span>.</div></div>`;
   },

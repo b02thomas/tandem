@@ -28,7 +28,21 @@ const live = () => J.cards.filter((c) => c.status === 'open' && (R.filter === 'a
 const cur = () => { const l = live(); if (R.i >= l.length) R.i = Math.max(0, l.length - 1); return l[R.i]; };
 
 /* ---------- card parts ---------- */
-const kindLbl = { email: 'Email', reply: 'Reply', 'shift+reply': 'Calendar + reply', file: 'Filing', shift: 'Calendar change', automation: 'New automation', folder_migration: 'Folders', wearable_reconnect: 'Reconnect' };
+const kindLbl = { email: 'Email', reply: 'Reply', 'shift+reply': 'Calendar + reply', file: 'Filing', shift: 'Calendar change', automation: 'New automation', folder_migration: 'Folders', wearable_reconnect: 'Reconnect',
+  workout_plan: 'Week plan', plan_adjust: 'Lighter session', subscription_add: 'Subscription', scope_grant: 'Agent access', harness_install: 'Install CLI' };
+// §22: each card kind with its own body; a kind without one shows its fields as before.
+const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const blk = (icon, title, sub, body) => `<div class="ac-blk"><div class="ac-bh">${ic(icon, 14)}<b>${esc(title)}</b><span class="tiny muted">${esc(sub)}</span></div>${body}</div>`;
+const fieldList = (pairs) => `<div class="ac-fields">${pairs.map(([k, v]) => `<span class="muted">${esc(k)}</span><b>${esc(v)}</b>`).join('')}</div>`;
+const BLOCKS = {
+  // The week as a day strip; each session's weekday can be changed (onto a used day the two swap).
+  workout_plan: (c) => { const days = c.fields.days || []; return blk('dumbbell', `${days.length} sessions`, c.fields.personalised === false ? 'Template, not personalised' : 'Planned by the fitness coach', `<div class="col" style="gap:6px;margin-top:6px" data-plan="${esc(c.id)}">${days.map((d, i) => `<div class="row" style="gap:8px"><select data-in="ac-plan-day" data-c="${esc(c.id)}" data-i="${i}" aria-label="Day for ${esc(d.title)}">${WD.map((w, k) => `<option value="${k}"${k === d.day ? ' selected' : ''}>${w}</option>`).join('')}</select><b class="sp" style="font-size:13px">${esc(d.title)}</b><span class="tiny muted">${esc(d.sport)} · ${esc(d.dur)} min</span></div>`).join('')}</div>`); },
+  shift: (c) => (c.fields?.events ? blk('calendar', `${c.fields.events.length} calendar blocks`, 'added when you send', `<div class="ac-fields">${c.fields.events.map((e) => `<span class="muted">${esc(WD[e.day] || e.date)}</span><b>${esc(e.title)} · ${esc(e.dur)} min</b>`).join('')}</div>`) : ''),
+  plan_adjust: (c) => blk('heart', 'Today', c.fields.reason || '', fieldList([['Planned', c.fields.from || '–'], ['Lighter', c.fields.to || '–']])),
+  subscription_add: (c) => blk('receipt', c.fields.name || 'Subscription', 'detected in a receipt or mail', fieldList([['Price', c.fields.price ?? '–'], ['Cycle', c.fields.cycle || '–'], ['Next renewal', c.fields.next || '–']])),
+  scope_grant: (c) => blk('shield', 'Read access', 'for this agent only', fieldList([['File', shortPath(c.fields.path)], ['Access', c.fields.access || 'read']])),
+  harness_install: (c) => blk('download', c.fields.harness || 'CLI', 'runs the install command after you send', `<div class="ac-body mono" style="font-size:11.5px">${esc(c.fields.install || '')}</div>`),
+};
 function draftBlock(c) {
   if (!c.draft) return '';
   const edited = c.edited != null && c.edited !== c.draft, updated = c.updated;
@@ -43,7 +57,7 @@ function draftBlock(c) {
 }
 const changeBlock = (c) => c.change ? `<div class="ac-blk"><div class="ac-bh">${ic('calendar', 14)}<b>${esc(c.change.what)}</b><span class="sp"></span><span class="ac-tag">Change</span></div>
   <div class="ac-diff"><span class="old">${esc(c.change.from)}</span>${ic('arrow', 14)}<span class="new">${esc(c.change.to)}</span></div><div class="tiny muted">${esc(c.change.note)}</div></div>` : '';
-const fileBlock = (c) => c.fields && c.kind !== 'folder_migration' ? `<div class="ac-blk"><div class="ac-bh">${ic('receipt', 14)}<b>Invoice</b><span class="tiny muted">${esc(c.invoice || 'Extracted details')}</span><span class="sp"></span><span class="ac-tag">Extracted</span></div>
+const fileBlock = (c) => c.fields && c.kind !== 'folder_migration' && !BLOCKS[c.kind] ? `<div class="ac-blk"><div class="ac-bh">${ic('receipt', 14)}<b>Invoice</b><span class="tiny muted">${esc(c.invoice || 'Extracted details')}</span><span class="sp"></span><span class="ac-tag">Extracted</span></div>
   <div class="ac-fields">${(Array.isArray(c.fields) ? c.fields : Object.entries(c.fields)).map(([k, v]) => `<span class="muted">${esc(k)}</span><b>${esc(v)}</b>`).join('')}</div></div>` : '';
 const ruleBlock = (c) => c.rule ? `<div class="ac-blk"><div class="ac-bh">${ic('zap', 14)}<b>Automation</b><span class="sp"></span><span class="ac-tag">Suggestion</span></div>
   <div class="ac-fields"><span class="muted">When</span><b>${esc(c.rule.when)}</b><span class="muted">Then</span><b>${esc(c.rule.then)}</b><span class="muted">Sandbox</span><b class="mono" style="font-size:11.5px">${esc(c.rule.scope)}</b></div></div>` : '';
@@ -69,7 +83,7 @@ function cardHtml(c, cls = '') {
       <span class="pill">${kindLbl[c.kind] || 'Action'}</span><button class="ib" data-act="ac-snooze" data-c="${esc(c.id)}" title="Snooze">${ic('clock', 16)}</button></header>
     <div class="ac-why">${J.avatar(J.agents[0], 26)}<p>${esc(c.why)}</p></div>
     ${o ? `<div class="ac-blk ac-orig ${R.open[c.id] ? 'open' : ''}"><div class="ac-bh"><b>${esc(o.from)}</b><span class="tiny muted">${esc(o.meta)}</span><span class="sp"></span><button class="ac-link" data-act="ac-expand" data-c="${esc(c.id)}">${R.open[c.id] ? 'Collapse' : 'Expand'}</button></div><div class="ac-body">${esc(o.text)}</div></div>` : ''}
-    ${changeBlock(c)}${fileBlock(c)}${ruleBlock(c)}${migrationBlock(c)}${draftBlock(c)}
+    ${changeBlock(c)}${fileBlock(c)}${c.fields && BLOCKS[c.kind] ? BLOCKS[c.kind](c) : ''}${ruleBlock(c)}${migrationBlock(c)}${draftBlock(c)}
     <footer class="ac-f">
       <button class="ac-x" data-act="ac-dismiss" data-c="${esc(c.id)}" title="Dismiss (⌫)">${ic('x', 16)}</button>
       ${c.draft ? `<button class="btn ac-edit ${R.edit === c.id ? 'on' : ''}" data-act="ac-edit" data-c="${esc(c.id)}" title="Edit (E)">${ic('pencil', 14)}${R.edit === c.id ? 'Done' : 'Edit'}</button>` : ''}
@@ -150,14 +164,21 @@ function undoBar(c, label, kind) {
   p.t = setTimeout(p.close, UNDO_MS);
 }
 function leave(c, dir, then) { const el = [...document.querySelectorAll('.acard')].find((item) => item.dataset.card === c.id); const ms = el && J.acLeave ? J.acLeave(el, dir, c) : 0; if (el && !ms) el.classList.add(dir); setTimeout(then, ms || 280); }
+J.inp['ac-plan-day'] = (el) => {
+  const c = card(el.dataset.c), days = c.fields.days.map((d) => ({ ...d })), i = +el.dataset.i, to = +el.value, other = days.find((d) => d.day === to);
+  if (other) other.day = days[i].day;
+  days[i].day = to;
+  edit(c.id, { fields: { ...c.fields, days: days.sort((a, b) => a.day - b.day) } });
+  J.refresh();
+};
 J.act['ac-send'] = (el) => {
   const c = card(el.dataset.c); if (!c || c.status !== 'open') return;
   leave(c, 'out-up', async () => {
     R.edit = null;
     try {
-      await decided(request('cards.decide', { id: c.id, decision: 'send', edits: { draft: c.edited ?? c.draft } }));
+      await decided(request('cards.decide', { id: c.id, decision: 'send', edits: { draft: c.edited ?? c.draft, ...(c.kind === 'workout_plan' ? { days: c.fields.days } : {}) } }));
       J.refresh();
-      undoBar(c, c.kind === 'folder_migration' ? 'Renaming folders' : c.kind === 'file' ? 'Filing the invoice' : c.kind === 'automation' ? 'Turning on the automation' : c.kind === 'shift' ? 'Updating the calendar' : `Reply to ${c.to}`, 'send');
+      undoBar(c, c.kind === 'folder_migration' ? 'Renaming folders' : c.kind === 'file' ? 'Filing the invoice' : c.kind === 'automation' ? 'Turning on the automation' : c.kind === 'shift' ? 'Updating the calendar' : c.kind === 'workout_plan' ? 'Planning your week' : `Reply to ${c.to}`, 'send');
     } catch (e) { await refresh('card').catch(() => {}); J.refresh(); actionError('Send was not started', e); }
   });
 };

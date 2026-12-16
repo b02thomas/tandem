@@ -5,6 +5,7 @@ import { DATA, SETTINGS } from './fake-data.js';
 import { modelsHandlers } from './fake-models.js';
 import { automationHandlers } from './fake-automations.js';
 import { wearablesHandlers } from './fake-wearables.js';
+import { fitnessHandlers } from './fake-fitness.js';
 
 const SETTINGS_KEY = 'tandem_fake_settings';
 const clone = (v) => (v === undefined ? v : structuredClone(v));
@@ -28,8 +29,12 @@ const HARNESS_MODELS = {
   deepagents: [['gemini:gemini-3-flash', 'Gemini 3 Flash'], ['openai:gpt-5', 'GPT-5'], ['ollama:qwen3:8b', 'Qwen3 8B · local']],
 };
 
-export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, undo = 5000 } = {}) {
+// `?fresh=1` in the page URL starts the fake as a new install (no user data, only the main agent), for the first-run
+// screens, their screenshots and the design probe (§20).
+const FRESH = typeof location !== 'undefined' && new URLSearchParams(location.search).has('fresh');
+export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, undo = 5000, fresh = FRESH } = {}) {
   const db = clone(DATA);
+  if (fresh) for (const k of Object.keys(db)) if (Array.isArray(db[k])) db[k] = k === 'agent' ? db[k].filter((a) => a.id === 'main') : [];
   const listeners = new Map();
   let saved = {};
   try { saved = JSON.parse(storage?.getItem(SETTINGS_KEY) || '{}'); } catch { saved = {}; }
@@ -72,6 +77,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     return row;
   }
 
+  const fitness = fitnessHandlers({ table, insert: (...a) => insert(...a), changed, fail });
   const handlers = {
     'agents.list': () => ({ agents: table('agent') }),
     'store.read': ({ entity }) => table(entity),
@@ -268,6 +274,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       const c = card(id, ['open']);
       if (decision === 'dismiss') return setCard(c, { status: 'dismissed' });
       if (decision !== 'send') fail('bad_args', `Unknown decision ${decision}`);
+      if (edits?.days) c.fields = { ...c.fields, days: edits.days }; // the week plan's edited days (§20)
       pending.set(id, setTimeout(() => finish(id), undo));
       return setCard(c, { status: 'pending', sent_draft: edits?.draft ?? draft ?? c.draft ?? null });
     },
@@ -292,6 +299,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       models: () => handlers['models.list'](),
       defaultModel: async () => { const chat = (await handlers['models.roles']())?.chat; return (await handlers['models.list']()).includes(chat) ? chat : null; } }),
     ...wearablesHandlers({ table, insert, changed, fail, uid }),
+    ...fitness.handlers,
   };
 
   const pending = new Map(); // card id -> undo timer
@@ -318,6 +326,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     if (c.thread && c.change) update('thread', c.thread, { cal: null });
     if (c.invoice) update('invoice', c.invoice, { status: 'filed' });
     if (c.suggestion) update('automation_suggestion', c.suggestion, { gone: true });
+    fitness.finish(c);
     const styleNote = edited ? `${c.sent_draft.length < c.draft.length ? 'Shorter replies' : 'More detail'} for ${c.to}` : undefined;
     setCard(c, { status: 'done', ...(styleNote ? { styleNote } : {}) }, 'agent');
   }

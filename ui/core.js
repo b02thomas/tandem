@@ -130,7 +130,9 @@ J.APPS = {
   dropbox: { name: 'Dropbox', bg: '#0061FF', fg: '#fff', g: 'D', cat: 'Files' },
   drive: { name: 'Google Drive', bg: '#FFFFFF', fg: '#188038', g: '▲', cat: 'Files' },
 };
-J.tile = (id, s = 18) => { const a = J.APPS[id] || { bg: '#333', fg: '#fff', g: '?' }; return `<span class="tile" style="width:${s}px;height:${s}px;background:${a.bg};color:${a.fg};font-size:${Math.round(s * (a.g.length > 1 ? .42 : .56))}px;border-radius:${Math.round(s * .27)}px">${a.g}</span>`; };
+// Cards Tandem prepares itself (folders, week plan, agent access) carry the app id `tandem`, which is no connected app.
+const OWN_TILES = { tandem: { bg: 'var(--accent)', fg: '#fff', g: 'T' } };
+J.tile = (id, s = 18) => { const a = J.APPS[id] || OWN_TILES[id] || { bg: '#333', fg: '#fff', g: '?' }; return `<span class="tile" style="width:${s}px;height:${s}px;background:${a.bg};color:${a.fg};font-size:${Math.round(s * (a.g.length > 1 ? .42 : .56))}px;border-radius:${Math.round(s * .27)}px">${a.g}</span>`; };
 
 /* ---------- presence + popover ---------- */
 const PRES = { active: ['Active', 'g', 'All notifications'], focus: ['Focus', 'y', 'Only Priority banners'], away: ['Away', 'm', 'Tandem answers “back later” on WhatsApp'], dnd: ['Do not disturb', 'r', 'No banners until 07:00'] };

@@ -26,7 +26,7 @@ test('Health shows the stored night and lets the better source win', async ({ pa
   expect(errs).toEqual([]);
 });
 
-test('Health without any day shows the empty state', async ({ page }) => {
+test('Health without any day or weight shows the start (M21: three ways in)', async ({ page }) => {
   const errs = watchErrors(page);
   await page.goto('/?page=health');
   await expect(page.locator(`[data-kpis="${today()}"]`)).toBeVisible(); // the data is loaded before it is deleted
@@ -36,7 +36,8 @@ test('Health without any day shows the empty state', async ({ page }) => {
     const { J } = await import('/core.js');
     J.go('health');
   });
-  await expect(page.locator('[data-empty="health-daily"]')).toContainText('No sleep or recovery data yet');
+  await expect(page.locator('[data-start="health"]')).toContainText('Connect a watch');
+  await expect(page.locator('[data-empty="health-daily"]')).toHaveCount(0);
   expect(errs).toEqual([]);
 });
 

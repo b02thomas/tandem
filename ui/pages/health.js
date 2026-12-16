@@ -1,7 +1,7 @@
 // Health & Sleep: nights and vitals per day (entity `health_daily`, M20), today's habits (entity `health`),
 // supplements and recovery guardrails.
 import { J } from '../core.js';
-import { apply, one, read } from '../brain.js';
+import { apply, one, read, setSettings, setting } from '../brain.js';
 
 const { ic, esc } = J;
 
@@ -50,9 +50,24 @@ const manualDay = async (data) => {
   else await apply({ entity: 'health_daily', op: 'insert', data: { id, date: localDate(new Date()), source: 'manual', ...data, synced_at: now } });
   J.refresh();
 };
-const bars = (vals, labels, max, target, col) => { const w = 460, h = 130, bw = w / vals.length; return `<svg viewBox="0 0 ${w} ${h + 18}" style="width:100%;height:auto">${vals.map((v, i) => `<rect x="${i * bw + 8}" y="${h - v / max * h}" width="${bw - 16}" height="${v / max * h}" rx="4" fill="${v < 6.5 ? 'var(--amber)' : col}" opacity="${i === vals.length - 1 ? 1 : .7}"/><text x="${i * bw + bw / 2}" y="${h + 14}" text-anchor="middle" font-size="10" fill="var(--muted)">${labels[i]}</text><text x="${i * bw + bw / 2}" y="${h - v / max * h - 5}" text-anchor="middle" font-size="9.5" fill="var(--sub)">${J.num(v, 1)}</text>`).join('')}<line x1="0" x2="${w}" y1="${h - target / max * h}" y2="${h - target / max * h}" stroke="var(--green)" stroke-dasharray="4 4"/></svg>`; };
+const bars = (vals, labels, max, target, col) => { const w = 460, h = 130, bw = w / vals.length; return `<svg viewBox="0 0 ${w} ${h + 18}" style="width:100%;height:auto">${vals.map((v, i) => `<rect x="${i * bw + 8}" y="${h - v / max * h}" width="${bw - 16}" height="${v / max * h}" rx="4" fill="${v < target - 1 ? 'var(--amber)' : col}" opacity="${i === vals.length - 1 ? 1 : .7}"/><text x="${i * bw + bw / 2}" y="${h + 14}" text-anchor="middle" font-size="10" fill="var(--muted)">${labels[i]}</text><text x="${i * bw + bw / 2}" y="${h - v / max * h - 5}" text-anchor="middle" font-size="9.5" fill="var(--sub)">${J.num(v, 1)}</text>`).join('')}<line x1="0" x2="${w}" y1="${h - target / max * h}" y2="${h - target / max * h}" stroke="var(--green)" stroke-dasharray="4 4"/></svg>`; };
 const line = (vals) => { const w = 460, h = 120, mn = Math.min(...vals) - .2, mx = Math.max(...vals) + .2; const pts = vals.map((v, i) => [i / (vals.length - 1) * (w - 20) + 10, h - (v - mn) / (mx - mn) * (h - 16) - 8]); return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto"><polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="var(--accent)" stroke-width="2"/>${pts.map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${i === pts.length - 1 ? 4 : 2.5}" fill="var(--accent)"/>`).join('')}<text x="${pts[0][0]}" y="${h - 1}" font-size="9.5" fill="var(--muted)">${vals.length} entries ago</text><text x="${w - 10}" y="${h - 1}" text-anchor="end" font-size="9.5" fill="var(--muted)">today</text></svg>`; };
-const bedPlot = (vals, labels) => { const w = 460, h = 110, lo = 22.5, hi = 25.5, y = (v) => (v - lo) / (hi - lo) * h; return `<svg viewBox="0 0 ${w} ${h + 18}" style="width:100%;height:auto"><rect x="0" y="${y(22.75)}" width="${w}" height="${y(23.75) - y(22.75)}" fill="var(--green)" opacity=".12"/><text x="4" y="${y(22.75) + 11}" font-size="9.5" fill="var(--green)">target 23:15 ± 30 min</text>${vals.map((v, i) => { const x = i / (vals.length - 1) * (w - 40) + 20, ok = v >= 22.75 && v <= 23.75; return `<circle cx="${x}" cy="${y(v)}" r="6" fill="${ok ? 'var(--green)' : 'var(--amber)'}"/><text x="${x}" y="${h + 14}" text-anchor="middle" font-size="10" fill="var(--muted)">${labels[i]}</text>`; }).join('')}</svg>`; };
+// The target bedtime (setting `bedtime`, ± 30 min) as an hour after noon: 23:15 → 23.25, 00:30 → 24.5.
+const bedTarget = () => { const [hh, mm] = String(setting('bedtime') || '23:15').split(':').map(Number); const h = hh + (mm || 0) / 60; return h < 12 ? h + 24 : h; };
+const inWindow = (v) => Math.abs(v - bedTarget()) <= 0.5;
+const bedPlot = (vals, labels) => { const t = bedTarget(), w = 460, h = 110, lo = t - 1.75, hi = t + 1.25, y = (v) => (v - lo) / (hi - lo) * h; return `<svg viewBox="0 0 ${w} ${h + 18}" style="width:100%;height:auto"><rect x="0" y="${y(t - 0.5)}" width="${w}" height="${y(t + 0.5) - y(t - 0.5)}" fill="var(--green)" opacity=".12"/><text x="4" y="${y(t - 0.5) + 11}" font-size="9.5" fill="var(--green)">target ${esc(setting('bedtime'))} ± 30 min</text>${vals.map((v, i) => { const x = i / (vals.length - 1) * (w - 40) + 20, ok = inWindow(v); return `<circle cx="${x}" cy="${y(v)}" r="6" fill="${ok ? 'var(--green)' : 'var(--amber)'}"/><text x="${x}" y="${h + 14}" text-anchor="middle" font-size="10" fill="var(--muted)">${labels[i]}</text>`; }).join('')}</svg>`; };
+// M21 (CONTRACTS §20): a new Health area starts with three ways in and the sleep targets the charts use.
+const tileBtn = (icon, title, sub, attrs) => `<button class="card" style="text-align:left;cursor:pointer" ${attrs}><div class="row" style="margin-bottom:6px">${ic(icon, 16)}<b style="font-size:13px">${title}</b></div><div class="small sub">${sub}</div></button>`;
+const healthStart = () => `<div class="grid g3" data-start="health" style="margin-bottom:12px">
+    ${tileBtn('activity', 'Connect a watch', 'Garmin, WHOOP or Strava sync sleep, HRV, resting heart rate and steps.', 'data-go="apps"')}
+    ${tileBtn('upload', 'Import a file', 'A CSV or JSON export from your watch or another app.', 'data-dlg="himport"')}
+    ${tileBtn('pencil', 'Enter by hand', 'Weight, sleep and water, one entry at a time.', 'data-dlg="weight"')}</div>
+  <div class="card"><div class="card-h"><h3>${ic('moon', 15)}Sleep targets</h3><span class="tiny muted">used by the sleep and bedtime charts</span></div>
+    <div class="row" style="gap:12px;flex-wrap:wrap"><label class="fld"><span class="lbl">Sleep goal (hours)</span><input type="number" step="0.5" min="4" max="12" data-in="h-sleep-goal" value="${esc(String(setting('sleepGoalH')))}"></label>
+    <label class="fld"><span class="lbl">Target bedtime</span><input type="time" data-in="h-bedtime" value="${esc(setting('bedtime'))}"></label>
+    <button class="btn sm" data-dlg="hsleep">${ic('moon', 12)}Log last night</button></div></div>`;
+J.inp['h-sleep-goal'] = (el) => { const v = +el.value; if (v >= 4 && v <= 12) setSettings({ sleepGoalH: v }); };
+J.inp['h-bedtime'] = (el) => { if (/^\d{2}:\d{2}$/.test(el.value)) setSettings({ bedtime: el.value }); };
 J.page('health', {
   title: 'Health & Sleep', icon: 'heart',
   sub: () => { const L = J.daily.last; return L ? `${SOURCE_NAME[L.source] || L.source} · synced ${clock(L.synced_at) || '—'} · stored locally` : 'No watch connected · manual entry and file import'; },
@@ -62,11 +77,11 @@ J.page('health', {
   render() {
     const D = J.daily, H = J.health, L = D.last;
     const noNights = `<div class="card" data-empty="health-daily" style="margin-bottom:12px"><div class="row">${ic('moon', 16)}<b class="sp" style="font-size:13px">No sleep or recovery data yet</b><button class="btn sm a" data-go="apps">Connect Garmin or WHOOP</button><button class="btn sm" data-dlg="himport">${ic('upload', 12)}Import a file</button></div><div class="small sub" style="margin-top:6px">Nights, HRV, resting heart rate and readiness appear here after the first sync or import.</div></div>`;
-    if (!D.days.length && !H.weight) return `${noNights}<div class="card"><h3>Health log</h3><p class="small sub">No measurements yet</p><button class="btn p" data-dlg="weight">Log weight</button></div>`;
+    if (!D.days.length && !H.weight) return healthStart();
     const man = H.watch === false || !L;
     J.setCtx({ activeView: 'health', selection: null, readiness: L?.readiness ?? null, sleepH: L?.sleep_min != null ? +(L.sleep_min / 60).toFixed(1) : null, weight7d: H.weight?.length ? +H.avg7().toFixed(1) : null });
     const beds = D.days.map((d) => bedHour(d.bed_at)).filter((v) => v != null);
-    const streak = (() => { let s = 0; for (let i = beds.length - 1; i >= 0 && beds[i] >= 22.75 && beds[i] <= 23.75; i--) s++; return s; })();
+    const streak = (() => { let s = 0; for (let i = beds.length - 1; i >= 0 && inWindow(beds[i]); i--) s++; return s; })();
     const stages = L ? STAGES.map(([n, k, c]) => [n, L[k] || 0, c]).filter(([, m]) => m > 0) : [];
     const tot = stages.reduce((a, st) => a + st[1], 0);
     const sleepNights = D.days.filter((d) => d.sleep_min != null);
@@ -77,9 +92,9 @@ J.page('health', {
     ${sleepNights.length ? `<div class="grid g2" style="margin-bottom:12px">
       <div class="card"><div class="card-h"><h3>${ic('moon', 15)}Sleep · last ${sleepNights.length === 1 ? 'night' : `${sleepNights.length} nights`}</h3><span class="tiny muted">${clock(L?.bed_at) && clock(L?.wake_at) ? `last night ${clock(L.bed_at)} – ${clock(L.wake_at)}` : ''}</span></div>
         ${tot ? `<div class="stage-bar">${stages.map(([n, m, c]) => `<div style="width:${m / tot * 100}%;background:${c}" title="${n} ${J.mins(m)}">${m / tot > .12 ? `${n} ${J.mins(m)}` : ''}</div>`).join('')}</div>` : ''}
-        <div style="margin-top:12px">${bars(sleepNights.map((d) => d.sleep_min / 60), sleepNights.map((d) => dayLbl(d.date)), 9, 7.5, 'var(--indigo)')}</div><div class="legend"><span><i style="background:var(--green);height:2px"></i>target 7.5 h</span><span><i style="background:var(--amber)"></i>under 6.5 h</span></div></div>
+        <div style="margin-top:12px">${bars(sleepNights.map((d) => d.sleep_min / 60), sleepNights.map((d) => dayLbl(d.date)), Math.max(9, setting('sleepGoalH') + 1), setting('sleepGoalH'), 'var(--indigo)')}</div><div class="legend"><span><i style="background:var(--green);height:2px"></i>target ${J.num(setting('sleepGoalH'), 1)} h</span><span><i style="background:var(--amber)"></i>under ${J.num(setting('sleepGoalH') - 1, 1)} h</span></div></div>
       <div class="card"><div class="card-h"><h3>${ic('clock', 15)}Sleep consistency</h3><span class="pill g">${streak}-day streak</span></div>${beds.length > 1 ? bedPlot(beds, D.days.filter((d) => bedHour(d.bed_at) != null).map((d) => dayLbl(d.date))) : '<div class="small sub">Bedtimes appear after two nights.</div>'}
-        <div class="small sub" style="margin-top:6px">Bedtime target 23:15 ± 30 min. Amber nights are outside the window.</div></div>
+        <div class="small sub" style="margin-top:6px">Bedtime target ${esc(setting('bedtime'))} ± 30 min. Amber nights are outside the window.</div></div>
     </div>` : noNights}
     ${H.weight?.length ? `<div class="grid g2" style="margin-bottom:12px">
       <div class="card"><div class="card-h"><h3>${ic('scale', 15)}Body weight</h3><button class="btn xs" data-dlg="weight">+ Log</button></div>${line(H.weight)}

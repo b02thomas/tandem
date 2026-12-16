@@ -1,6 +1,6 @@
 // Fitness: workouts, meals, foods, templates, goals and the profile; all numbers are computed in code.
 import { J } from '../core.js';
-import { apply, one, read } from '../brain.js';
+import { apply, one, read, request } from '../brain.js';
 import { DAYS } from './week.js';
 
 const { ic, esc, $ } = J;
@@ -101,9 +101,59 @@ function plansTab() {
   const g = J.fit.goals;
   return `<div class="grid g2"><div class="card"><div class="card-h"><h3>${ic('repeat', 15)}Weekly templates</h3><button class="btn xs" data-dlg="template">${ic('plus', 11)}Save this week</button></div>
     <div class="col">${J.fit.templates.map((t) => `<div class="row" style="padding:11px 12px;border-radius:10px;background:var(--surface);box-shadow:0 0 0 1px var(--line)"><span class="sp"><b style="font-size:13px">${esc(t.name)}</b><span class="tiny muted" style="display:block">${esc(t.d)} · ${esc(t.used)}</span></span><button class="btn xs" data-act="tpl-apply" data-t="${t.id}">Apply to W${week().next}</button></div>`).join('')}</div></div>
-    <div class="card"><div class="card-h"><h3>${ic('target', 15)}Weekly goals</h3><button class="btn xs" data-dlg="goals">${ic('pencil', 11)}Edit</button></div>
+    <div class="card"><div class="card-h"><h3>${ic('target', 15)}Weekly goals</h3><button class="btn xs" data-act="su-open">${ic('repeat', 11)}Set up goals & plan again</button><button class="btn xs" data-dlg="goals">${ic('pencil', 11)}Edit</button></div>
     ${[['Sessions per week', g.sessions], ['Distance', g.km + ' km'], ['Strength volume', J.num(g.vol) + ' kg'], ['Active time', J.mins(g.min)], ['Protein per day', g.protein + ' g'], ['Calories per day', J.num(J.fit.targets().kcal) + ' kcal (from profile)']].map(([a, b]) => `<div class="setrow"><span class="sr-t"><b>${a}</b></span><span class="mono">${b}</span></div>`).join('')}</div></div>`;
 }
+// M21 (CONTRACTS §20): the first-run setup replaces the empty week and reopens from Templates & goals. Goal, days and
+// the profile (calories and protein need it) are required; sports, experience and the watch can be skipped.
+const SU = { on: false, step: 0, goal: null, sports: [], days: [], minutes: 45, level: 'beginner', profile: { sex: 'm', age: '', h: '', weight: '' }, act: 1.55, busy: false };
+const SU_STEPS = ['Goal', 'Sports', 'Training days', 'Experience', 'Profile', 'Watch'];
+const SU_GOALS = [['build', 'Build muscle'], ['endurance', 'Endurance'], ['lose', 'Lose weight'], ['health', 'Stay healthy']];
+const SU_LEVELS = [['beginner', 'Beginner'], ['intermediate', 'Intermediate'], ['advanced', 'Experienced']];
+const SU_ACT = [[1.2, 'Mostly sitting'], [1.375, 'Light'], [1.55, 'Moderate'], [1.725, 'Active'], [1.9, 'Very active']];
+const suNeeds = () => [SU.goal ? '' : 'Choose a goal', '', SU.days.length ? '' : 'Tap at least one training day', '',
+  +SU.profile.age > 0 && +SU.profile.h > 0 && +SU.profile.weight > 0 ? '' : 'Enter age, height and weight', ''][SU.step];
+const suChip = (act, v, label, on) => `<button class="chip${on ? ' on' : ''}" data-act="${act}" data-v="${v}" aria-pressed="${on}">${label}</button>`;
+const suNum = (f, label, unit) => `<label class="fld"><span class="lbl">${label}</span><input type="number" min="1" data-in="su" data-f="${f}" value="${esc(String(SU.profile[f]))}" aria-label="${label} ${unit}"></label>`;
+function setupCard() {
+  const s = SU.step, need = suNeeds();
+  const body = [
+    () => `<div class="chips">${SU_GOALS.map(([k, l]) => suChip('su-goal', k, l, SU.goal === k)).join('')}</div>`,
+    () => `<div class="chips">${Object.entries(SPORTS).map(([k, [n]]) => suChip('su-sport', k, n, SU.sports.includes(k))).join('')}</div>`,
+    () => `<div class="chips">${DAYS.map((d, i) => suChip('su-day', i, d, SU.days.includes(i))).join('')}</div><div class="row" style="margin-top:14px"><span class="small sub sp">Minutes per session</span><div class="seg sm">${[30, 45, 60, 90].map((m) => `<button class="${SU.minutes === m ? 'on' : ''}" data-act="su-min" data-v="${m}">${m}</button>`).join('')}</div></div>`,
+    () => `<div class="chips">${SU_LEVELS.map(([k, l]) => suChip('su-level', k, l, SU.level === k)).join('')}</div>`,
+    () => `<div class="row" style="gap:10px;flex-wrap:wrap"><div class="seg sm">${[['m', 'Male'], ['f', 'Female']].map(([k, l]) => `<button class="${SU.profile.sex === k ? 'on' : ''}" data-act="su-sex" data-v="${k}">${l}</button>`).join('')}</div>${suNum('age', 'Age', 'years')}${suNum('h', 'Height cm', 'cm')}${suNum('weight', 'Weight kg', 'kg')}</div><div class="lbl" style="margin:12px 0 6px">Everyday activity</div><div class="chips">${SU_ACT.map(([k, l]) => suChip('su-act', k, l, SU.act === k)).join('')}</div>`,
+    () => `<div class="chips">${[['garmin', 'Garmin'], ['whoop', 'WHOOP'], ['strava', 'Strava']].map(([a, l]) => `<button class="chip" data-act="wear-connect" data-a="${a}">${ic('activity', 12)}${l}</button>`).join('')}</div><div class="small sub" style="margin-top:8px">Synced workouts and recovery appear on Fitness and Health. You can connect later in Settings → Connected apps.</div>`,
+  ][s]();
+  return `<div class="card" data-setup="fitness"><div class="card-h"><h3>${ic('target', 15)}Set up your training week</h3><span class="tiny muted">Step ${s + 1} of ${SU_STEPS.length} · ${SU_STEPS[s]}</span></div>
+    <div class="bar" style="margin-bottom:16px"><i style="width:${(s + 1) / SU_STEPS.length * 100}%"></i></div>${body}
+    <div class="row" style="margin-top:18px">${s ? '<button class="btn sm" data-act="su-back">Back</button>' : ''}<span class="sp small sub" data-su-need>${need}</span>
+    ${[1, 3].includes(s) ? '<button class="btn sm" data-act="su-next">Skip</button>' : ''}${s === 5 ? `<button class="btn sm p" data-act="su-finish"${SU.busy ? ' disabled' : ''}>Later · finish</button>` : `<button class="btn sm p" data-act="su-next"${need ? ' disabled' : ''}>Next</button>`}</div></div>`;
+}
+const planPending = () => read('card').some((c) => c.kind === 'workout_plan' && ['open', 'pending'].includes(c.status));
+const planNote = () => (planPending() ? `<div class="card" data-plan-note style="margin-bottom:12px"><div class="row">${ic('sparkles', 15)}<span class="sp small">Your plan is being prepared – you'll find it under <b>Prepared for you</b>.</span><button class="btn xs" data-go="ready">Open</button></div></div>` : '');
+J.act['su-open'] = () => { Object.assign(SU, { on: true, step: 0 }); J.refresh(); };
+J.act['su-goal'] = (el) => { SU.goal = el.dataset.v; J.refresh(); };
+J.act['su-level'] = (el) => { SU.level = el.dataset.v; J.refresh(); };
+J.act['su-act'] = (el) => { SU.act = +el.dataset.v; J.refresh(); };
+J.act['su-sex'] = (el) => { SU.profile.sex = el.dataset.v; J.refresh(); };
+J.act['su-min'] = (el) => { SU.minutes = +el.dataset.v; J.refresh(); };
+J.act['su-sport'] = (el) => { const k = el.dataset.v; SU.sports = SU.sports.includes(k) ? SU.sports.filter((x) => x !== k) : [...SU.sports, k]; J.refresh(); };
+J.act['su-day'] = (el) => { const d = +el.dataset.v; SU.days = SU.days.includes(d) ? SU.days.filter((x) => x !== d) : [...SU.days, d].sort(); J.refresh(); };
+J.act['su-back'] = () => { SU.step = Math.max(0, SU.step - 1); J.refresh(); };
+J.act['su-next'] = () => { if (!suNeeds() || [1, 3].includes(SU.step)) { SU.step = Math.min(SU_STEPS.length - 1, SU.step + 1); J.refresh(); } };
+// Typing must not re-render (focus would jump); only the hint and the Next button follow the input.
+J.inp['su'] = (el) => { SU.profile[el.dataset.f] = el.value; const need = suNeeds(), card = el.closest('[data-setup]'); card.querySelector('[data-su-need]').textContent = need; const next = card.querySelector('[data-act="su-next"]:last-child'); if (next) next.disabled = !!need; };
+J.act['su-finish'] = async () => {
+  SU.busy = true; J.refresh();
+  try {
+    const p = SU.profile;
+    await request('fitness.setup', { goal: SU.goal, sports: SU.sports, days: SU.days, minutes: SU.minutes, level: SU.level, profile: { sex: p.sex, age: +p.age, h: +p.h, weight: +p.weight }, act: SU.act });
+    Object.assign(SU, { on: false, step: 0 });
+    FS.tab = 'week';
+  } catch (e) { J.toast({ kind: 'warn', title: 'Setup failed', body: e.message || String(e) }); }
+  SU.busy = false; J.refresh();
+};
 J.page('fitness', {
   title: 'Fitness', icon: 'dumbbell', sub: 'Weekly plan, workouts, nutrition and goals · all numbers computed in code',
   badge: () => { if (!J.fit.goals) return null; const s = J.fit.weekStats(); return { v: `${s.done}/${s.goal}` }; },
@@ -111,9 +161,9 @@ J.page('fitness', {
   onGo: (o) => { if (o.tab) FS.tab = o.tab; },
   askPh: 'e.g. “log 5 km run in 27 min” or “ate 250g Hähnchen and 120g Reis”',
   render() {
-    if (!J.fit.goals) return `<div class="card"><h3>Plan your week</h3><p class="small sub">Set goals to track your workouts and weekly progress.</p><button class="btn p" data-dlg="goals">Set weekly goals</button></div>`;
+    if (!J.fit.goals || SU.on) return setupCard();
     if (FS.tab === 'nutrition' && (!J.fit.profile || !J.health.weight?.length)) return '<div class="card">Nutrition targets need a fitness profile and a weight entry.</div>';
-    const w = J.fit.workouts.find((x) => x.id === FS.sel); J.setCtx({ activeView: 'fitness', tab: FS.tab, selection: FS.tab === 'week' && w ? { type: 'workout', id: w.id, label: w.title, day: DAYS[w.day] } : null, weeklyFitness: J.fit.weekStats() }); return FS.tab === 'nutrition' ? nutritionTab() : FS.tab === 'plans' ? plansTab() : weekTab(); },
+    const w = J.fit.workouts.find((x) => x.id === FS.sel); J.setCtx({ activeView: 'fitness', tab: FS.tab, selection: FS.tab === 'week' && w ? { type: 'workout', id: w.id, label: w.title, day: DAYS[w.day] } : null, weeklyFitness: J.fit.weekStats() }); return FS.tab === 'nutrition' ? nutritionTab() : FS.tab === 'plans' ? plansTab() : planNote() + weekTab(); },
   context: () => { if (!J.fit.goals || !J.health.weight?.length) return ""; const s = J.fit.weekStats(); return `<div class="card"><div class="lbl" style="margin-bottom:8px">Linked</div><div class="col small" style="gap:7px"><div class="row">${ic('heart', 13)}<span class="sp">Weight 7-day avg</span><b>${J.num(J.fit.weight(), 1)} kg</b></div><div class="row">${ic('moon', 13)}<span class="sp">Readiness</span><b>${J.daily?.last?.readiness != null ? `${J.daily.last.readiness}%` : '—'}</b></div><div class="row">${ic('calendar', 13)}<span class="sp">Workouts in Calendar</span><b>${J.fit.workouts.length}</b></div><div class="row">${ic('bot', 13)}<span class="sp">Agent</span><b>Fitness Coach</b></div></div></div>`; },
   ask(t) {
     const run = /(\d+(?:[.,]\d+)?)\s*km.*?(\d+)\s*min/i.exec(t);
