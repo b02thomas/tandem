@@ -1,6 +1,8 @@
 // The fake `fitness.setup` (CONTRACTS §20) and the approvals of its two cards, on the fake store. The brain computes
 // the goals in brain/src/tandem_brain/calc/training.py; this table mirrors its WEEKLY_TABLE so the UI tests see the
 // same numbers. The "coach" here always answers with a fixed, personalised-looking plan.
+import { weekOf } from '../pages/week.js';
+
 const TABLE = {
   build: [[5, 6000], [8, 10000], [10, 15000]], endurance: [[15, 2000], [30, 3000], [50, 4000]],
   lose: [[10, 3000], [20, 5000], [30, 7000]], health: [[8, 2000], [15, 3000], [25, 4000]],
@@ -46,7 +48,7 @@ export function fitnessHandlers({ table, insert, changed, fail }) {
           fields: { events: c.fields.days.map((e) => ({ date: dateOf(e.day), day: e.day, title: e.title, dur: e.dur })) } }, 'agent');
       }
       if (c.kind === 'shift' && c.tool === 'fitness.calendar') {
-        for (const e of c.fields.events) upsert('event', `fit:${e.date}`, { att: 0, src: 'tandem', hopTo: [], wk: 0, day: e.day, start: 18, dur: e.dur / 60, title: e.title, cat: 'fitness' });
+        for (const e of c.fields.events) upsert('event', `fit:${e.date}`, { att: 0, src: 'tandem', hopTo: [], wk: weekOf(new Date(`${e.date}T00:00`)), day: e.day, start: 18, dur: e.dur / 60, title: e.title, cat: 'fitness' });
       }
     },
   };

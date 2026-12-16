@@ -1,7 +1,7 @@
 // Calendar: events (entity `event`) from Google, Apple and Tandem's own plan, with the Hop field.
 import { J } from '../core.js';
 import { apply, read } from '../brain.js';
-import { DATES, DAYS, TODAY } from './week.js';
+import { DAYS, TODAY, currentWeek } from './week.js';
 
 const { ic, esc, $ } = J;
 
@@ -10,14 +10,14 @@ J.cal = {
   color: (c) => (CATS[c] || CATS.personal)[1], catName: (c) => (CATS[c] || CATS.personal)[0],
   get events() { return read('event'); },
 };
-const CS = { open: null, view: 'week', wk: 0 };
+const CS = { open: null, view: 'week', wk: currentWeek };
 const inW = (x) => x.rep || x.wk === CS.wk;
 const wkDate = (i) => new Date(2026, 11, 7 + CS.wk * 7 + i);
 const isoWk = (d) => { const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const n = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - n); const y = new Date(Date.UTC(t.getUTCFullYear(), 0, 1)); return Math.ceil(((t - y) / 864e5 + 1) / 7); };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dLbl = (i) => { const d = wkDate(i); return `${d.getDate()} ${MON[d.getMonth()]}`; };
-const isToday = (i) => CS.wk === 0 && i === TODAY;
-const wkSub = () => { const a = wkDate(0), b = wkDate(6); return `Week ${isoWk(a)} · ${a.getDate()}${a.getMonth() !== b.getMonth() ? ' ' + MON[a.getMonth()] : ''}–${b.getDate()} ${MON[b.getMonth()]} ${b.getFullYear()}${CS.wk === 0 ? ' · this week' : CS.wk === 1 ? ' · next week' : CS.wk === -1 ? ' · last week' : ''}`; };
+const isToday = (i) => CS.wk === currentWeek && i === TODAY;
+const wkSub = () => { const a = wkDate(0), b = wkDate(6); return `Week ${isoWk(a)} · ${a.getDate()}${a.getMonth() !== b.getMonth() ? ' ' + MON[a.getMonth()] : ''}–${b.getDate()} ${MON[b.getMonth()]} ${b.getFullYear()}${CS.wk === currentWeek ? ' · this week' : CS.wk === currentWeek + 1 ? ' · next week' : CS.wk === currentWeek - 1 ? ' · last week' : ''}`; };
 const RH = 46; let H0 = 7, H1 = 22;
 const calRange = () => { H0 = J.S.calH0 ?? 7; H1 = J.S.calH1 ?? 22; };
 const srcName = { gcal: 'Google Calendar', acal: 'Apple Calendar', jarvis: 'Tandem plan' };
@@ -45,7 +45,7 @@ J.calShift = (e, mode) => {
 };
 function evDrawer(e) {
   const hi = e.hopIn ? `<button class="hopin" data-act="hop-in" data-e="${e.id}">${ic(e.hopIn.kind === 'map' ? 'pin' : e.hopIn.kind === 'call' ? 'chat' : 'video', 15)}${esc(e.hopIn.l)}</button>` : `<button class="hopto" data-dlg="event" data-edit="${e.id}">${ic('plus', 13)}Add a call link or place</button>`;
-  return `<div class="sdrawer"><div class="sdh"><span style="width:4px;align-self:stretch;border-radius:2px;background:${J.cal.color(e.cat)}"></span><div class="sp"><b style="font-size:15px;letter-spacing:-.01em">${esc(e.title)}</b><div class="small sub" style="margin-top:3px">${DAYS[e.day]}, ${DATES[e.day]} Dec · ${J.hhmm(e.start)}–${J.hhmm(e.start + e.dur)}</div><div class="row tiny muted" style="margin-top:5px">${e.src === 'jarvis' ? ic('sparkles', 11) : J.tile(e.src, 13)}${srcName[e.src]} · ${J.cal.catName(e.cat)}</div></div><button class="ib sm" data-act="cal-close">${ic('x', 14)}</button></div>
+  return `<div class="sdrawer"><div class="sdh"><span style="width:4px;align-self:stretch;border-radius:2px;background:${J.cal.color(e.cat)}"></span><div class="sp"><b style="font-size:15px;letter-spacing:-.01em">${esc(e.title)}</b><div class="small sub" style="margin-top:3px">${DAYS[e.day]}, ${dLbl(e.day)} · ${J.hhmm(e.start)}–${J.hhmm(e.start + e.dur)}</div><div class="row tiny muted" style="margin-top:5px">${e.src === 'jarvis' ? ic('sparkles', 11) : J.tile(e.src, 13)}${srcName[e.src]} · ${J.cal.catName(e.cat)}</div></div><button class="ib sm" data-act="cal-close">${ic('x', 14)}</button></div>
     <div class="sdb">
       <div class="hop"><div class="row"><b style="font-size:12.5px" class="sp">${ic('hop', 14)} Hop field</b><span class="kbd">H</span></div>
         <div class="hrow"><span class="lbl">Hop in</span>${hi}</div>
@@ -61,9 +61,9 @@ function evDrawer(e) {
 }
 J.page('calendar', {
   title: 'Calendar', icon: 'calendar', flush: true, sub: () => wkSub() + ' · Google + Apple Calendar + Tandem plan',
-  badge: () => ({ v: J.cal.events.filter((e) => e.day === TODAY && (e.rep || !e.wk)).length }),
+  badge: () => ({ v: J.cal.events.filter((e) => e.day === TODAY && (e.rep || e.wk === currentWeek)).length }),
   onGo: (o) => { if (o.open) CS.open = o.open; },
-  actions: () => `<div class="row" style="gap:4px"><button class="ib sm" data-act="cal-nav" data-d="-1" title="Previous week (←)">${ic('chevl', 14)}</button><button class="btn sm ${CS.wk === 0 ? '' : 'a'}" data-act="cal-nav" data-d="0" title="Back to this week (T)">Today</button><button class="ib sm" data-act="cal-nav" data-d="1" title="Next week (→)">${ic('chev', 14)}</button></div><div class="seg sm"><button class="${CS.view === 'week' ? 'on' : ''}" data-act="cal-view" data-v="week">Week</button><button class="${CS.view === 'agenda' ? 'on' : ''}" data-act="cal-view" data-v="agenda">Agenda</button></div><button class="btn sm p" data-dlg="event">${ic('plus', 13)}Event</button>`,
+  actions: () => `<div class="row" style="gap:4px"><button class="ib sm" data-act="cal-nav" data-d="-1" title="Previous week (←)">${ic('chevl', 14)}</button><button class="btn sm ${CS.wk === currentWeek ? '' : 'a'}" data-act="cal-nav" data-d="0" title="Back to this week (T)">Today</button><button class="ib sm" data-act="cal-nav" data-d="1" title="Next week (→)">${ic('chev', 14)}</button></div><div class="seg sm"><button class="${CS.view === 'week' ? 'on' : ''}" data-act="cal-view" data-v="week">Week</button><button class="${CS.view === 'agenda' ? 'on' : ''}" data-act="cal-view" data-v="agenda">Agenda</button></div><button class="btn sm p" data-dlg="event">${ic('plus', 13)}Event</button>`,
   askPh: 'Ask about your week… e.g. “hop this +30m” or “find 1h for a run on Friday”',
   render() {
     calRange(); const e = J.cal.events.find((x) => x.id === CS.open);
@@ -99,7 +99,7 @@ J.page('calendar', {
 J.act['cal-open'] = (el) => { CS.open = el.dataset.e; J.refresh(); };
 J.act['cal-close'] = () => { CS.open = null; J.refresh(); };
 J.act['cal-view'] = (el) => { CS.view = el.dataset.v; J.refresh(); };
-J.act['cal-nav'] = (el) => { const d = +el.dataset.d; if (d === 0 && CS.wk === 0) return; CS.anim = d < 0 || (d === 0 && CS.wk > 0) ? 'wk-l' : 'wk-r'; CS.wk = d === 0 ? 0 : CS.wk + d; CS.open = null; J.refresh(); };
+J.act['cal-nav'] = (el) => { const d = +el.dataset.d; if (d === 0 && CS.wk === currentWeek) return; CS.anim = d < 0 || (d === 0 && CS.wk > currentWeek) ? 'wk-l' : 'wk-r'; CS.wk = d === 0 ? currentWeek : CS.wk + d; CS.open = null; J.refresh(); };
 document.addEventListener('keydown', (e) => { if (J.S.page !== 'calendar' || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('#modal.open, #palette.open')) return; const d = { ArrowLeft: -1, ArrowRight: 1, t: 0 }[e.key]; if (d === undefined) return; e.preventDefault(); J.act['cal-nav']({ dataset: { d } }); });
 J.act['cal-shift'] = (el) => J.calShift(J.cal.events.find((x) => x.id === el.dataset.e), el.dataset.m);
 J.act['cal-del'] = (el) => { const e = J.cal.events.find((x) => x.id === el.dataset.e); J.confirm({ title: 'Delete event?', body: `“${esc(e.title)}” is removed from ${srcName[e.src]}.`, tool: `delete_event("${e.id}")`, ok_label: 'Delete', async ok() { await apply({ entity: 'event', op: 'delete', id: e.id }); CS.open = null; J.refresh(); J.toast({ kind: 'ok', title: 'Event deleted' }); } }); };

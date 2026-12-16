@@ -9,7 +9,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -159,23 +159,35 @@ def _invoke(name: str, store: Store, args: dict[str, Any]) -> Any:
         values = {"sessions": args["sessions"], "km": args["distance_km"], "vol": args["volume_kg"], "min": args["active_min"], "protein": args["protein_g"]}
         return _upsert(store, "fitness_goals", "weekly", values)
     if name == "log_weight":
-        return _append_health(store, "weight", {"kg": args["kg"], "date": args["date"]})
+        row = _health_row(store)
+        return _upsert(store, "health", "today", {"weight": [*row["weight"][-6:], float(args["kg"])]})
     if name == "add_supplement":
         dose = f" {args['dose']}" if args.get("dose") else ""
         return _insert(store, "supplement", {"id": _id(), "name": (args["name"] + dose).strip(), "on": False})
-    if name == "log_sleep":
-        return _append_health(store, "sleepDays", {"bedtime": args["bedtime"], "wake_time": args["wake_time"], "quality_1_5": args["quality_1_5"]})
-    if name == "log_vitals":
-        steps = args.get("steps")
-        if steps is not None:
-            row = _health_row(store)
-            store.apply({"entity": "health", "op": "update", "id": "current", "data": {"steps": _int(steps)}}, by="agent")
-        measurements = {key: args[key] for key in ("hrv_ms", "resting_hr") if args.get(key) is not None}
-        if measurements:
-            _append_health(store, "sleepDays", {"kind": "vitals", **measurements})
-        if steps is None and not measurements:
-            raise CommandError("bad_tool", "log_vitals needs at least one measurement")
-        return store.read({"entity": "health", "id": "current"})[0]
+    if name in {"log_sleep", "log_vitals"}:
+        today = date.today()
+        if name == "log_sleep":
+            try:
+                bed = datetime.combine(today, time.fromisoformat(args["bedtime"]))
+                wake = datetime.combine(today, time.fromisoformat(args["wake_time"]))
+            except ValueError:
+                raise CommandError("bad_tool", "Enter bedtime and wake time as HH:MM") from None
+            if bed > wake:
+                bed -= timedelta(days=1)
+            values = {"bed_at": bed.astimezone().isoformat(), "wake_at": wake.astimezone().isoformat(),
+                      "sleep_min": int((wake - bed).total_seconds() // 60), "raw": {"quality_1_5": args["quality_1_5"]}}
+        else:
+            values = {key: args[key] for key in ("hrv_ms", "steps") if args.get(key) is not None}
+            if args.get("resting_hr") is not None:
+                values["rhr_bpm"] = _int(args["resting_hr"])
+            if not values:
+                raise CommandError("bad_tool", "log_vitals needs at least one measurement")
+        _health_row(store)
+        if "steps" in values:
+            values["steps"] = _int(values["steps"])
+            _upsert(store, "health", "today", {"steps": values["steps"]})
+        return _upsert(store, "health_daily", f"manual:{today}", {
+            "date": today.isoformat(), "source": "manual", "synced_at": datetime.now().astimezone().isoformat(), **values})
     if name == "import_health":
         return _import_health(store, args["file"], args["format"], args.get("mapping", {}))
     if name == "add_guardrail":
@@ -270,30 +282,20 @@ def _upsert(store: Store, entity: str, row_id: str, values: dict[str, Any]) -> d
     return store.read({"entity": entity, "id": row_id})[0]
 
 
-def _append_health(store: Store, field: str, value: dict[str, Any]) -> dict[str, Any]:
-    row = store.read({"entity": "health", "id": "current"})
-    if not row:
-        row = {"id": "current", "watch": False, "sleep7": [], "sleepDays": [], "stages": [], "bed7": [], "weight": [], "water": 0, "waterGoal": 0, "steps": 0, "mood": 0}
-        _insert(store, "health", row)
-    updated = [*row.get(field, []), value]
-    store.apply({"entity": "health", "op": "update", "id": "current", "data": {field: updated}}, by="agent")
-    return store.read({"entity": "health", "id": "current"})[0]
-
-
 def _health_row(store: Store) -> dict[str, Any]:
-    row = store.read({"entity": "health", "id": "current"})
+    row = store.read({"entity": "health", "id": "today"})
     if row:
         return row[0]
     return _insert(store, "health", _empty_health())
 
 
 def _existing_health(store: Store) -> dict[str, Any]:
-    row = store.read({"entity": "health", "id": "current"})
+    row = store.read({"entity": "health", "id": "today"})
     return row[0] if row else _empty_health()
 
 
 def _empty_health() -> dict[str, Any]:
-    return {"id": "current", "watch": False, "sleep7": [], "sleepDays": [], "stages": [], "bed7": [], "weight": [], "water": 0, "waterGoal": 0, "steps": 0, "mood": 0}
+    return {"id": "today", "watch": False, "sleep7": [], "sleepDays": [], "stages": [], "bed7": [], "weight": [], "water": 0, "waterGoal": 12, "steps": 0, "mood": 0}
 
 
 def _import_health(store: Store, content: str, format_name: str, mapping: dict[str, Any]) -> dict[str, Any]:
@@ -328,11 +330,11 @@ def _import_health(store: Store, content: str, format_name: str, mapping: dict[s
                 patch[key] = [*values.get(key, []), *patch[key]]
     except (ValueError, TypeError, json.JSONDecodeError) as error:
         raise CommandError("bad_import", f"Cannot import health content: {error}") from None
-    if store.read({"entity": "health", "id": "current"}):
-        store.apply({"entity": "health", "op": "update", "id": "current", "data": patch}, by="agent")
+    if store.read({"entity": "health", "id": "today"}):
+        store.apply({"entity": "health", "op": "update", "id": "today", "data": patch}, by="agent")
     else:
         store.apply({"entity": "health", "op": "insert", "data": {**_empty_health(), **patch}}, by="agent")
-    return store.read({"entity": "health", "id": "current"})[0]
+    return store.read({"entity": "health", "id": "today"})[0]
 
 
 def _import_bank_csv(store: Store, content: str, mapping: dict[str, Any]) -> list[dict[str, Any]]:

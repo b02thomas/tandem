@@ -8,11 +8,13 @@ after a restart) leaves one row; `updates.act` is idempotent the same way: one c
 from __future__ import annotations
 
 import logging
+import hashlib
 import re
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from tandem_brain.calc.calendar import calendar_week
 from tandem_brain.calc.training import goals_reached, weekly_training_stats
 from tandem_brain.errors import CommandError
 from tandem_brain.store import Store
@@ -38,7 +40,10 @@ def rank_updates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _slug(text: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_-]+", "-", text)[:60]
+    clean = re.sub(r"[^A-Za-z0-9_-]+", "-", text)
+    if clean == text and len(clean) <= 60:
+        return clean
+    return clean[:43] + "-" + hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 class Updates:
@@ -246,6 +251,8 @@ class Updates:
             rows = self.store.read({"entity": "workout", "id": fields.get("workout")}) if fields.get("workout") else []
             if not rows or not isinstance(fields.get("dur"), int):
                 raise CommandError("bad_card", "The workout of this card is gone")
+            if rows[0].get("done"):
+                raise CommandError("bad_card", "The workout is already complete")
             sport = rows[0]["sport"]
             self.store.apply({"entity": "workout", "op": "update", "id": rows[0]["id"],
                               "data": {"dur": fields["dur"], "title": f"Easy {sport}"}}, by="you")
@@ -262,7 +269,7 @@ class Updates:
                 when = date.fromisoformat(event["date"])
                 self.store.apply({"entity": "event", "op": "insert", "data": {
                     "id": "rem_" + _slug(card["id"] + "-" + event["date"]), "att": 0, "src": "tandem", "hopTo": [],
-                    "wk": when.isocalendar().week, "day": when.weekday(), "start": 9.0, "dur": 0.25,
+                    "wk": calendar_week(when), "day": when.weekday(), "start": 9.0, "dur": 0.25,
                     "title": str(event["title"])[:80], "cat": "admin"}}, by="you")
             return {"status": "added"}
         return None

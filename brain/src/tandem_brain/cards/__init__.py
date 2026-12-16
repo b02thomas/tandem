@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import re
 import threading
@@ -82,7 +83,9 @@ class Cards:
         if self._find(data["id"]):
             raise CommandError("already_exists", f"Card {data['id']} already exists")
         self.folder.mkdir(parents=True, exist_ok=True)
-        path = self.folder / f"{str(data['created'])[:10]}-{_slug(data['title'])}-{data['id'][-6:]}.md"
+        path = self.folder / f"{str(data['created'])[:10]}-{_slug(data['title'])}-{hashlib.sha256(data['id'].encode()).hexdigest()[:16]}.md"
+        if path.exists():
+            raise CommandError("already_exists", "Another card already occupies this file")
         data["file"] = str(path.relative_to(self.root))
         body = card.get("body") if isinstance(card.get("body"), str) else _body_from_card(card)
         self._write(path, data, body)

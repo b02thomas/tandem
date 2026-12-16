@@ -113,3 +113,14 @@ def test_export_accounting_returns_a_downloadable_file_payload(store):
     assert result["filename"].endswith(".csv")
     assert result["mime_type"] == "text/csv"
     assert result["content"].startswith("vendor,amount,date,due,category,tax_deductible,status\r\n")
+
+
+def test_health_tools_share_the_manual_day_and_numeric_weights(store):
+    tools = handlers(store)
+    for kg in (80, 81):
+        tools["log_weight"](kg=kg, date="2026-12-16")
+    tools["log_sleep"](bedtime="23:00", wake_time="07:00", quality_1_5=4)
+    tools["log_vitals"](steps=1200, resting_hr=55)
+    assert store.read({"entity": "health", "id": "today"})[0]["weight"] == [80, 81]
+    day, = store.read({"entity": "health_daily"})
+    assert (day["source"], day["sleep_min"], day["steps"], day["rhr_bpm"]) == ("manual", 480, 1200, 55)

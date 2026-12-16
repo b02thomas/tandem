@@ -14,6 +14,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+from tandem_brain.calc.calendar import calendar_week
 from tandem_brain.calc.nutrition import bmr_mifflin_st_jeor
 from tandem_brain.calc.training import GOALS, LEVELS, weekly_goals
 from tandem_brain.errors import CommandError
@@ -47,7 +48,13 @@ def validate_plan(value: Any) -> list[dict[str, Any]]:
         if not isinstance(dur, int) or not 10 <= dur <= 240:
             raise ValueError("dur is 10 to 240 minutes")
         entry = {"day": day, "sport": sport, "title": title.strip(), "dur": dur}
-        if isinstance(item.get("ex"), list):
+        if item.get("ex") is not None:
+            if not isinstance(item["ex"], list) or not all(
+                isinstance(row, list) and 4 <= len(row) <= 6 and isinstance(row[0], str)
+                and all(type(n) in (int, float) and 0 <= n < float("inf") for n in row[1:])
+                for row in item["ex"]
+            ):
+                raise ValueError("exercise rows need a name, sets, reps and weight")
             entry["ex"] = item["ex"]
         seen.add(day)
         plan.append(entry)
@@ -133,7 +140,7 @@ class Fitness:
         else:
             self.store.apply({"entity": "health", "op": "insert", "data": {
                 "id": "today", "watch": False, "sleep7": [], "sleepDays": [], "stages": [], "bed7": [], "weight": [kg],
-                "water": 0, "waterGoal": 0, "steps": 0, "mood": 0}}, by="you")
+                "water": 0, "waterGoal": 12, "steps": 0, "mood": 0}}, by="you")
 
     # --- the week plan ----------------------------------------------------------------------------------------------
 
@@ -209,7 +216,9 @@ class Fitness:
             given = date.fromisoformat(start) if isinstance(start, str) else None
         except ValueError:
             given = None
-        if given and given.weekday() == 0 and given > monday:
+        if start is not None and (not given or given.weekday() != 0 or given < monday):
+            raise CommandError("bad_card", "This plan needs a valid current or future week")
+        if given:
             monday = given
         return [monday + timedelta(days=i) for i in range(7)]
 
@@ -219,6 +228,10 @@ class Fitness:
         except ValueError as error:
             raise CommandError("bad_card", f"The week plan is not valid: {error}") from None
         week = self._week((card.get("fields") or {}).get("week"))
+        completed = {row["id"] for row in self.store.read({"entity": "workout"}) if row.get("done")}
+        plan = [entry for entry in plan if f"plan:{week[entry['day']].isoformat()}" not in completed]
+        if not plan:
+            raise CommandError("bad_card", "These workouts are already complete")
         self.store.apply({"entity": "workout_template", "op": "insert", "data": {
             "id": "tpl_" + uuid.uuid4().hex[:10], "name": "Week plan",
             "d": " · ".join(f"{('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[e['day']]} {e['title']}" for e in plan),
@@ -226,7 +239,7 @@ class Fitness:
         for entry in plan:
             when = week[entry["day"]].isoformat()
             row = {"done": False, "day": entry["day"], "date": when, "sport": entry["sport"], "title": entry["title"],
-                   "dur": entry["dur"], **({"ex": entry["ex"]} if "ex" in entry else {})}
+                   "dur": entry["dur"], "ex": entry.get("ex", [])}
             self._upsert("workout", f"plan:{when}", row)
         calendar = self.cards.prepare({
             "kind": "shift", "app": "tandem", "agent": COACH, "tool": CALENDAR_TOOL, "cta": "Add to calendar",
@@ -242,6 +255,6 @@ class Fitness:
             when = date.fromisoformat(event["date"])
             self._upsert("event", f"fit:{event['date']}", {
                 "att": 0, "src": "tandem", "hopTo": [{"l": "Workout plan", "s": f"Fitness · {event['title']}", "go": "fitness"}],
-                "wk": when.isocalendar().week, "day": when.weekday(), "start": WORKOUT_HOUR,
+                "wk": calendar_week(when), "day": when.weekday(), "start": WORKOUT_HOUR,
                 "dur": round(int(event["dur"]) / 60, 2), "title": str(event["title"])[:80], "cat": "fitness"})
         return {"status": "added", "events": len(events)}

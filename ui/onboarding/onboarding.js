@@ -351,7 +351,7 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'in-name') { S.name = e.target.value; mode = 'listen'; clearTimeout(window._lt); window._lt = setTimeout(() => { mode = 'idle'; }, 700); $('#np').textContent = `~/Desktop/${first() || 'Name'}/Projekte`; $('#next').disabled = !STEPS[0].ok(); $$('#steps li')[0].classList.toggle('done', false); saveSoon(); }
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.id === 'in-proj') { const v = e.target.value.trim().replace(/[\/\\:]/g, ''); if (v && !S.projects.includes(v)) { A.proj(v); setTimeout(() => $('#in-proj')?.focus(), 0); } return; }
+  if (e.key === 'Enter' && e.target.id === 'in-proj') { const v = e.target.value.trim().replace(/[\/\\:]/g, ''); if (v && !S.projects.includes(v)) { A.proj(v); saveProgress().catch((error) => showError(error.message || String(error))); setTimeout(() => $('#in-proj')?.focus(), 0); } return; }
   if (e.key === 'Enter' && e.target.id === 'in-answer') { answer(e.target.value).then(() => saveProgress()).catch(e => showError(e.message)); setTimeout(() => $('#in-answer')?.focus(), 0); return; }
   if (e.key === 'Enter' && e.target.id === 'in-name') { if (STEPS[0].ok()) go(1); return; }
   if (STEPS[S.step].id === 'keys') keyTry(e, true);

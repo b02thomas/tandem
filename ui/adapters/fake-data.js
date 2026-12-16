@@ -3,7 +3,8 @@
 
 // A thread's score is the sum of its triage reasons (the brain's triage/ computes it).
 const T = (o) => ({ unread: true, ...o, score: o.why.reduce((a, [, w]) => a + w, 0) });
-const E = (o) => ({ att: 0, src: 'gcal', hopTo: [], wk: 0, ...o });
+// Events are written relative to this week (`wk` 0 here, -1 last week), so the Calendar opens on them.
+const E = (o) => ({ att: 0, src: 'gcal', hopTo: [], ...o, wk: currentWeek + (o.wk || 0) });
 const W = (o) => ({ done: false, ...o });
 // Wearable rows (M20, CONTRACTS §19) are dated relative to today, so Health and Fitness always show the current week.
 const ISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -340,4 +341,5 @@ DATA.card = CARDS.map((c) => {
 });
 
 import { DEFAULTS } from '../preferences.js';
+import { currentWeek } from '../pages/week.js';
 export const SETTINGS = { ...DEFAULTS, sources: ['gmail', 'outlook', 'slack', 'whatsapp', 'github'] };

@@ -148,3 +148,19 @@ async def test_an_edited_plan_is_checked_again_and_other_cards_are_not_this_modu
         service.on_card({"kind": "workout_plan", "fields": {"days": [{"day": 0, "sport": "run", "title": "x", "dur": 5}]}})
     assert service.on_card({"kind": "shift", "tool": "calendar.move"}) is None
     assert service.on_card({"kind": "email"}) is None
+
+
+def test_replan_preserves_completed_workout_and_clears_obsolete_exercises(home, tmp_path):
+    service, store, _, _ = fitness(home, tmp_path)
+    service.on_card({"kind": "workout_plan", "fields": PLAN})
+    store.apply({"entity": "workout", "op": "update", "id": "plan:2026-12-16", "data": {"done": True}}, by="you")
+    service.on_card({"kind": "workout_plan", "fields": {"days": [
+        {"day": day, "sport": "cycling", "title": "Ride", "dur": 30} for day in (0, 2)]}})
+    rows = {r["date"]: r for r in store.read({"entity": "workout"})}
+    assert rows["2026-12-16"]["done"] and rows["2026-12-16"]["sport"] == "run"
+    assert not rows["2026-12-14"].get("ex")
+
+
+def test_plan_rejects_non_tabular_exercises():
+    with pytest.raises(ValueError):
+        validate_plan({"days": [{**PLAN["days"][0], "ex": [{"name": "Bench"}]}]})

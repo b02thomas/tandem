@@ -460,8 +460,17 @@ class GarminConnector:
         self.keys = keys
         self.run = run or asyncio.to_thread
         self._pending: dict[str, tuple[Any, Any]] = {}
+        self._key_lock = asyncio.Lock()
+        self._generation = 0
+
+    async def disconnect(self) -> None:
+        async with self._key_lock:
+            self._generation += 1
+            self._pending.clear()
+            await self.keys.delete()
 
     async def login(self, email: str, password: str, mfa: str | None = None) -> dict[str, Any]:
+        generation = self._generation
         email = (email or "").strip().lower()
         if not email:
             raise CommandError("bad_args", "Enter the e-mail address of your Garmin account")
@@ -478,6 +487,8 @@ class GarminConnector:
                 client = self.client_factory()
                 status, state = await self.run(client.login, email, password)
                 if status == "needs_mfa":
+                    if generation != self._generation:
+                        raise CommandError("not_connected", "Garmin sign-in was cancelled")
                     self._pending[email] = (client, state)
                     return {"ok": False, "needs_mfa": True}
             tokens = await self.run(client.tokens)
@@ -485,11 +496,18 @@ class GarminConnector:
             raise
         except Exception as error:  # the library's message may echo the account; keep only its kind
             raise CommandError("garmin_login_failed", f"Garmin sign-in failed ({type(error).__name__})") from None
-        await self.keys.set(tokens)
+        async with self._key_lock:
+            if generation != self._generation:
+                raise CommandError("not_connected", "Garmin sign-in was cancelled")
+            await self.keys.set(tokens)
+            self._generation += 1
+            self._pending.clear()
         return {"ok": True}
 
     async def sync(self, account: str = "", since: str | None = None) -> SyncResult:
-        tokens = await self.keys.get()
+        async with self._key_lock:
+            generation = self._generation
+            tokens = await self.keys.get()
         if not tokens:
             raise CommandError("not_connected", "Garmin is not signed in")
         client = self.client_factory()
@@ -517,6 +535,8 @@ class GarminConnector:
         result.watermark = datetime.combine(today, datetime.min.time()).astimezone().isoformat(timespec="seconds")
         refreshed = await self.run(client.tokens)
         if refreshed and refreshed != tokens:
-            await self.keys.set(refreshed)
+            async with self._key_lock:
+                if generation == self._generation:
+                    await self.keys.set(refreshed)
         return result
 

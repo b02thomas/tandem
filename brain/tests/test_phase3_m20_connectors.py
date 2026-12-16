@@ -314,3 +314,20 @@ def test_strava_slug_is_pinned_and_whoop_slugs_are_not_yet():
     pinned = json.loads((Path(__file__).resolve().parents[2] / "senses" / "composio-slugs.json").read_text())
     assert pinned[STRAVA_LIST] == {"version": "20260422_01", "mode": "read"}
     assert not set(WHOOP_SLUGS.values()) & set(pinned)
+
+
+async def test_garmin_refresh_cannot_reconnect_after_disconnect(store):
+    from tandem_brain.wearables import Wearables
+
+    keys, client = FakeKeys(), FakeGarmin(needs_mfa=False)
+    async def inline(fn, *args):
+        if fn == client.activities:
+            await service.disconnect({"id": "garmin"})
+        return fn(*args)
+
+    connector = GarminConnector(store, lambda: client, keys, run=inline)
+    service = Wearables(store, garmin=connector)
+    await service.garmin_login({"email": "me@example.org", "password": "pw-synthetic"})
+    client.tokens = lambda: "refreshed"
+    await connector.sync()
+    assert await keys.get() is None

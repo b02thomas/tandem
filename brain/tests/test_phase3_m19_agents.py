@@ -431,3 +431,19 @@ def test_set_frontmatter_touches_only_its_own_key(tmp_path):
     assert text == "---\n# owner comment\nname: A\narchived_at: 2026\ncontext: [\"new.md\"]\nharness: x\narchived: true\n---\nBody\n"
     agents_mod.set_frontmatter(file, "context", None)
     assert "context" not in file.read_text(encoding="utf-8") and "archived_at: 2026" in file.read_text(encoding="utf-8")
+
+
+async def test_archive_prevents_pending_approval_after_restart(ws):
+    import json
+    from tandem_brain.harness.runner import Harness
+
+    await ws["commands"]["agents.create"]({"name": "Scout", "role": "r", "harness": "claude-code", "project": "verein"})
+    run_id = "run_" + "a" * 32
+    folder = ws["home"] / "Agents" / "scout" / "runs" / run_id
+    folder.mkdir(parents=True)
+    (folder / "run.json").write_text(json.dumps({"state": "waiting", "agent": "scout", "task": "read"}))
+    await ws["commands"]["agents.archive"]({"id": "scout"})
+    async with Harness(ws["home"], models=None) as restarted:
+        with pytest.raises(CommandError) as error:
+            await restarted.restore(run_id)
+    assert error.value.code in {"agent_archived", "run_not_waiting"}

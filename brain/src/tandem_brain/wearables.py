@@ -68,6 +68,7 @@ class Wearables:
         self.poll_for = poll_for
         self.clock = clock or (lambda: datetime.now().astimezone())
         self.tasks: dict[str, str] = {}  # source id → scheduler task id (in memory, §19)
+        self._syncing: set[str] = set()
         self._polls: set[asyncio.Task] = set()
 
     # --- reading -------------------------------------------------------------------------------------------------
@@ -209,7 +210,7 @@ class Wearables:
             self.scheduler.cancel(task)
         if source["kind"] == "garmin_direct":
             if self.garmin is not None:
-                await self.garmin.keys.delete()
+                await self.garmin.disconnect()
         elif self.composio is not None:
             await self.composio.disconnect(source["id"].split(":", 1)[1])
         self.store.apply({"entity": "wearable_source", "op": "delete", "id": source["id"]}, by="you")
@@ -235,6 +236,15 @@ class Wearables:
 
     async def _sync_one(self, source: dict[str, Any], scheduled: bool) -> Any:
         """None on success, "skipped" under the Garmin rate limit, else the error text."""
+        if source["id"] in self._syncing:
+            return "skipped"
+        self._syncing.add(source["id"])
+        try:
+            return await self._sync_source(source, scheduled)
+        finally:
+            self._syncing.discard(source["id"])
+
+    async def _sync_source(self, source: dict[str, Any], scheduled: bool) -> Any:
         now = self.clock()
         floor = MIN_INTERVAL.get(source["kind"])
         last = parse_time(source.get("last_sync"))

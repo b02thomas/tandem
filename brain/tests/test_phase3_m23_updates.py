@@ -227,3 +227,23 @@ def test_subscription_card_adds_the_subscription_and_rejects_missing_fields(env)
     with pytest.raises(CommandError):
         u.on_card({"id": "c2", "kind": "subscription_add", "fields": {"name": "x"}})
     assert u.on_card({"id": "c3", "kind": "email"}) is None
+
+
+def test_same_title_and_due_date_keep_both_reminder_files(env):
+    updates, _, cards, _ = env
+    ids = set()
+    for subscription in ("domain1", "domain2"):
+        uid = updates.post(f"renew-{subscription}-2026-12-19", "renewal", "finance", "Domain", action={
+            "kind": "card", "card_kind": "shift", "payload": {"title": "Reminder", "fields": {"events": []}}})
+        ids.add(updates.act({"id": uid})["card"])
+    cards.sync()
+    assert len(ids) == 2 and ids == {card["id"] for card in cards.list()}
+
+
+def test_calendar_week_counts_from_the_ui_week_zero():
+    """Event rows store `wk` as weeks since Mon 7 Dec 2026, like ui/pages/week.js `weekOf` (same values, edges
+    included: the Sunday before, the Monday after, across the spring DST change)."""
+    from tandem_brain.calc.calendar import calendar_week
+
+    days = ("2026-12-06", "2026-12-07", "2026-12-13", "2026-12-14", "2027-03-29", "2027-04-05")
+    assert [calendar_week(date.fromisoformat(d)) for d in days] == [-1, 0, 0, 1, 16, 17]

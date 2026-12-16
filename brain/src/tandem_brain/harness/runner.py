@@ -404,6 +404,8 @@ class Harness:
             agent = next((item for item in snapshot.agents if item["id"] == saved.get("agent")), None)
             if agent is None or agent.get("error"):
                 raise CommandError("invalid_agent", f"Agent {saved.get('agent')} is missing or invalid")
+            if agent.get("archived"):
+                raise CommandError("agent_archived", "Archived agents cannot resume approvals")
             agent = await self._configured_agent(agent, snapshot)
             overrides = saved.get("overrides") if isinstance(saved.get("overrides"), dict) else {}
             agent = {**agent, **{key: overrides[key] for key in ("model", "scope") if key in overrides}}
