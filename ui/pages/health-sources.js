@@ -95,7 +95,7 @@ J.act['wear-off'] = (el) => {
 J.dlg('garmin', { page: 'apps', title: 'Connect Garmin', sub: 'Directly with your Garmin account, or through Strava if your watch already uploads there.', tool: 'wearables.garmin.login(email, password, mfa?)', ok_label: 'Connect',
   fields: (d) => d.mfa
     ? [{ type: 'html', html: () => `<div class="tiny muted">Garmin sent a code to ${esc(d.email || 'you')}.</div>` }, { k: 'code', label: 'Code', type: 'input', ph: '6 digits' }]
-    : [{ k: 'via', label: 'How', type: 'seg', rerender: true, opts: [['direct', 'Garmin account'], ['strava', 'Through Strava']], val: 'direct' },
+    : [{ k: 'via', label: 'How', type: 'seg', rerender: true, opts: [['direct', 'Directly (all data, unofficial)'], ['strava', 'Through Strava (workouts only)']], val: 'direct' },
       ...(d.via === 'strava'
         ? [{ type: 'html', html: () => '<div class="tiny muted" style="line-height:1.5">Garmin uploads each activity to Strava; Tandem reads it there. Sleep, HRV and readiness stay on Garmin and are not read this way.</div>' }]
         : [{ type: 'row', items: [{ k: 'email', label: 'Garmin e-mail', type: 'email', ph: 'you@example.com' }, { k: 'password', label: 'Password', type: 'password' }] },

@@ -18,7 +18,7 @@ Branch: `feat/m20-wearables` · Contracts: §19 · Entscheidungen: E1, E3, A4.
 
 ## Tickets
 
-- [ ] **T20.1 Store-Migration `005_wearables.sql` (MIGRATION GATE)**
+- [x] **T20.1 Store-Migration `005_wearables.sql` (MIGRATION GATE)**
   - Do: Migration nach §19 in `brain/src/tandem_brain/store/migrations/`, mit Einträgen in `store_column` für alle neuen Tabellen und Spalten. `workout.date` für bestehende Zeilen aus `day` und der laufenden Woche ableiten (einmaliger, begrenzter Backfill, Zeilenzahl im Gate nennen). Fake-Daten in `ui/adapters/fake-data.js` und `store/seed.py` ergänzen.
   - Done when: Schema-Vollbild-Block mit `VERDICT: APPROVED`; pytest prüft:
     - frische Migration;
@@ -26,6 +26,7 @@ Branch: `feat/m20-wearables` · Contracts: §19 · Entscheidungen: E1, E3, A4.
     - eindeutige Indizes greifen (zweiter Insert gleicher `source,date` → Upsert, nicht Duplikat).
 
 - [ ] **T20.2 WHOOP über Composio**
+  - *Stand 16.12.2026:* `whoop` erlaubt, `WhoopConnector` mit Tests fertig; Lese-Slugs **BLOCKED: kein Composio-Key/WHOOP-Toolkit nicht im Composio-Index** — nicht gepinnt, Senses lehnt sie ab (§19).
   - Do:
     - **Zuerst** `whoop` in `ALLOWED_TOOLKITS` (`senses/composio.mjs:10`) aufnehmen; sonst antwortet Senses `400 bad_toolkit`.
     - Lese-Slugs ermitteln (`GET /composio/tools?toolkit=whoop` mit Test-Key) und in `senses/composio-slugs.json` pinnen; §19 nachtragen.
@@ -37,11 +38,11 @@ Branch: `feat/m20-wearables` · Contracts: §19 · Entscheidungen: E1, E3, A4.
     - Recovery existiert erst nach Schlafende: Ein fehlender Wert ist kein Fehler.
   - Done when: pytest mit `FakeComposioClient`: zwei WHOOP-Konten, idempotenter Abgleich, Watermark schreitet fort, fehlende Recovery am Morgen → kein Fehler, kein Datensatz mit 0-Werten.
 
-- [ ] **T20.3 Strava über Composio (Garmin-Weg b)**
+- [x] **T20.3 Strava über Composio (Garmin-Weg b)**
   - Do: `strava` in `ALLOWED_TOOLKITS` (`senses/composio.mjs:10`) aufnehmen, Slugs pinnen; `StravaConnector.sync` → `workout` (Sportart-Mapping auf `SPORTS` aus `ui/pages/fitness.js`, Distanz, Dauer, Puls). Dedupe nach §19 gegen `garmin`.
   - Done when: pytest: Aktivität aus Strava und dieselbe aus Garmin → ein Workout; Strava allein → angelegt.
 
-- [ ] **T20.4 Garmin direkt (Garmin-Weg a, DEPENDENCY GATE)**
+- [x] **T20.4 Garmin direkt (Garmin-Weg a, DEPENDENCY GATE)**
   - Do:
     - Supply-Chain-Block für `garminconnect` und seine Auth-Abhängigkeit (D1–D5, `uv add`, `brain/uv.lock` im selben Commit; Größe im Bundle gegen das M13b-Budget prüfen).
     - `GarminConnector`:
@@ -56,7 +57,7 @@ Branch: `feat/m20-wearables` · Contracts: §19 · Entscheidungen: E1, E3, A4.
 
     senses-Test: `/keys/set garmin_tokens` antwortet nur `last4`. `rg` über die Logs eines Testlaufs findet weder Passwort noch Token. Supply-Chain `VERDICT: APPROVED`.
 
-- [ ] **T20.5 Abgleich nach Plan**
+- [x] **T20.5 Abgleich nach Plan**
   - Do:
     - Brain-Befehle `wearables.*` (§19), Registrierung über ein `wearables_commands(...)` in `main.py:271-280` (wie `connector_commands`).
     - **Scheduler erweitern** (`scheduler/__init__.py`): `every(rule, route, payload=None)` gibt `payload` an die Route; neu ist `cancel(task_id)`. Heute nimmt `every()` kein `payload`, und unbekannte Routennamen laufen still ins Leere (`_call_route`, Z. 224).
@@ -65,14 +66,14 @@ Branch: `feat/m20-wearables` · Contracts: §19 · Entscheidungen: E1, E3, A4.
     - Die Automations-Seite zeigt die Abgleiche im Run-Log.
   - Done when: pytest mit gefakter Uhr (`scheduler` hat `now`/`call_later`): drei Quellen mit Intervallen 15/60/30 laufen zu den richtigen Zeiten und jeweils mit ihrer `id`; Intervall ändern → alter Task weg, neuer im neuen Takt; `disconnect` → kein weiterer Lauf; `interval_min < 15` → `bad_args`; Garmin `< 30` → `bad_args`.
 
-- [ ] **T20.6 Settings → Connected Apps → Health**
+- [x] **T20.6 Settings → Connected Apps → Health**
   - Do: `ui/pages/apps.js`, Kategorie Health (`ui/core.js` APPS hat `garmin`, `strava`, `oura`, `health`; `whoop` ergänzen):
     - **Garmin:** Auswahl „Direkt (alle Daten, inoffiziell)“ → Login-Dialog (E-Mail, Passwort, MFA-Code bei Bedarf) oder „Über Strava (nur Workouts)“ → Strava-Connect.
     - **WHOOP, Strava:** Composio-Connect. Ohne Composio-Key erscheint der Hinweis mit Link zu dessen Feld.
     - Jede verbundene Quelle zeigt Status, letzten Abgleich, Intervall (Select 15/30/60/180 min, Garmin ab 30), „Sync now“ und „Trennen“.
   - Done when: Playwright (Fake-Adapter): Garmin direkt verbinden (mit MFA) → Kachel „verbunden“; WHOOP ohne Composio-Key → Hinweis; Intervall ändern → `wearables.set`.
 
-- [ ] **T20.7 Health & Fitness zeigen echte Daten**
+- [x] **T20.7 Health & Fitness zeigen echte Daten**
   - Do:
     - `ui/pages/health.js`: KPIs, 7-Nächte-Schlaf, Phasen, Schlafkonsistenz und Readiness aus `health_daily` (Vorrang `garmin > whoop > import > manual`).
     - Alle festen Werte entfernen (`'7h 42m'`, `'68 ms'`, `'51 bpm'`, `'84%'`, `last night 23:18 – 07:18`, `sub` mit „synced 14:02“).
@@ -84,5 +85,6 @@ Branch: `feat/m20-wearables` · Contracts: §19 · Entscheidungen: E1, E3, A4.
   - Done when: `rg -n "7h 42m|68 ms|51 bpm|84%|Week 50|Wed 9 Dec|W51|2026-w50" ui/pages` → 0 Treffer; Playwright mit Fake-`health_daily` zeigt die Werte; ohne Daten erscheint der Einstieg aus M21.
 
 - [ ] **T20.8 Live-Prüfung**
+  - *Stand 16.12.2026:* `BLOCKED: Garmin direkt – kein Testkonto`, `BLOCKED: Garmin über Strava – kein Testkonto`, `BLOCKED: WHOOP – kein Testkonto`.
   - Do: Garmin direkt, Garmin über Strava und WHOOP je mit einem echten Konto verbinden, eine Stunde laufen lassen.
   - Done when: `LOG.md` mit Zahl der abgeglichenen Tage und Workouts je Quelle; fehlt ein Konto: `BLOCKED: <Quelle> – kein Testkonto`.

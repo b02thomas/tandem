@@ -137,10 +137,15 @@ CREATE TABLE "wearable_source" (
 ALTER TABLE "workout" ADD COLUMN "date" TEXT;         -- echtes Datum; "day" bleibt Wochentag 0–6
 ALTER TABLE "workout" ADD COLUMN "source" TEXT;       -- NULL = manuell
 ALTER TABLE "workout" ADD COLUMN "external_id" TEXT;
+ALTER TABLE "workout" ADD COLUMN "start_at" TEXT;     -- M20-Nachtrag: Startzeit ISO-8601 mit Offset (für den Dedupe)
 CREATE UNIQUE INDEX idx_workout_ext ON workout (source, external_id) WHERE external_id IS NOT NULL;
+-- Bestehende Workouts bekommen "date" = Montag der laufenden Woche + "day" (wie die 004-Kategorie-Füllung).
 ```
 
+*M20-Nachtrag:* `start_at` war im Vertrag nicht vorgesehen; ohne Startzeit ist „Start ±5 Minuten“ nicht prüfbar. Rein additiv, nullable, in `store_column`.
+
 **Dedupe:** Ein Workout aus `strava` mit gleicher Sportart, Start ±5 Minuten und Dauer ±10 % wie ein `garmin`-Workout wird nicht angelegt. Garmin direkt gewinnt.
+*M20-Nachtrag:* Kommt Garmin nach Strava, löscht der Garmin-Abgleich die passende Strava-Kopie (beide Reihenfolgen ergeben ein Workout). IDs: `health_daily.id = "<source>:<date>"`, `workout.id = "<source>:<external_id>"`. Ein nicht gemeldeter Wert bleibt leer, nie 0 (WHOOP-Recovery kommt oft erst nach dem Aufwachen). Zwei WHOOP-Konten teilen sich `whoop:<date>` (der Vertrag kennt nur eine Quelle je Datum).
 
 **Brain-Befehle**
 - `wearables.list` liefert `[wearable_source…]` (ohne Tokens).
@@ -150,8 +155,10 @@ CREATE UNIQUE INDEX idx_workout_ext ON workout (source, external_id) WHERE exter
 - `wearables.garmin.login { email, password, mfa? }`:
   - Das Brain meldet sich mit `garminconnect` an und speichert **nur die Tokens** über Senses `POST /keys/set { id: "garmin_tokens", value }` im Keychain.
   - Das Passwort wird nicht gespeichert und nicht geloggt.
-  - Antwort `{ ok, needs_mfa? }`.
-- `wearables.sync { id? }` gleicht eine oder alle Quellen sofort ab. Antwort `{ synced: n, errors: [...] }`.
+  - Antwort `{ ok, needs_mfa? }`. Mit `needs_mfa` hält das Brain den Anmeldezustand nur im Speicher; der zweite Aufruf schickt `{ email, mfa }` ohne Passwort.
+  - *M20-Nachtrag:* Der Abgleich braucht die Tokens zurück. Senses kennt dafür `POST /keys/get { id }` → `{ id, value }`, nur für `garmin_tokens` (`BRAIN_READABLE_KEY_IDS`, sonst `403 not_readable`), und das Brain reicht `keys.get` **nicht** an die UI durch. Im Keychain heißt der Eintrag `garmin-tokens` (Keychain-Namen ohne Unterstrich).
+  - Fehlermeldungen der Bibliothek werden auf ihren Typ gekürzt (`Garmin sign-in failed (<Typ>)`), damit weder E-Mail noch Passwort im Log landen.
+- `wearables.sync { id? }` gleicht eine oder alle Quellen sofort ab. Antwort `{ synced: n, errors: [{ id, error }], skipped: [id] }`. *M20-Nachtrag:* `skipped` nennt Garmin-direkt-Quellen, deren letzter Abgleich keine 30 Minuten her ist (auch bei „Sync now“).
 - `wearables.set { id, interval_min?, on? }` erzwingt `interval_min ≥ 15`, für `garmin_direct ≥ 30`.
 - `wearables.disconnect { id }`:
   - Garmin: Tokens löschen (`POST /keys/delete { id: "garmin_tokens" }`).
@@ -163,7 +170,9 @@ CREATE UNIQUE INDEX idx_workout_ext ON workout (source, external_id) WHERE exter
 - neu ist `Scheduler.cancel(task_id)`;
 - es gibt **eine** Route `wearables.sync`, die `{ "id": <source-id> }` bekommt;
 - je aktiver Quelle läuft ein Task, dessen ID das Brain im Speicher hält. Bei `wearables.set` (neues Intervall, `on: false`) und `disconnect` wird er per `cancel` entfernt und gegebenenfalls neu angelegt;
-- dazu einmal beim Brain-Start.
+- dazu einmal beim Brain-Start. *M20-Nachtrag:* eine Minute nach dem Start läuft einmal die Route ohne `payload`; sie gleicht dann alle aktiven Quellen ab. Wie alle Nicht-Traum-Aufgaben ruhen die Abgleiche in den Ruhezeiten (22–07 Uhr) und holen sie um 07:00 nach.
+- Die Karte nach dem dritten Fehler hat `id: "reconnect-<source>"`, `kind: "wearable_reconnect"`; „Approve“ quittiert sie nur (kein Lauf dahinter).
+- Ein erfolgreicher geplanter Abgleich schreibt nur dann eine `automation_run`-Zeile (`st: "ok"`), wenn er etwas geändert hat; „Sync now“ schreibt immer eine.
 
 Ein Fehler setzt `wearable_source.error` und schreibt einen vollständigen Eintrag in `automation_run`. Alle Felder sind Pflicht: `t` (Zeit), `n: "Sync <label>"`, `st: "error"`, `d` (Dauer), `x` (Fehlertext, gekürzt). und legt nach dem dritten Fehler in Folge eine Karte „<Quelle> neu verbinden“ an.
 
@@ -171,6 +180,9 @@ Ein Fehler setzt `wearable_source.error` und schreibt einen vollständigen Eintr
 - WHOOP: Cycles, Recovery, Sleep, Workouts, Profil, Körpermaße.
 - Strava: Athlete Activities, Activity by ID.
 - Die exakten Slug-Namen werden in T20.2/T20.3 gegen `GET /composio/tools?toolkit=…` festgestellt und hier nachgetragen. **Keine Schreib-Slugs.**
+- *M20-Stand (16.12.2026, ohne Composio-Key, also ohne `GET /composio/tools`):*
+  - Strava: `STRAVA_LIST_ATHLETE_ACTIVITIES` und `STRAVA_GET_ACTIVITY`, Version `20260422_01`, `mode: read` — aus der Composio-Doku (next.docs.composio.dev/toolkits/strava.md), **nicht** live geprüft. Gepinnt.
+  - WHOOP: Composios öffentlicher Toolkit-Index nennt **kein** WHOOP-Toolkit. Der Connector ruft vorläufig `WHOOP_GET_SLEEP_COLLECTION`, `WHOOP_GET_RECOVERY_COLLECTION`, `WHOOP_GET_CYCLE_COLLECTION`, `WHOOP_GET_WORKOUT_COLLECTION` (nach WHOOP API v2), diese sind **nicht** gepinnt; Senses lehnt sie mit `403 not_allowed` ab, bis ein echter Key sie bestätigt. Offene Eigentümer-Entscheidung: E3 (WHOOP über Composio) ggf. auf direktes WHOOP-OAuth umstellen.
 
 **Anzeige-Ableitung (UI, reine Rechnung)**
 - Health liest die letzten 7 Tage aus `health_daily`. Bei mehreren Quellen am selben Tag gilt die Reihenfolge `garmin > whoop > import > manual`.
