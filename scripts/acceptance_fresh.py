@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import date, timedelta
 from pathlib import Path
 
 import httpx
@@ -81,7 +82,9 @@ async def drive(port: int, token: str, root: Path) -> None:
         if plan:
             await call("cards.decide", {"id": plan["id"], "decision": "send"})
             workouts = await call.until("workout", lambda rows: [w for w in rows if w["id"].startswith("plan:")] or None, 20)
-            station("plan accepted → workouts", bool(workouts) and len(workouts) == 3, f"{len(workouts or [])} planned")
+            monday = date.fromisoformat(plan["fields"]["week"])  # days already past are not planned (M22 review)
+            due = sum(monday + timedelta(days=d["day"]) >= date.today() for d in plan["fields"]["days"])
+            station("plan accepted → workouts", bool(workouts) and len(workouts) == due, f"{len(workouts or [])} planned, {due} due")
             shift = await call.until("card", lambda rows: next((c for c in rows if c["kind"] == "shift" and c["status"] == "open"), None))
             events = await call("store.read", {"entity": "event"})
             station("calendar waits for its own card", shift is not None and not [e for e in events if e["id"].startswith("fit:")])
