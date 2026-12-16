@@ -26,11 +26,14 @@ class Run:
         self.agent, self.task, self.adapter = agent, task, adapter
         self.state, self.ask = state, ask
         self.last_result: dict[str, Any] | None = None
+        self.overrides: dict[str, Any] = {}  # model/scope given to start() for this run only; kept across a restart
         self._queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         self._task: asyncio.Task[None] | None = None
 
     def _save(self) -> None:
         data = {"id": self.id, "agent": self.agent["id"], "task": self.task, "state": self.state, "ask": self.ask}
+        if self.overrides:
+            data["overrides"] = self.overrides
         (self.folder / "run.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
     def launch(self, resume: dict[str, Any] | None = None) -> None:
@@ -64,14 +67,18 @@ class Run:
             self.state = "cancelled"
             self.ask = None
             self._save()
-            await self._queue.put({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}})
+            ended = {"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}}
+            await self._queue.put(ended)
+            await self.manager._write_event(ended)  # the chat run row and an automation's log row follow it too
             raise
         except Exception as exc:
             self.last_result = {"status": "failed", "error": str(exc)}
             self.state = "failed"
             self.ask = None
             self._save()
-            await self._queue.put({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "failed", "error": str(exc)}})
+            ended = {"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "failed", "error": str(exc)}}
+            await self._queue.put(ended)
+            await self.manager._write_event(ended)
         finally:
             if self.state != "waiting":
                 await self._queue.put(None)
@@ -109,7 +116,8 @@ class Run:
             self._save()
             await self._queue.put({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}})
             await self._queue.put(None)
-        await self.manager._write_event({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}})
+            # A run that was still going reports its own cancellation from _drive; only a waiting one is reported here.
+            await self.manager._write_event({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}})
         self.manager._revoke_token(self.id)
 
 
@@ -305,11 +313,13 @@ class Harness:
         if entry is None or entry.get("error"):
             raise CommandError("invalid_agent", f"Agent {agent} is missing or invalid")
         entry = await self._configured_agent(entry, snapshot)
+        overrides: dict[str, Any] = {}
         if isinstance(model, str) and model.strip():
-            entry = {**entry, "model": model.strip()}
+            overrides["model"] = model.strip()
         if scope is not None:
             # An automation's folder replaces the agent's own scope for this run only (CONTRACTS §23).
-            entry = {**entry, "scope": scope}
+            overrides["scope"] = scope
+        entry = {**entry, **overrides}
         harness_id = entry.get("harness")
         harness_entry = next((item for item in snapshot.harnesses if item["id"] == harness_id), None)
         if harness_entry is None or harness_entry.get("error"):
@@ -329,6 +339,7 @@ class Harness:
             target.write_text(value, encoding="utf-8")
         adapter = self._adapter(entry, harness_entry, run_id, run_dir, snapshot.second_brain)
         run = Run(self, run_id, run_dir, entry, task.strip(), adapter)
+        run.overrides = overrides
         run._save()
         self.runs[run_id] = run
         run.launch()
@@ -349,11 +360,14 @@ class Harness:
             if agent is None or agent.get("error"):
                 raise CommandError("invalid_agent", f"Agent {saved.get('agent')} is missing or invalid")
             agent = await self._configured_agent(agent, snapshot)
+            overrides = saved.get("overrides") if isinstance(saved.get("overrides"), dict) else {}
+            agent = {**agent, **{key: overrides[key] for key in ("model", "scope") if key in overrides}}
             harness_entry = next((item for item in snapshot.harnesses if item["id"] == agent.get("harness")), None)
             if harness_entry is None:
                 raise CommandError("unknown_harness", f"Agent {agent['id']} references an invalid harness")
             adapter = self._adapter(agent, harness_entry, run_id, descriptor.parent, snapshot.second_brain)
             run = Run(self, run_id, descriptor.parent, agent, saved["task"], adapter, state="waiting", ask=saved.get("ask"))
+            run.overrides = {key: overrides[key] for key in ("model", "scope") if key in overrides}
             self.runs[run_id] = run
             return run
         raise CommandError("not_found", f"No run {run_id}")

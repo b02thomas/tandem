@@ -116,6 +116,11 @@ class Scheduler:
                     await self._run_dream()
                     task.due += task.interval or timedelta(days=1)
                     self.tasks.append(task)
+                elif task.route == "automation" and not task.interval:
+                    # An automation runs at the time the user set, night included; quiet hours hold back the brain's
+                    # own heartbeat and notices, not the user's schedule.
+                    self.tasks.remove(task)
+                    await self._call_route(task.route, task.payload)
             await self._check_buffer()
             self._arm()
             return
@@ -374,7 +379,7 @@ class Scheduler:
         if not self._running or not self.tasks:
             return
         now = self._now()
-        eligible = [task.due for task in self.tasks if not self._quiet(now) or task.route == "dream"]
+        eligible = [task.due for task in self.tasks if not self._quiet(now) or task.route in ("dream", "automation")]
         if (self.data / "jobs-imported.json").exists():
             eligible.append(now + timedelta(seconds=30))
         next_card = self.cards.next_reopen_due() if self.cards and hasattr(self.cards, "next_reopen_due") else None

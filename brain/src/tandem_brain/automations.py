@@ -13,9 +13,10 @@ import inspect
 import re
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, time as dt_time, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, Awaitable, Callable
+from zoneinfo import ZoneInfo
 
 from tandem_brain.errors import CommandError
 from tandem_brain.workspace import load as load_workspace
@@ -24,6 +25,7 @@ CATEGORIES = ("mail", "fitness", "health", "finance", "projects", "system")
 CODE = "code"  # a run without a model, e.g. a wearable sync
 DISMISSED = "automation.dismissed"  # setting: patterns the user dismissed, never suggested again
 NO_FOLDER = "No folder"
+TIMED = ("schedule", "heartbeat")  # triggers that run by the clock; every other trigger waits for its event
 _DAYS = (("mon", "monday"), ("tue", "tuesday"), ("wed", "wednesday"), ("thu", "thursday"), ("fri", "friday"),
          ("sat", "saturday"), ("sun", "sunday"))
 _MIN_REPEAT = timedelta(minutes=5)  # the scheduler's own floor for repeating work
@@ -37,29 +39,59 @@ def default_category(trigger: str) -> str:
     return "mail" if trigger == "mail" else "system"
 
 
+_CLOCK = r"(?:at\s+)?(\d{1,2}):(\d{2})\s*(am|pm)?"
+_DAY_NAMES = "|".join(f"{full}|{short}" for short, full in _DAYS)
+
+
 def next_due(text: str, now: datetime) -> datetime | None:
-    """When a trigger text like `07:30`, `Mon 08:00`, `Every day 07:00` or `Every 30 min` fires next after `now`.
-    Event triggers (`New mail matches …`, `Readiness < 70%`) have no time and return None."""
-    raw = (text or "").strip().lower()
+    """When a schedule text fires next after `now`. The whole text must be one of: `every N min|h`, `HH:MM`,
+    `every day|daily HH:MM`, `<weekday> HH:MM` (`Mon`, `Mondays`, `every Monday at 8:00`), each clock optionally
+    with am/pm. Anything else (`Monthly 07:00`, `Weekdays 07:00`, an event) returns None and is never scheduled,
+    instead of being guessed into a daily run."""
+    raw = re.sub(r"\s+", " ", (text or "").strip().lower())
     if not raw:
         return None
-    every = re.fullmatch(r"(?:every\s+)?(\d+)\s*(m|min|mins|minutes|h|hour|hours)", raw)
+    every = re.fullmatch(r"(?:every )?(\d+) ?(m|min|mins|minutes|h|hour|hours)", raw)
     if every:
         amount = int(every.group(1))
         step = timedelta(hours=amount) if every.group(2).startswith("h") else timedelta(minutes=amount)
         return now + step if step >= _MIN_REPEAT else None
-    clock = re.search(r"\b(\d{1,2}):(\d{2})\b", raw)
-    if not clock:
+    daily = re.fullmatch(rf"(?:(?:every day|daily|each day) )?{_CLOCK}", raw)
+    weekly = None if daily else re.fullmatch(rf"(?:every )?({_DAY_NAMES})s? {_CLOCK}", raw)
+    match = daily or weekly
+    if not match:
         return None
-    hour, minute = int(clock.group(1)), int(clock.group(2))
+    hour_text, minute_text, half = match.groups()[-3:]
+    hour, minute = int(hour_text), int(minute_text)
+    if half:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if half == "pm" else 0)
     if hour > 23 or minute > 59:
         return None
-    day = next((i for i, (short, full) in enumerate(_DAYS) if re.search(rf"\b(?:{short}|{full})\b", raw)), None)
-    due = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if day is None:
-        return due if due > now else due + timedelta(days=1)
-    due += timedelta(days=(day - now.weekday()) % 7)
-    return due if due > now else due + timedelta(days=7)
+    today = now.date()
+    if weekly:
+        target = next(i for i, (short, full) in enumerate(_DAYS) if weekly.group(1) in (short, full))
+        offsets = [(target - today.weekday()) % 7, (target - today.weekday()) % 7 + 7]
+    else:
+        offsets = [0, 1]
+    for offset in offsets:
+        # Local wall-clock time of that day: astimezone() on a naive time takes the offset valid on that date, so a
+        # 07:00 run stays at 07:00 across a daylight-saving change.
+        due = _wall_clock(today + timedelta(days=offset), hour, minute, now.tzinfo)
+        if due > now:
+            return due
+    return None
+
+
+def _wall_clock(day: date, hour: int, minute: int, tz: tzinfo | None) -> datetime:
+    """hour:minute on `day` as local wall-clock time, with the UTC offset valid on that day (not today's)."""
+    naive = datetime.combine(day, dt_time(hour, minute))
+    if tz is None:
+        return naive
+    if isinstance(tz, ZoneInfo):
+        return naive.replace(tzinfo=tz)
+    return naive.astimezone()  # a fixed offset (datetime.now().astimezone()): the system zone decides that day's offset
 
 
 def _stamp(moment: datetime) -> str:
@@ -86,7 +118,10 @@ class Automations:
         self.code_actions = dict(code_actions or {})
         self.schedule: Callable[[datetime, dict[str, Any]], Any] | None = None  # set once the scheduler exists
         self._generation: dict[str, int] = {}
+        self._armed_sig: dict[str, tuple[Any, ...]] = {}  # signature of the currently armed schedule entry
         self._tasks: set[asyncio.Task] = set()
+        self._running: dict[str, asyncio.Task] = {}  # automation id -> its run in flight (one at a time)
+        self._waiting: dict[str, tuple[str, dict[str, Any]]] | None = None  # harness run id -> (automation_run id, row)
 
     # --- commands -------------------------------------------------------------------------------------------------
 
@@ -100,9 +135,11 @@ class Automations:
             "automation_suggestion.dismiss": self.dismiss,
         }
 
-    async def create(self, args: dict[str, Any]) -> dict[str, str]:
+    async def create(self, args: dict[str, Any], *, by: str = "you") -> dict[str, str]:
         name = _text(args, "name")
         trigger = _text(args, "trigger")
+        if trigger in TIMED and next_due(str(args.get("detail") or ""), self.now()) is None:
+            raise CommandError("bad_schedule", "Use HH:MM, every day HH:MM, <weekday> HH:MM or every N min|h")
         action = _text(args, "action")
         approval = _text(args, "approval")
         category = args.get("category") or default_category(trigger)
@@ -118,8 +155,9 @@ class Automations:
         }
         if args.get("agent"):
             row["agent"] = str(args["agent"])
-        self.store.apply({"entity": "automation", "op": "insert", "data": row}, by="you")
-        self.arm(row)
+        self.store.apply({"entity": "automation", "op": "insert", "data": row}, by=by)
+        if self._armed_sig.get(row["id"]) != tuple(_signature(row)):
+            self.arm(row)
         return {"id": row["id"]}
 
     def list(self, args: dict[str, Any]) -> list[dict[str, Any]]:
@@ -137,13 +175,20 @@ class Automations:
         row = self._row(args.get("id"))
         on = bool(args.get("on"))
         self.store.apply({"entity": "automation", "op": "update", "id": row["id"], "data": {"on": on}}, by="you")
-        self._generation[row["id"]] = self.generation(row["id"]) + 1  # any entry already in the scheduler goes stale
         if on:
-            self.arm({**row, "on": True})
+            updated = {**row, "on": True}
+            if self._armed_sig.get(row["id"]) != tuple(_signature(updated)):
+                self._generation[row["id"]] = self.generation(row["id"]) + 1  # any entry already in the scheduler goes stale
+                self.arm(updated)
+        else:
+            self._generation[row["id"]] = self.generation(row["id"]) + 1
+            self._armed_sig.pop(row["id"], None)
         return {"id": row["id"], "on": on}
 
     async def run_now(self, args: dict[str, Any]) -> dict[str, str]:
         row = self._row(args.get("id"))
+        if self.busy(row["id"]):
+            raise CommandError("busy", f"{row['n']} is still running")
         return self._launch(row)
 
     async def accept(self, args: dict[str, Any]) -> dict[str, str]:
@@ -174,25 +219,71 @@ class Automations:
         """For the producer of suggestions: a pattern the user dismissed once is not proposed again."""
         return _pattern(suggestion) in (self.store.settings_get().get(DISMISSED) or [])
 
+    def agent_tool(self, template: Callable[..., Any]) -> Callable[..., Awaitable[dict[str, str]]]:
+        """The `create_automation` tool for agents, with the registry tool's name and signature but this module's
+        checks: the same model, folder and schedule rules as the dialog (the box always follows the folder)."""
+        async def create_automation(**kwargs: Any) -> dict[str, str]:
+            model = kwargs.get("model") or (await self.default_model() if self.default_model else None)
+            return await self.create({
+                "name": kwargs.get("name"), "trigger": kwargs.get("trigger"), "detail": kwargs.get("detail"),
+                "action": kwargs.get("action"), "approval": kwargs.get("approval"), "category": kwargs.get("category"),
+                "project": kwargs.get("project"), "model": model,
+            }, by="agent")
+
+        for attribute in ("__name__", "__qualname__", "__doc__", "__signature__", "__annotations__"):
+            if hasattr(template, attribute):
+                setattr(create_automation, attribute, getattr(template, attribute))
+        return create_automation
+
     # --- schedule -------------------------------------------------------------------------------------------------
 
     def generation(self, automation_id: str) -> int:
         return self._generation.get(automation_id, 0)
 
+    def busy(self, automation_id: str) -> bool:
+        task = self._running.get(automation_id)
+        return task is not None and not task.done()
+
     def arm(self, row: dict[str, Any]) -> bool:
-        """Puts the next run of an enabled, time-triggered automation into the scheduler; event triggers are not."""
+        """Puts the next run of an enabled, time-triggered automation into the scheduler. Event triggers (mail,
+        calendar, health) are not scheduled, even when their text mentions a time."""
         # A row from before Phase 3 has no model: it runs only by hand until one is chosen. The starter rows are such
         # rows, and several of them mirror work the brain already schedules itself (dreaming at night).
-        if self.schedule is None or not row.get("on") or not row.get("model"):
+        if self.schedule is None or not row.get("on") or not row.get("model") or row.get("tk") not in TIMED:
+            self._armed_sig.pop(row["id"], None)
             return False
-        due = next_due(row.get("tl") or "", self.now()) or next_due(row.get("tk") or "", self.now())
+        due = next_due(row.get("tl") or "", self.now())
         if due is None:
+            self._armed_sig.pop(row["id"], None)
             return False
-        self.schedule(due, {"id": row["id"], "gen": self.generation(row["id"])})
+        sig = _signature(row)
+        self._armed_sig[row["id"]] = tuple(sig)
+        self.schedule(due, {"id": row["id"], "gen": self.generation(row["id"]), "sig": sig})
         return True
 
     def arm_all(self) -> int:
         return sum(self.arm(row) for row in self.store.read({"entity": "automation"}))
+
+    def on_store_change(self, event: dict[str, Any]) -> None:
+        """Re-plans an automation immediately when edited or deleted via store.apply."""
+        if event.get("entity") != "automation" or not event.get("id"):
+            return
+        aid = str(event["id"])
+        rows = self.store.read({"entity": "automation", "id": aid})
+        if not rows:
+            if aid in self._armed_sig or aid in self._generation:
+                self._generation[aid] = self.generation(aid) + 1
+                self._armed_sig.pop(aid, None)
+            return
+        row = rows[0]
+        cur = tuple(_signature(row)) if (row.get("on") and row.get("model") and row.get("tk") in TIMED) else None
+        if cur == self._armed_sig.get(aid):
+            return
+        self._generation[aid] = self.generation(aid) + 1
+        if cur is not None:
+            self.arm(row)
+        else:
+            self._armed_sig.pop(aid, None)
 
     async def on_schedule(self, payload: dict[str, Any] | None) -> None:
         """The scheduler route `automation`: runs the automation unless it was switched off or the entry is stale."""
@@ -201,8 +292,17 @@ class Automations:
         rows = self.store.read({"entity": "automation", "id": str(payload.get("id") or "")})
         if not rows or not rows[0].get("on") or payload.get("gen") != self.generation(rows[0]["id"]):
             return
-        self._launch(rows[0])
-        self.arm(rows[0])
+        row = rows[0]
+        if payload.get("sig") != _signature(row):
+            # Edited after this entry was planned (also through store.apply, which plans nothing): drop the old time,
+            # plan the new one. A second, still valid entry for the new time is harmless: the busy check skips it.
+            self.arm(row)
+            return
+        if self.busy(row["id"]):
+            self._log_run(row, "skipped", "The last run was still going, so this one was skipped")
+        else:
+            self._launch(row)
+        self.arm(row)
 
     async def drain(self) -> None:
         """Waits for every run started so far (tests, shutdown)."""
@@ -211,60 +311,104 @@ class Automations:
 
     # --- running --------------------------------------------------------------------------------------------------
 
-    def _launch(self, row: dict[str, Any]) -> dict[str, str]:
+    def _log_run(self, row: dict[str, Any], status: str, detail: str) -> str:
         run_id = "ar_" + uuid.uuid4().hex[:12]
-        started = self.now()
         self.store.apply({"entity": "automation_run", "op": "insert", "data": {
-            "id": run_id, "t": _stamp(started), "n": row["n"], "st": "running", "d": "–", "x": "started"}}, by="system")
+            "id": run_id, "t": _stamp(self.now()), "n": row["n"], "st": status, "d": "–", "x": detail,
+            "automation": row["id"]}}, by="system")
+        return run_id
+
+    def _launch(self, row: dict[str, Any]) -> dict[str, str]:
+        run_id = self._log_run(row, "running", "started")
         task = asyncio.get_running_loop().create_task(self._execute(row, run_id))
         self._tasks.add(task)
+        self._running[row["id"]] = task
         task.add_done_callback(self._tasks.discard)
         return {"id": run_id, "status": "running"}
 
     async def _execute(self, row: dict[str, Any], run_id: str) -> None:
         clock = time.monotonic()
+        harness_run: str | None = None
         try:
-            status, detail = await self._outcome(row)
+            status, detail, harness_run = await self._outcome(row)
         except CommandError as error:
-            status, detail = "failed", error.message
+            status, detail = "failed", str(error) or error.code
         except Exception as error:  # a run that breaks is logged, it never takes the brain down
             status, detail = "failed", str(error) or type(error).__name__
         seconds = f"{time.monotonic() - clock:.1f} s"
-        self.store.apply({"entity": "automation_run", "op": "update", "id": run_id,
-                          "data": {"st": status, "d": seconds, "x": detail[:200]}}, by="system")
-        self.store.apply({"entity": "automation", "op": "update", "id": row["id"],
-                          "data": {"last": _stamp(self.now())}}, by="system")
+        data = {"st": status, "d": seconds, "x": detail[:200]}
+        if harness_run:
+            data["run"] = harness_run
+        try:
+            self.store.apply({"entity": "automation_run", "op": "update", "id": run_id, "data": data}, by="system")
+        except CommandError as error:  # the log row must end, even when its link cannot be stored
+            status, detail = "failed", f"{detail} (log: {error})"
+            self.store.apply({"entity": "automation_run", "op": "update", "id": run_id,
+                              "data": {"st": "failed", "d": seconds, "x": detail[:200]}}, by="system")
+        if self.store.read({"entity": "automation", "id": row["id"]}):
+            self.store.apply({"entity": "automation", "op": "update", "id": row["id"],
+                              "data": {"last": _stamp(self.now())}}, by="system")
+        if status == "waiting" and harness_run:
+            self._waiting_runs()[harness_run] = (run_id, row)
         if status == "failed":
             self._fail_visibly(row, detail)
 
-    async def _outcome(self, row: dict[str, Any]) -> tuple[str, str]:
+    async def _outcome(self, row: dict[str, Any]) -> tuple[str, str, str | None]:
         model = row.get("model")
         if model == CODE:
             action = self.code_actions.get(row["id"])
             if action is None:
-                return "failed", "No code action is registered for this automation"
+                return "failed", "No code action is registered for this automation", None
             result = action(row)
             text = await result if inspect.isawaitable(result) else result
-            return "ok", str(text or "done")
+            return "ok", str(text or "done"), None
         if model and model not in await self.models():
-            return "failed", f"Model {model} is not available; the run did not start (no fallback model)"
-        scope = None
+            return "failed", f"Model {model} is not available; the run did not start (no fallback model)", None
+        # No folder means no file access at all: an empty scope, never the agent's own (CONTRACTS §23).
+        scope: dict[str, Any] = {"read": [], "write": [], "network": False, "terminal": False}
         if row.get("project"):
             folder = self._folder(row["project"])
-            (folder / "research").mkdir(exist_ok=True)
-            scope = {"read": [str(folder)], "write": [str(folder / "research")], "network": False, "terminal": False}
+            research = folder / "research"
+            research.mkdir(exist_ok=True)
+            if not research.resolve().is_relative_to(folder.resolve()):
+                raise CommandError("scope_denied", f"{folder.name}/research leads outside the project folder")
+            scope = {"read": [str(folder)], "write": [str(research)], "network": False, "terminal": False}
         task = f"Automation: {row['n']}\n\nWhen: {row.get('tl') or row.get('tk')}\nDo: {row['act']}"
         run = await self.start_run(row.get("agent") or "main", task, model=model or None, scope=scope)
         status, detail = "ok", "done"
         async for event in run.events():
             kind, data = event.get("kind"), event.get("data") or {}
             if kind == "ask":
-                return "waiting", "Waits for approval in Prepared for you"
+                return "waiting", "Waits for approval in Prepared for you", getattr(run, "id", None)
             if kind == "result":
-                text = data.get("text") if isinstance(data, dict) else str(data)
-                error = data.get("error") if isinstance(data, dict) else None
-                status, detail = ("failed", str(error)) if error else ("ok", str(text or "done"))
-        return status, detail
+                status, detail = _result(data)
+        return status, detail, getattr(run, "id", None)
+
+    def _waiting_runs(self) -> dict[str, tuple[str, dict[str, Any]]]:
+        """Runs paused for an approval, by harness run id; rebuilt from the run log after a restart."""
+        if self._waiting is None:
+            self._waiting = {}
+            automations = {row["id"]: row for row in self.store.read({"entity": "automation"})}
+            for entry in self.store.read({"entity": "automation_run"}):
+                if entry.get("st") == "waiting" and entry.get("run"):
+                    # Linked by id, so a rename keeps the link; a deleted automation still gets its log row ended.
+                    row = automations.get(entry.get("automation") or "") or {"id": entry.get("automation"), "n": entry.get("n")}
+                    self._waiting[entry["run"]] = (entry["id"], row)
+        return self._waiting
+
+    def on_run_event(self, event: dict[str, Any]) -> None:
+        """The harness event hook: a run that waited for an approval finishes later; its log row follows it."""
+        if event.get("kind") != "result" or not event.get("runId"):
+            return
+        found = self._waiting_runs().pop(str(event["runId"]), None)
+        if found is None:
+            return
+        run_id, row = found
+        status, detail = _result(event.get("data") or {})
+        self.store.apply({"entity": "automation_run", "op": "update", "id": run_id,
+                          "data": {"st": status, "x": detail[:200]}}, by="system")
+        if status == "failed":
+            self._fail_visibly(row, detail)
 
     def _fail_visibly(self, row: dict[str, Any], detail: str) -> None:
         moment = self.now()
@@ -280,6 +424,8 @@ class Automations:
         model = str(value or "").strip()
         if not model:
             raise CommandError("bad_args", "An automation needs a model (provider:model) or code")
+        if model == CODE and not self.code_actions:
+            raise CommandError("model_unavailable", "No code actions are available yet; choose a model")
         if model != CODE and model not in await self.models():
             raise CommandError("model_unavailable", f"Model {model} is not offered by any connected provider")
         return model
@@ -287,8 +433,9 @@ class Automations:
     def _folder(self, project_id: str) -> Path:
         rows = self.store.read({"entity": "project", "id": str(project_id)})
         base = self._projects_root()
-        folder = base / rows[0]["name"] if rows and base else None
-        if folder is None or not folder.is_dir():
+        name = folder_name(rows[0].get("name")) if rows else None
+        folder = base / name if name and base else None
+        if folder is None or not folder.is_dir() or not folder.resolve().is_relative_to(base.resolve()):
             raise CommandError("unknown_project", f"No project folder for {project_id}")
         return folder
 
@@ -308,6 +455,27 @@ class Automations:
         if not rows:
             raise CommandError("not_found", f"No suggestion {suggestion_id}")
         return rows[0]
+
+
+def folder_name(value: Any) -> str | None:
+    """A project name usable as ONE folder below the projects root: no separators, no `.`/`..`, not absolute."""
+    name = str(value or "").strip()
+    if not name or name in (".", "..") or "/" in name or "\\" in name or Path(name).name != name:
+        return None
+    return name
+
+
+def _signature(row: dict[str, Any]) -> list[Any]:
+    """What a planned entry depends on: an edit to any of these makes the entry stale."""
+    return [row.get("tk"), row.get("tl"), row.get("model"), row.get("project"), row.get("agent")]
+
+
+def _result(data: Any) -> tuple[str, str]:
+    if not isinstance(data, dict):
+        return "ok", str(data or "done")
+    if data.get("error") or data.get("status") in ("failed", "cancelled"):
+        return "failed", str(data.get("error") or f"The run was {data.get('status')}")
+    return "ok", str(data.get("text") or "done")
 
 
 def _text(args: dict[str, Any], key: str) -> str:

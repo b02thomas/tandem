@@ -3,7 +3,9 @@ stored model or a visible failure, run now, toggle, suggestions accepted into a 
 
 import asyncio
 import json
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -101,6 +103,8 @@ def test_create_stores_category_folder_model_and_derives_the_box(env):
     ({"model": "openai:gpt-9"}, "model_unavailable"),
     ({"model": ""}, "bad_args"),
     ({"project": "nope"}, "unknown_project"),
+    ({"detail": "Weekdays 07:00"}, "bad_schedule"),  # a timed trigger the clock could never fire is refused
+    ({"trigger": "heartbeat", "detail": "sometimes"}, "bad_schedule"),
 ])
 def test_create_refuses_bad_input(env, over, code):
     with pytest.raises(CommandError) as caught:
@@ -109,8 +113,13 @@ def test_create_refuses_bad_input(env, over, code):
     assert env["store"].read({"entity": "automation"}) == []
 
 
-def test_create_without_a_folder_has_no_file_rights_and_code_needs_no_model_check(env):
-    aid = make(env["auto"], project=None, model="code", category="health")
+def test_create_without_a_folder_shows_no_folder_and_code_needs_a_code_action(env):
+    with pytest.raises(CommandError) as caught:  # nothing registers code actions yet: `code` would always fail
+        make(env["auto"], project=None, model="code", category="health")
+    assert caught.value.code == "model_unavailable"
+    auto = env["auto"]
+    auto.code_actions = {"sync": lambda row: "synced"}
+    aid = make(auto, project=None, model="code", category="health")
     row = env["store"].read({"entity": "automation", "id": aid})[0]
     assert "project" not in row and row["model"] == "code" and row["box"] == "No folder"
 
@@ -221,7 +230,7 @@ def test_accept_takes_the_chosen_folder_and_dismiss_remembers_the_pattern(env):
 
 def test_list_filters_by_category_folder_and_text(env):
     make(env["auto"], name="Verein digest")
-    make(env["auto"], name="Steps", category="health", project=None, model="code")
+    make(env["auto"], name="Steps", category="health", project=None)
     auto = env["auto"]
     assert [r["n"] for r in auto.list({"category": "health"})] == ["Steps"]
     assert [r["n"] for r in auto.list({"project": "verein"})] == ["Verein digest"]
@@ -231,7 +240,11 @@ def test_list_filters_by_category_folder_and_text(env):
 
 @pytest.mark.parametrize("text, now, expect", [
     ("07:30", "2026-12-16 07:00", "2026-12-16 07:30"),
-    ("07:30 · Daily", "2026-12-16 08:00", "2026-12-17 07:30"),
+    ("Daily 07:30", "2026-12-16 08:00", "2026-12-17 07:30"),
+    ("7:30 pm", "2026-12-16 08:00", "2026-12-16 19:30"),
+    ("12:15 am", "2026-12-16 08:00", "2026-12-17 00:15"),
+    ("every Monday at 8:00", "2026-12-16 09:00", "2026-12-21 08:00"),
+    ("Fridays 17:00", "2026-12-16 09:00", "2026-12-18 17:00"),
     ("Every day 07:00", "2026-12-16 06:00", "2026-12-16 07:00"),
     ("Mon 08:00", "2026-12-16 09:00", "2026-12-21 08:00"),  # 16.12.2026 is a Wednesday
     ("Sun 18:00", "2026-12-20 17:00", "2026-12-20 18:00"),
@@ -243,13 +256,28 @@ def test_next_due_reads_the_trigger_text(text, now, expect):
     assert next_due(text, datetime.fromisoformat(now)) == datetime.fromisoformat(expect)
 
 
-@pytest.mark.parametrize("text", ["New mail matches Verein keywords", "Readiness < 70%", "Every 2 min", "", "25:00"])
+@pytest.mark.parametrize("text", ["New mail matches Verein keywords", "Readiness < 70%", "Every 2 min", "", "25:00",
+                                  "Monthly 07:00", "Weekly 07:00", "Weekdays 07:00", "Mon-Fri 08:00",
+                                  "1st of month 09:00", "07:30 · Daily", "Tue sync ends after 11:15", "13:00 pm"])
 def test_next_due_has_no_time_for_event_triggers_or_nonsense(text):
     assert next_due(text, datetime(2026, 12, 16, 9, 0)) is None
 
 
-def test_monthly_is_not_read_as_monday():
-    assert next_due("Monthly 07:00", datetime(2026, 12, 16, 6, 0)) == datetime(2026, 12, 16, 7, 0)
+def test_next_due_keeps_the_wall_clock_across_a_daylight_saving_change(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    time.tzset()
+    # The brain's clock is datetime.now().astimezone(): a FIXED offset (+01:00 on Saturday 27.3.2027). Clocks go
+    # forward on Sunday, so a daily 07:00 run must land at 07:00 +02:00, not 08:00.
+    before = datetime(2027, 3, 27, 9, 0).astimezone()
+    assert before.utcoffset() == timedelta(hours=1)
+    due = next_due("Daily 07:00", before)
+    assert (due.date().isoformat(), due.hour, due.utcoffset()) == ("2027-03-28", 7, timedelta(hours=2))
+    weekly = next_due("Mon 07:00", before)
+    assert (weekly.date().isoformat(), weekly.hour, weekly.utcoffset()) == ("2027-03-29", 7, timedelta(hours=2))
+    zoned = next_due("Daily 07:00", datetime(2027, 3, 27, 9, 0, tzinfo=ZoneInfo("Europe/Berlin")))
+    assert (zoned.hour, zoned.utcoffset()) == (7, timedelta(hours=2))
+    monkeypatch.delenv("TZ")
+    time.tzset()
 
 
 def test_the_agent_tool_takes_category_and_folder_and_refuses_an_unknown_one():
@@ -260,11 +288,333 @@ def test_the_agent_tool_takes_category_and_folder_and_refuses_an_unknown_one():
     tool = {fn.__name__: fn for fn in create_registry(store).functions}["create_automation"]
     base = {"name": "Digest", "trigger": "mail", "action": "Summarize", "approval": "Always ask", "sandbox_policy": "read-only"}
     row = tool(**base, project="verein", detail="New mail from the board", model=MODEL)
-    assert (row["category"], row["project"], row["model"], row["tl"]) == ("mail", "verein", MODEL, "New mail from the board")
+    assert (row["category"], row["project"], row["tl"]) == ("mail", "verein", "New mail from the board")
+    assert "model" not in row  # the store-only fallback stores no model, so it is never scheduled
     assert row["box"] == "read: Verein/ · write: Verein/research/"
-    assert tool(**base)["box"] == "read-only"
-    for bad, code in (({"category": "games"}, "bad_args"), ({"project": "nope"}, "unknown_project")):
+    assert tool(**base)["box"] == "No folder"  # the box follows the folder, never the free sandbox text
+    store.apply({"entity": "project", "op": "insert", "data": {"id": "evil", "name": "../Outside", "mono": "EV", "kw": []}})
+    for bad, code in (({"category": "games"}, "bad_args"), ({"project": "nope"}, "unknown_project"),
+                      ({"project": "evil"}, "unknown_project")):
         with pytest.raises(CommandError) as caught:
             tool(**base, **bad)
         assert caught.value.code == code
     store.close()
+
+
+# --- regressions from the cold review of M18 (one test per finding) ------------------------------------------------
+
+class ScopeRecorder:
+    """Records what the run may touch."""
+
+    def __init__(self, *, agent, scope, **_kwargs):
+        self.agent, self.scope = agent, scope
+
+    async def events(self, task, thread_id, *, resume=None):
+        SEEN.append({"read": list(self.scope.read_roots), "write": list(self.scope.write_roots), "model": self.agent.get("model")})
+        yield {"kind": "result", "data": {"text": "looked"}}
+
+
+class AskFirst:
+    """Asks for an approval on the first pass, finishes after the answer."""
+
+    def __init__(self, *, agent, scope, **_kwargs):
+        self.agent, self.scope = agent, scope
+
+    async def events(self, task, thread_id, *, resume=None):
+        if resume is None:
+            yield {"kind": "ask", "data": {"askId": "a1", "tool": "write_file", "args": {}}}
+            return
+        yield {"kind": "result", "data": {"text": "written after approval"}}
+
+
+class Throws:
+    def __init__(self, **_kwargs):
+        pass
+
+    async def events(self, task, thread_id, *, resume=None):
+        raise RuntimeError("adapter broke")
+        yield  # pragma: no cover
+
+
+def with_adapter(env, factory, **kwargs):
+    harness = Harness(env["home"], models=Models(), adapter_factories={"probe": factory}, **kwargs)
+    auto = Automations(env["home"], env["store"], start_run=harness.start, models=env["auto"].models,
+                       default_model=env["auto"].default_model)
+    return harness, auto
+
+
+def test_a_command_error_during_the_run_fails_visibly_instead_of_hanging(env):
+    async def refuse(*_args, **_kwargs):
+        raise CommandError("invalid_agent", "Agent main is missing or invalid")
+
+    auto = Automations(env["home"], env["store"], start_run=refuse, models=env["auto"].models)
+
+    async def go():
+        aid = (await auto.create({"name": "A", "trigger": "schedule", "detail": "07:00", "action": "x",
+                                  "approval": "Always ask", "project": "verein", "model": MODEL}))["id"]
+        started = await auto.run_now({"id": aid})
+        await auto.drain()
+        return aid, started
+
+    aid, started = run(go())
+    log = env["store"].read({"entity": "automation_run", "id": started["id"]})[0]
+    assert (log["st"], log["x"]) == ("failed", "Agent main is missing or invalid")
+    assert env["store"].read({"entity": "automation", "id": aid})[0]["last"] != "Never"
+    assert [n["kind"] for n in env["store"].read({"entity": "notification"})] == ["automation_failed"]
+
+
+def test_a_project_folder_removed_before_the_run_fails_visibly(env):
+    async def go():
+        await open_harness(env)
+        aid = (await env["auto"].create({"name": "A", "trigger": "schedule", "detail": "07:00", "action": "x",
+                                         "approval": "Always ask", "project": "verein", "model": MODEL}))["id"]
+        (env["brain"] / "Verein").rename(env["brain"] / "Verein-old")
+        started = await env["auto"].run_now({"id": aid})
+        await env["auto"].drain()
+        return started
+
+    started = run(go())
+    log = env["store"].read({"entity": "automation_run", "id": started["id"]})[0]
+    assert log["st"] == "failed" and "No project folder" in log["x"]
+    assert env["store"].read({"entity": "notification"})
+
+
+def test_a_run_without_a_folder_gets_no_file_access_at_all(env):
+    # The shipped main agent reads the whole Second Brain and writes Prepared/Memory; an automation without a folder
+    # must not inherit that.
+    (env["home"] / "Agents" / "main" / "AGENT.md").write_text(
+        "---\nname: Main\nharness: probe\nmodel: test:model\nscope:\n  read: [.]\n  write: [Prepared, Memory]\n---\nMain.\n")
+    harness, auto = with_adapter(env, ScopeRecorder)
+
+    async def go():
+        await harness.open()
+        aid = (await auto.create({"name": "A", "trigger": "schedule", "detail": "07:00", "action": "x",
+                                  "approval": "Always ask", "model": MODEL}))["id"]
+        await auto.run_now({"id": aid})
+        await auto.drain()
+
+    run(go())
+    assert SEEN == [{"read": [], "write": [], "model": MODEL}]
+
+
+def test_a_waiting_run_keeps_its_model_and_scope_across_a_restart_and_its_log_row_finishes(env):
+    harness, auto = with_adapter(env, AskFirst)
+
+    async def first():
+        await harness.open()
+        aid = (await auto.create({"name": "A", "trigger": "schedule", "detail": "07:00", "action": "x",
+                                  "approval": "Always ask", "project": "verein", "model": MODEL}))["id"]
+        started = await auto.run_now({"id": aid})
+        await auto.drain()
+        return started
+
+    started = run(first())
+    log = env["store"].read({"entity": "automation_run", "id": started["id"]})[0]
+    assert log["st"] == "waiting" and log["run"].startswith("run_")
+
+    # The automation is renamed while it waits; then a restart: a new harness and a new Automations know nothing but
+    # the disk and the store, and the link must hold by id, not by name.
+    env["store"].apply({"entity": "automation", "op": "update", "id": log["automation"], "data": {"n": "Renamed"}})
+    _, after = with_adapter(env, AskFirst)
+    restarted = Harness(env["home"], models=Models(), adapter_factories={"probe": AskFirst}, on_event=after.on_run_event)
+
+    async def second():
+        await restarted.open()
+        resumed = await restarted.restore(log["run"])
+        seen = (resumed.agent.get("model"), resumed.agent.get("scope"))
+        await resumed.answer("a1", "yes")
+        async for _event in resumed.events():
+            pass
+        return seen
+
+    model, scope = run(second())
+    assert model == MODEL
+    assert scope["write"] == [str(env["brain"] / "Verein" / "research")]
+    done = env["store"].read({"entity": "automation_run", "id": started["id"]})[0]
+    assert (done["st"], done["x"]) == ("ok", "written after approval")
+
+
+def test_a_project_name_that_leaves_the_projects_root_is_refused(env):
+    (env["home"].parent / "Outside").mkdir()
+    env["store"].apply({"entity": "project", "op": "insert", "data": {"id": "evil", "name": "../Outside", "mono": "EV", "kw": []}})
+    with pytest.raises(CommandError) as caught:
+        make(env["auto"], project="evil")
+    assert caught.value.code == "unknown_project"
+
+
+def test_an_event_trigger_is_never_scheduled_even_with_a_time_in_its_text(env):
+    planned = []
+    env["auto"].schedule = lambda due, payload: planned.append(payload["id"])
+    make(env["auto"], trigger="calendar", detail="Tue 11:15")
+    make(env["auto"], trigger="mail", detail="07:00")
+    timed = make(env["auto"], trigger="schedule", detail="Tue 11:15")
+    assert planned == [timed]
+
+
+def test_an_edited_automation_drops_its_old_schedule_entry(env):
+    planned = []
+    env["auto"].schedule = lambda due, payload: planned.append(payload)
+
+    async def go():
+        await open_harness(env)
+        aid = (await env["auto"].create({"name": "A", "trigger": "schedule", "detail": "07:00", "action": "x",
+                                         "approval": "Always ask", "project": "verein", "model": MODEL}))["id"]
+        env["store"].apply({"entity": "automation", "op": "update", "id": aid, "data": {"tl": "18:00"}})
+        await env["auto"].on_schedule(planned[0])
+        await env["auto"].drain()
+
+    run(go())
+    assert SEEN == [] and env["store"].read({"entity": "automation_run"}) == []
+    assert len(planned) == 2 and "18:00" in planned[-1]["sig"]  # the new time is planned, not just the old one dropped
+
+
+def test_one_run_per_automation_at_a_time(env):
+    gate = asyncio.Event()
+
+    class Slow:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def events(self, task, thread_id, *, resume=None):
+            await gate.wait()
+            yield {"kind": "result", "data": {"text": "done"}}
+
+    harness, auto = with_adapter(env, Slow)
+    planned = []
+    auto.schedule = lambda due, payload: planned.append(payload)
+
+    async def go():
+        await harness.open()
+        aid = (await auto.create({"name": "A", "trigger": "schedule", "detail": "07:00", "action": "x",
+                                  "approval": "Always ask", "project": "verein", "model": MODEL}))["id"]
+        await auto.run_now({"id": aid})
+        await asyncio.sleep(0)
+        with pytest.raises(CommandError) as caught:
+            await auto.run_now({"id": aid})
+        await auto.on_schedule(planned[0])
+        gate.set()
+        await auto.drain()
+        return caught.value.code
+
+    assert run(go()) == "busy"
+    states = sorted(r["st"] for r in env["store"].read({"entity": "automation_run"}))
+    assert states == ["ok", "skipped"]
+
+
+def test_the_agent_tool_uses_the_same_checks_as_the_dialog(env):
+    from tandem_brain.tools.registry import create_registry
+
+    template = {fn.__name__: fn for fn in create_registry(env["store"]).functions}["create_automation"]
+    tool = env["auto"].agent_tool(template)
+    planned = []
+    env["auto"].schedule = lambda due, payload: planned.append(payload["id"])
+    assert tool.__name__ == "create_automation" and tool.__doc__ == template.__doc__
+    base = {"name": "Digest", "trigger": "schedule", "detail": "07:00", "action": "Summarize", "approval": "Always ask",
+            "sandbox_policy": "write: /"}
+    made = run(tool(**base, project="verein"))
+    row = env["store"].read({"entity": "automation", "id": made["id"]})[0]
+    assert (row["model"], row["box"]) == (MODEL, "read: Verein/ · write: Verein/research/")
+    assert planned == [made["id"]]
+    with pytest.raises(CommandError) as caught:
+        run(tool(**base, model="openai:gpt-9"))
+    assert caught.value.code == "model_unavailable"
+
+
+def test_a_scheduled_automation_runs_at_night_at_its_own_time(tmp_path):
+    from tandem_brain.scheduler import Scheduler
+
+    class Clock:
+        def __init__(self, now):
+            self.value = now
+
+        def now(self):
+            return self.value
+
+        def call_later(self, delay, callback):
+            return type("Handle", (), {"cancel": lambda self: None})()
+
+    clock = Clock(datetime(2026, 12, 12, 23, 0).astimezone())
+    called = []
+    scheduler = Scheduler(tmp_path, clock, routes={"automation": called.append, "work": lambda: called.append("work")})
+    scheduler.at(clock.now(), "automation", {"id": "a1"})
+    scheduler.at(clock.now(), "work")
+    asyncio.run(scheduler.run_due())
+    assert called == [{"id": "a1"}]  # the user's 23:00 automation ran; other generic work still waits for morning
+
+
+def test_a_run_that_throws_reaches_the_event_hook_as_a_failed_result(env):
+    seen = []
+    harness = Harness(env["home"], models=Models(), adapter_factories={"probe": Throws}, on_event=seen.append)
+
+    async def go():
+        await harness.open()
+        started = await harness.start("main", "do it")
+        async for _event in started.events():
+            pass
+
+    run(go())
+    assert [e["data"] for e in seen if e.get("kind") == "result"] == [{"status": "failed", "error": "adapter broke"}]
+
+
+def test_cancelling_a_running_run_reports_one_result_not_two(env):
+    seen = []
+    gate = asyncio.Event()
+
+    class Hangs:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def events(self, task, thread_id, *, resume=None):
+            await gate.wait()
+            yield {"kind": "result", "data": {"text": "never"}}
+
+    harness = Harness(env["home"], models=Models(), adapter_factories={"probe": Hangs}, on_event=seen.append)
+
+    async def go():
+        await harness.open()
+        started = await harness.start("main", "do it")
+        await asyncio.sleep(0)
+        await started.cancel()
+
+    run(go())
+    assert [e["data"] for e in seen if e.get("kind") == "result"] == [{"status": "cancelled"}]
+
+
+def test_an_agent_made_automation_is_recorded_as_the_agents_change(env):
+    from tandem_brain.tools.registry import create_registry
+
+    template = {fn.__name__: fn for fn in create_registry(env["store"]).functions}["create_automation"]
+    events = []
+    env["store"].subscribe(events.append)
+    made = run(env["auto"].agent_tool(template)(name="Digest", trigger="schedule", detail="07:00", action="x",
+                                                 approval="Always ask", sandbox_policy="read-only"))
+    assert [e["by"] for e in events if e["entity"] == "automation" and e["id"] == made["id"]] == ["agent"]
+
+
+def test_editing_schedule_via_store_apply_replans_immediately(env):
+    berlin = ZoneInfo("Europe/Berlin")
+    wed = datetime(2026, 12, 16, 12, 0, tzinfo=berlin)  # Wednesday
+    planned: list[tuple[datetime, dict]] = []
+    auto = env["auto"]
+    auto.now = lambda: wed
+    auto.schedule = lambda due, payload: planned.append((due, payload))
+    env["store"].subscribe(auto.on_store_change)
+
+    aid = make(auto, detail="Mon 08:00")
+    assert len(planned) == 1
+    assert planned[0][0] == datetime(2026, 12, 21, 8, 0, tzinfo=berlin)
+
+    # Updating a non-schedule field (like `last`) must not re-plan.
+    env["store"].apply({"entity": "automation", "op": "update", "id": aid, "data": {"last": "Wed 16 Dec 12:00"}}, by="system")
+    assert len(planned) == 1
+
+    # Editing the schedule to daily 07:00 immediately plans Thursday 07:00 and invalidates Monday's entry.
+    env["store"].apply({"entity": "automation", "op": "update", "id": aid, "data": {"tl": "07:00"}}, by="you")
+    assert len(planned) == 2
+    assert planned[1][0] == datetime(2026, 12, 17, 7, 0, tzinfo=berlin)
+    assert planned[1][1]["gen"] > planned[0][1]["gen"]
+
+    # Firing the stale Monday entry does nothing.
+    run(auto.on_schedule(planned[0][1]))
+    assert len(planned) == 2
+    assert env["store"].read({"entity": "automation_run"}) == []

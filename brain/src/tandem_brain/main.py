@@ -101,7 +101,17 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     memory = Memory(config.home, store, dream_model=resolve_dream_model)
     user_tools = user_mcp_tools(senses) if senses else ()
     mail = mail_tools(store, SensesComposioClient(store, senses), cards=cards) if senses else ()
-    functions = (*tool_registry.functions, cards_tool(cards), *memory_tools(memory), *user_tools, *mail)
+    automations = Automations(
+        config.home, store,
+        start_run=lambda *args, **kwargs: harness_runner.start(*args, **kwargs),
+        models=lambda: available_models(config.home, senses),
+        default_model=lambda: automation_default_model(),
+        publish=hub.publish,
+    )
+    # Agents create automations through the same checks as the dialog (model offered, folder exists, armed at once).
+    registry_functions = tuple(automations.agent_tool(fn) if fn.__name__ == "create_automation" else fn
+                               for fn in tool_registry.functions)
+    functions = (*registry_functions, cards_tool(cards), *memory_tools(memory), *user_tools, *mail)
     run_tokens = RunTokens()
     harness_runner = harness.Harness(
         config.home,
@@ -117,6 +127,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     def on_run_event(event: dict[str, Any]) -> None:
         chat.on_run_event(event)
         ask_card(event)
+        automations.on_run_event(event)
 
     harness_runner.on_event = on_run_event
 
@@ -167,16 +178,10 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         chat_model = roles.get("chat")
         return chat_model if isinstance(chat_model, str) and chat_model in offered else None
 
-    automations = Automations(
-        config.home, store,
-        start_run=harness_runner.start,
-        models=lambda: available_models(config.home, senses),
-        default_model=automation_default_model,
-        publish=hub.publish,
-    )
     scheduler = Scheduler(config.home, LoopClock(), cards=cards, routes={"job": dispatch_job, "automation": automations.on_schedule}, heartbeat=heartbeat, post=post_heartbeat, dream=memory.dream)
     automations.schedule = lambda due, payload: scheduler.at(due, "automation", payload)
     automations.arm_all()
+    store.subscribe(automations.on_store_change)
     voice = VoiceBridge(
         config.home,
         store=store,

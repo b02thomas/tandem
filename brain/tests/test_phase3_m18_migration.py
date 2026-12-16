@@ -13,6 +13,7 @@ NEW = {
     "automation": {"project", "category", "model", "agent", "paused_by_archive"},
     "automation_suggestion": {"project", "category"},
     "card": {"project"},
+    "automation_run": {"automation", "run"},  # 005_automation_run_link
 }
 
 
@@ -90,4 +91,25 @@ def test_new_inserts_without_the_new_fields_still_work_and_bad_category_is_refus
 def test_card_project_is_stored(phase2_db):
     s = Store(phase2_db)
     assert ("project", "text", False) in s.columns["card"]
+    s.close()
+
+
+def test_a_store_that_already_ran_004_gets_the_run_link_from_005(tmp_path):
+    """004 was committed and applied before the run link existed; the link arrives through 005, never by editing 004."""
+    folder = tmp_path / "upto4"
+    folder.mkdir()
+    for name in (*PHASE2, "004_automations_v2.sql"):
+        shutil.copy(MIGRATIONS / name, folder)
+    path = tmp_path / "v4.db"
+    old = Store(path, folder)
+    assert old.version == 4
+    old.apply({"entity": "automation_run", "op": "insert", "data": {"id": "r1", "t": "Mon", "n": "A", "st": "ok", "d": "1 s", "x": "done"}})
+    old.close()
+    s = Store(path)
+    assert s.version >= 5
+    table = {r[1] for r in s.db.execute('PRAGMA table_info("automation_run")')}
+    assert {"automation", "run"} <= table
+    s.apply({"entity": "automation_run", "op": "update", "id": "r1", "data": {"run": "run_x", "automation": "a1"}})
+    row = s.read({"entity": "automation_run", "id": "r1"})[0]
+    assert (row["x"], row["run"], row["automation"]) == ("done", "run_x", "a1")
     s.close()
