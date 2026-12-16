@@ -52,3 +52,20 @@ Ein Eintrag je erledigtem oder blockiertem Ticket: Datum · Ticket · Ergebnis �
 - Kalt-Review: 3 Runden. Runde 3: Änderungen über `store.apply` planen sofort neu (`Automations.on_store_change`, Regressionstest), Migrationsnummern in den Docs folgen der Ausführungsreihenfolge (005 Run-Link, 006 Wearables, 007 Updates).
 - Battery: senses 0 · brain 0 (402 passed) · ui 0 (17 passed) · desktop 0 (43 passed) · build 0.
 - Screenshots: `docs/phase-3/shots/automations.png`, `automations-empty.png`.
+
+## 2026-12-16 · M19 + M20 integriert und kalt geprüft (Branch `feat/m21-first-run`)
+
+- `feat/m19-agent-spawn` und `feat/m20-wearables` auf M18 gemergt (Konflikte in `main.py`, CONTRACTS, M20-Doc, README, `fake.js`, `contract.test.mjs` von Hand gelöst).
+- M19 Kalt-Review (6 Befunde, alle behoben, je mit Test): Werkzeuge tragen jetzt ihre Reichweite (`tandem_reach` = local/network/terminal), statt über eine Namensliste gefiltert zu werden; ein nicht deklariertes Werkzeug ist für Nicht-Main-Agenten gesperrt. `scope_grant` gilt nur für eine Karte, die der Brain selbst ausgestellt hat (`agents.grants`). Kontext nur als Datei. Ein CLI-Agent behält ohne Modell seinen Harness. Der tote `scope`-Parameter in `claude_code.py` ist entfernt. Gemini schließt seine eingebauten Werkzeuge aus. Dazu: Archivieren bricht die offenen Läufe des Agenten ab.
+- M20 Kalt-Review (6 Warnungen): Mindestintervall je Quelle erzwungen; `route()` übersteht eine fehlerhafte Quelle; Trennen während eines Syncs überschreibt nichts; Zone und Splits nur aus echten Daten; manuelle Einträge mit lokalem Datum. Offen als bekannte Grenze: Strava-Dedupe vergleicht „moving“ mit „elapsed“ (SUSPECTED).
+- Offen (BLOCKED: Owner): WHOOP-Slugs nicht gepinnt (kein Composio-Key), `garminconnect` 0.3.22 und `curl-cffi` ohne Reputationsprüfung (offline).
+
+## 2026-12-16 · M21 Erste Schritte (Branch `feat/m21-first-run`)
+
+- Umgesetzt: T21.1–T21.5. `weekly_goals` in `calc/training.py` (Tabelle je Ziel × Stufe), `fitness.setup` in `brain/src/tandem_brain/fitness.py`. Der Fitness Coach plant die Woche nur als JSON nach §20; ein Schema-Check verwirft alles andere und fällt auf `Skills/workout-plan/defaults.json` zurück (Karte mit „(template)“). Nimmt man die Karte an, entstehen Vorlage und geplante Workouts sowie eine zweite Karte `shift` für die Kalenderblöcke, aber kein Kalendereintrag ohne deren Freigabe.
+- UI: Einrichtung in sechs Schritten auf der leeren Fitness-Seite, neu startbar unter Templates & goals. Die Karte `workout_plan` in Prepared hat je Einheit einen Tag-Wähler; auf einem belegten Tag tauschen die beiden Einheiten. Health beginnt mit drei Wegen; Schlafziel und Zielbettzeit sind Einstellungen (`sleepGoalH`, `bedtime`) und steuern beide Grafiken und die Serie. Finance zeigt eine Checkliste statt Null-KPIs. `?fresh=1` startet den Fake als Neuinstallation.
+- Annahme: Der Profil-Schritt ist Pflicht (Ziel, Tage, Profil), weil Kalorien und Protein ihn brauchen. Sportarten und Erfahrung lassen sich überspringen.
+- Tests: `brain/tests/test_phase3_m21_fitness.py` (22), `ui/test/m21-first-run.spec.mjs` (3). `health-data.spec` erwartet jetzt den Einstieg statt des alten Leerzustands.
+- T21.6 offen: Die `design-beweis`-Probe auf den drei Einstiegen (`?page=…&fresh=1`) findet keine neue Befundklasse. Alle Treffer an den neuen Elementen sind App-weite Tokens, die auch Settings zeigt: Flächenkontrast von `.btn`/`.chip`/`.card`/`.fld input` unter 3:1 (die Probe ist strenger als WCAG 1.4.11) und `.btn.xs` 22 px hoch bei 375 px. Diese Tokens zu ändern ist eine eigene Design-Aufgabe, keine von M21. Nicht geprüft: die Karte `workout_plan` in Prepared (liegt hinter einem Klick).
+- Screenshots: `fresh-fitness-setup.png`, `fresh-fitness-goals.png`, `fresh-workout-plan-card.png`, `fresh-health-start.png`, `fresh-finance-start.png`.
+

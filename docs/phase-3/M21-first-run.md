@@ -7,14 +7,14 @@ Wer Fitness, Health & Sleep oder Finance & Admin zum ersten Mal öffnet, sieht k
 
 ## Tickets
 
-- [ ] **T21.1 Ziel-Rechnung im Code**
+- [x] **T21.1 Ziel-Rechnung im Code**
   - Do: `weekly_goals(goal, sports, days, minutes, level, *, weight_kg, calories)` in `brain/src/tandem_brain/calc/training.py`, Ergebnis `{sessions, km, vol, min, protein}`. `calories` kommt vorher aus `calc/nutrition.py` `tdee(...)` plus Zielaufschlag (§20).
     - `sessions = len(days)` und `min = len(days) × minutes`.
     - `km` und `vol` kommen aus einer Tabelle je `goal × level`, nur für Sportarten, die auswählt sind (Lauf/Rad/Schwimmen → km, Kraft → vol).
     - `protein` kommt aus `calc/nutrition.py` `macro_targets(calories=…, weight_kg=…)`. Diese Funktion verlangt beide Werte als Keyword-Argumente.
   - Done when: pytest fixiert die Tabelle (je Ziel und Stufe ein Fall plus Grenzfälle: 0 Tage, nur Mobility).
 
-- [ ] **T21.2 Fitness-Einrichtung (Karte auf der leeren Seite)**
+- [x] **T21.2 Fitness-Einrichtung (Karte auf der leeren Seite)**
   - Do: In `ui/pages/fitness.js` ersetzt eine mehrstufige Karte den Leerzustand „Plan your week“. Fortschritt oben, Zurück/Weiter, jeder Schritt einzeln überspringbar bis auf Ziel und Tage.
     1. **Ziel:** Muskelaufbau · Ausdauer · Abnehmen · Gesundheit.
     2. **Sportarten:** Mehrfachauswahl aus `SPORTS`.
@@ -26,7 +26,7 @@ Wer Fitness, Health & Sleep oder Finance & Admin zum ersten Mal öffnet, sieht k
     Abschluss ruft `fitness.setup` (§20). Die Seite zeigt dann die Wochenziele und den Hinweis „Dein Plan wird vorbereitet – du findest ihn unter Prepared for you“. Header-Aktion „Ziele & Plan neu einrichten“ in den Templates & goals.
   - Done when: Playwright auf frischem Workspace (Fake-Adapter): alle sechs Schritte, Ziele stehen in der Woche, Zurück behält Eingaben, „Später“ bei der Uhr funktioniert.
 
-- [ ] **T21.3 Wochenplan vom Fitness Coach (Prepared-Karte)**
+- [x] **T21.3 Wochenplan vom Fitness Coach (Prepared-Karte)**
   - Do:
     - `fitness.setup` startet den Agenten aus `Agents/templates/fitness-coach` (wird beim ersten Mal nach `Agents/fitness-coach/` kopiert) mit Skill `Skills/workout-plan`.
     - Der Skill bekommt die Antworten und gibt **nur** JSON nach §20 zurück; ein Schema-Check im Brain verwirft Ungültiges.
@@ -38,11 +38,11 @@ Wer Fitness, Health & Sleep oder Finance & Admin zum ersten Mal öffnet, sieht k
     - ungültiges → Fallback und Hinweis;
     - Annehmen → `workout_template` und N `workout` mit `date` dieser Woche, Kalenderkarte offen (kein Kalendereintrag ohne deren Freigabe).
 
-- [ ] **T21.4 Health-Einstieg**
+- [x] **T21.4 Health-Einstieg**
   - Do: `ui/pages/health.js`-Leerzustand: drei Wege als Kacheln, nämlich **Uhr verbinden** (M20-Flow), **Datei importieren** (Dialog `himport`) und **Manuell erfassen** (Gewicht, Schlaf, Wasser). Dazu Schlafziel (Stunden) und Zielbettzeit, gespeichert als Settings und von der Schlafkonsistenz genutzt statt der festen `23:15 ± 30 min`.
   - Done when: Playwright: frischer Workspace → drei Wege sichtbar; Schlafziel 8 h und Bettzeit 22:45 gesetzt → Grafik nutzt diese Werte; nach einem manuellen Eintrag erscheint die volle Ansicht.
 
-- [ ] **T21.5 Finance-Einstieg**
+- [x] **T21.5 Finance-Einstieg**
   - Do: In `ui/pages/finance.js` steht bei „neu“ (§20) eine Checkliste statt KPI-Reihe und leerer Tabelle. Jeder Punkt hakt sich selbst ab, sobald die Bedingung erfüllt ist:
     1. **Belege automatisch erfassen:** Gmail/Outlook verbunden (Link zu Settings → Inbox sources), erfüllt bei ≥1 Mail-Quelle.
     2. **Ersten Beleg hinzufügen:** Dialog Invoice, erfüllt bei ≥1 `invoice`.
