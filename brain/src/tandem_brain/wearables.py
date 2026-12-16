@@ -8,6 +8,7 @@ task per active source on the route `wearables.sync` with `{"id": <source id>}`.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -24,6 +25,7 @@ from tandem_brain.connectors.wearables import (
 from tandem_brain.errors import CommandError
 from tandem_brain.store import Store
 
+log = logging.getLogger(__name__)
 ROUTE = "wearables.sync"
 KINDS = {"whoop": "WHOOP", "strava": "Strava", "garmin_direct": "Garmin Connect"}
 MIN_INTERVAL = {"garmin_direct": 30}  # §19: Garmin direct at most every 30 minutes, the rest every 15
@@ -86,7 +88,8 @@ class Wearables:
         if old and self.scheduler:
             self.scheduler.cancel(old)
         if self.scheduler and source.get("on", True):
-            minutes = int(source.get("interval_min") or 60)
+            # The floor holds here too: store.apply can write any interval_min (review 16.12.).
+            minutes = max(int(source.get("interval_min") or 60), MIN_INTERVAL.get(source["kind"], DEFAULT_MIN_INTERVAL))
             self.tasks[source["id"]] = self.scheduler.every(timedelta(minutes=minutes), ROUTE, {"id": source["id"]})
 
     def schedule_all(self) -> None:
@@ -100,13 +103,13 @@ class Wearables:
         """The scheduler route: `{"id"}` syncs that source, no payload syncs every active one. Never raises (a raise
         would stop the scheduler's other due tasks); a failure is recorded on the source instead."""
         source_id = payload.get("id") if isinstance(payload, dict) else None
-        if source_id is None:
-            for source in self.list():
-                if source.get("on", True):
-                    await self._sync_one(source, scheduled=True)
-            return
-        if self.store.read({"entity": "wearable_source", "id": source_id}):
-            await self._sync_one(self._source(source_id), scheduled=True)
+        sources = [s for s in self.list() if s.get("on", True)] if source_id is None else \
+            self.store.read({"entity": "wearable_source", "id": source_id})
+        for source in sources:
+            try:
+                await self._sync_one(source, scheduled=True)
+            except Exception:  # e.g. the source was disconnected while it synced
+                log.exception("wearable sync of %s ended without a record", source.get("id"))
 
     # --- commands ------------------------------------------------------------------------------------------------
 
@@ -242,6 +245,8 @@ class Wearables:
             result = await connector.sync(account, source.get("watermark"))
         except Exception as error:  # every failure is recorded, never swallowed silently
             message = (str(error) or type(error).__name__)[:200]
+            if not self.store.read({"entity": "wearable_source", "id": source["id"]}):
+                return message  # disconnected meanwhile: nothing left to mark
             self.store.apply({"entity": "wearable_source", "op": "update", "id": source["id"], "data": {"error": message}}, by="agent")
             self._log(now, source, "error", started, message)
             failures = self._failures().get(source["id"], 0) + 1
@@ -249,6 +254,8 @@ class Wearables:
             if failures == FAILURES_TO_CARD:
                 self._reconnect_card(source, message)
             return message
+        if not self.store.read({"entity": "wearable_source", "id": source["id"]}):
+            return None  # disconnected meanwhile; the synced rows stay, like after any sync
         self.store.apply({"entity": "wearable_source", "op": "update", "id": source["id"], "data": {
             "last_sync": now.isoformat(timespec="seconds"), "watermark": result.watermark, "error": None,
         }}, by="agent")

@@ -279,3 +279,41 @@ def test_the_command_names_are_the_contract(tmp_path):
     assert sorted(commands) == ["wearables.connect", "wearables.disconnect", "wearables.garmin.login", "wearables.list",
                                 "wearables.set", "wearables.sync"]
     store.close()
+
+
+def test_an_interval_written_past_the_command_still_gets_its_floor_and_the_brain_starts(setup):
+    """Review 16.12.: store.apply writes interval_min unchecked; 1 crashed schedule_all, 6 synced Strava every 6 min."""
+    store, clock, scheduler, service, recorder, _ = setup
+    source(store, "strava:ca_s", "strava", 1)
+    source(store, "garmin", "garmin_direct", 6)
+    plan(service)
+    advance(clock, scheduler, 14)
+    assert recorder.runs == []
+    advance(clock, scheduler, 1)
+    assert [sid for sid, _ in recorder.runs] == ["strava:ca_s"]
+    advance(clock, scheduler, 15)
+    assert sorted(sid for sid, at in recorder.runs if at == clock.now()) == ["garmin", "strava:ca_s"]
+
+
+def test_a_source_disconnected_while_it_syncs_ends_the_round_quietly(setup):
+    store, clock, scheduler, service, recorder, _ = setup
+    source(store, "strava:ca_s", "strava", 15)
+    source(store, "whoop:ca_w", "whoop", 15)
+    original = service._connector
+
+    def connector(src):
+        one, account = original(src)
+        if src["id"] != "strava:ca_s":
+            return one, account
+
+        class Gone:
+            async def sync(self, account, since=None):
+                store.apply({"entity": "wearable_source", "op": "delete", "id": "strava:ca_s"})
+                return await one.sync(account, since)
+        return Gone(), account
+
+    service._connector = connector
+    plan(service)
+    advance(clock, scheduler, 15)  # run_due re-raises route errors; it must not see one
+    assert sorted(sid for sid, _ in recorder.runs) == ["strava:ca_s", "whoop:ca_w"]
+    assert store.read({"entity": "wearable_source", "id": "whoop:ca_w"})[0]["last_sync"]
