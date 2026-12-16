@@ -83,7 +83,8 @@ scope:
 
 **Erzwingung** (umgesetzt M19, `harness/fs_tools.py`)
 - Der Run-Token trägt den `Scope` des Agents (`RunTokens.mint(tools, scope=)`); `fs_*` finden ihn über den Token des laufenden `/mcp`-Aufrufs. Relative Pfade gehen vom Projektordner (`Scope.base`) aus; Ablehnungen kommen als Tool-Fehler `<code>: <Meldung>` zurück (`scope_denied`, `read_only`).
-- `network`/`terminal` filtern die Allowlist für alle Harnesses nach Namen (`fetch`, `web_fetch`, `web_search`, `http_request`, `browser` bzw. `run_command`, `shell`, `bash`, `terminal`); heute hat die Registry keines davon.
+- `network`/`terminal` filtern die Allowlist für alle Harnesses nach der **deklarierten Reichweite** jedes Tools (`harness/fs_tools.reach`: `local` · `network` · `terminal`). Mail-Tools, eigene MCP-Server, `stage.open` und `connect_app` sind `network`, `screen.*` ist `terminal`, ein Tool ohne Deklaration bekommt ein eingeschränkter Agent nie (Review 16.12.). Der Main-Agent ist ausgenommen; er fragt vor externen Aktionen. Gemini CLI startet ohne eigene Shell-, Web- und Datei-Tools (`tools.exclude`), wie Claude Code (`--tools ""`) und Codex (`features.*=false`).
+- Eine `scope_grant`-Karte wirkt nur, wenn `agents.set_context` sie ausgestellt hat (Setting `agents.grants`); Agent und Datei kommen aus diesem Eintrag, nie aus den Feldern der Karte. Ein Kontext-Pfad muss eine Datei sein, auch außerhalb des Projekts.
 - deepagents nutzt die `fs_*` nicht, sondern sein Scope-Backend (`/scope/<n>/`, im System-Prompt aufgelistet).
 - `Scope` gibt es schon (`workspace/__init__.py:159-176`; liest `scope.read`/`scope.write`, genutzt in `runner.py:231` und `deepagents.py:95-118`). Er wird um `network` und `terminal` erweitert, und `scope.repo` (`runner.py:278-291`) bleibt erhalten.
 - `sources/` und `_raw/` sind immer `deny`, auch wenn `scope.write` sie einschließt.
@@ -92,7 +93,7 @@ scope:
 **Archivieren (Owner 15.12.2026, T19.6)**
 - `agents.archive {id}` → setzt `archived: true` in der Frontmatter, pausiert die Automationen des Agents (`paused_by_archive`), entfernt ihn aus @-Mentions. Der Ordner bleibt, wo er ist.
 - `agents.restore {id}` → `archived: false`, schaltet nur die durch das Archivieren pausierten Automationen wieder an.
-- Ein Lauf eines archivierten Agents endet mit Fehlercode `agent_archived`.
+- Ein Lauf eines archivierten Agents endet mit Fehlercode `agent_archived`; `agents.archive` bricht laufende und wartende Läufe des Agents ab.
 
 **Kontextdatei (Owner 15.12.2026, T19.7)**
 - Frontmatter `context: ["<Pfad relativ zum Projekt>"]`, gesetzt über `agents.create {…, context?}` oder `agents.set_context {id, path|null}`.

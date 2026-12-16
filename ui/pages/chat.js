@@ -343,7 +343,7 @@ function accessLines(v) {
   const project = J.projects?.list.find((p) => p.id === v.project);
   const context = v.project && v.project === spawnData.project ? spawnData.context : '';
   const line = (icon, text) => `<div class="row">${ic(icon, 12)}<span>${text}</span></div>`;
-  return `<div class="access" data-access>${project ? line('eye', `Reads <b>${esc(project.name)}/</b>`) + line('pencil', `Drafts only in <b>${esc(project.name)}/research/</b> · sources/ stays read-only`) : line('chat', 'Chat only · no folder access')}${line('lock', 'No network or terminal · mail and calendar require approval')}${context ? line('pin', `Starts with <b class="mono">${esc(context)}</b> as context`) : ''}</div>`;
+  return `<div class="access" data-access>${project ? line('eye', `Reads <b>${esc(project.name)}/</b>`) + line('pencil', `Drafts only in <b>${esc(project.name)}/research/</b> · sources/ stays read-only`) : line('chat', 'Chat only · no folder access')}${line('lock', 'No network, mail or terminal · anything outside goes through an approval card')}${context ? line('pin', `Starts with <b class="mono">${esc(context)}</b> as context`) : ''}</div>`;
 }
 J.dlg('agent', {
   page: 'chat', title: 'New agent', sub: 'Pick where it runs, which model it uses and which folder it may read.', wide: true,
