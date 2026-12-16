@@ -19,7 +19,7 @@ Composio holds the OAuth tokens for the accounts you link. Tandem sends a random
 account ID, and allowlisted read/write actions (`composio-slugs.json`). Mail previews, thread bodies, and calendar
 events are cached locally in `~/Tandem/Data/tandem.db`. Every external send, invite, create, or share action requires
 your explicit click on an Approval-Card and a single-use grant token — nothing is sent automatically. Local Apple
-Calendar and Second Brain file search stay 100% on your Mac (`_raw/` is always read-only).
+Calendar and Second Brain file search stay 100% on your Mac (`sources/` is always read-only).
 
 **The AI provider you sign in to** (Anthropic via Claude Code, OpenAI/ChatGPT, or a provider you add with an API
 key) receives:

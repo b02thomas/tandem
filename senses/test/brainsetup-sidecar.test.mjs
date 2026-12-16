@@ -70,22 +70,22 @@ try {
     const r = await s.brain({ choice: 'desktop' });
     assert.equal(r.ok, true, `the default one is made (${r.error ?? ''})`);
     assert.equal(r.root, dir);
-    for (const d of ['_raw', '_context', '_research', 'projects', '.agents/skills']) assert.ok(fs.statSync(path.join(dir, d)).isDirectory(), `${d}/ is made`);
-    for (const f of ['AGENTS.md', '_context/index.md', '_context/source-map.md', 'projects/index.md']) assert.ok(fs.statSync(path.join(dir, f)).isFile(), `${f} is made`);
+    for (const d of ['sources', 'context', 'research', 'projects', '.agents/skills']) assert.ok(fs.statSync(path.join(dir, d)).isDirectory(), `${d}/ is made`);
+    for (const f of ['AGENTS.md', 'context/index.md', 'context/source-map.md', 'projects/index.md']) assert.ok(fs.statSync(path.join(dir, f)).isFile(), `${f} is made`);
     const c = await saved(s, (x) => x.secondBrain?.root === dir, 'secondBrain.root is saved');
-    assert.equal(c.secondBrain.context, path.join(dir, '_context'));
+    assert.equal(c.secondBrain.context, path.join(dir, 'context'));
     assert.equal((await s.hello()).brain.root, dir, 'the guide now sees it as set');
 
     // Again (Back, then Continue): only what's missing is made, nothing is written over.
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# Mine\n');
-    fs.writeFileSync(path.join(dir, '_context', 'index.md'), '# My index\n');
-    fs.writeFileSync(path.join(dir, '_raw', 'note.md'), 'keep me');
+    fs.writeFileSync(path.join(dir, 'context', 'index.md'), '# My index\n');
+    fs.writeFileSync(path.join(dir, 'sources', 'note.md'), 'keep me');
     fs.rmSync(path.join(dir, 'projects'), { recursive: true });
     const again = await s.brain({ choice: 'desktop' });
     assert.equal(again.ok, true);
     assert.equal(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), '# Mine\n', 'AGENTS.md is never written over');
-    assert.equal(fs.readFileSync(path.join(dir, '_context', 'index.md'), 'utf8'), '# My index\n', 'nor the index');
-    assert.equal(fs.readFileSync(path.join(dir, '_raw', 'note.md'), 'utf8'), 'keep me', 'their own files stay');
+    assert.equal(fs.readFileSync(path.join(dir, 'context', 'index.md'), 'utf8'), '# My index\n', 'nor the index');
+    assert.equal(fs.readFileSync(path.join(dir, 'sources', 'note.md'), 'utf8'), 'keep me', 'their own files stay');
     assert.ok(fs.statSync(path.join(dir, 'projects', 'index.md')).isFile(), 'the missing projects/ is filled back in');
     assert.deepEqual(again.made.map((p) => path.relative(dir, p)).sort(), ['projects', path.join('projects', 'index.md')], 'and only that is made');
     const third = await s.brain({ choice: 'desktop' });
@@ -94,7 +94,7 @@ try {
   }
 
   // One already on the Desktop, laid out its own way: it's reused, its folders found by name, and only
-  // the missing pieces added (no _context beside its Wiki).
+  // the missing pieces added (no context/ beside its Wiki).
   {
     const home = tmp(); homes.push(home);
     const dir = path.join(home, 'Desktop', NAME);
@@ -104,9 +104,9 @@ try {
     await s.hello();
     const r = await s.brain({ choice: 'desktop' });
     assert.equal(r.ok, true);
-    assert.ok(!fs.existsSync(path.join(dir, '_context')), 'no second context folder beside its Wiki');
+    assert.ok(!fs.existsSync(path.join(dir, 'context')), 'no second context folder beside its Wiki');
     assert.ok(fs.statSync(path.join(dir, 'Wiki', 'index.md')).isFile(), 'its Wiki gets the index');
-    assert.ok(fs.statSync(path.join(dir, '_raw')).isDirectory(), 'and the missing folders are made');
+    assert.ok(fs.statSync(path.join(dir, 'sources')).isDirectory(), 'and the missing folders are made');
     assert.equal(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), '# Rules\n', 'its own files are left alone');
     assert.ok(!fs.existsSync(path.join(dir, 'AGENTS.md')), 'no AGENTS.md is added over its CLAUDE.md rules');
     const c = await saved(s, (x) => x.secondBrain?.root === dir, 'the reused one is saved');

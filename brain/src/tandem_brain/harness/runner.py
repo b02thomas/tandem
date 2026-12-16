@@ -14,6 +14,7 @@ from typing import Any
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from tandem_brain.errors import CommandError
+from tandem_brain.folders import config_file
 from tandem_brain.harness.context import CURRENT_RUN
 from tandem_brain import workspace
 from tandem_brain.server.run_tokens import RunTokens
@@ -361,8 +362,8 @@ class Harness:
 
 
 def approval_tools(root: str | Path) -> frozenset[str]:
-    """Read exact tool names from owner-authored Markdown bullets in `_config/approvals.md`."""
-    path = Path(root) / "_config" / "approvals.md"
+    """Read exact tool names from owner-authored Markdown bullets in `config/approvals.md` (legacy `_config/`)."""
+    path = config_file(root, "approvals.md")
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:

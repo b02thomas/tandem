@@ -266,7 +266,7 @@ J.renderStage = (keep, anim) => {
 
 /* ---------- Chat: 21 rise, 22 thinking shimmer, 23 word fade-in, 24 steps timeline → summary, 26 handoff ---------- */
 const openSteps = new Set(), seenCards = new Set(), lanePct = {}, laneStat = {};
-const STEPS = { coach: ['Reading Calendar · Sat free 07:00–12:00', 'Checking Health · HRV 62, slept 7 h 20', 'Looking at your last long runs', 'Drafting the plan · 16 km Zone 2'], verein: ['Searching Verein/_context', 'Reading satzung.md', 'Drafting the answer'], _: ['Reading scoped folders', 'Working on it', 'Writing the result'] };
+const STEPS = { coach: ['Reading Calendar · Sat free 07:00–12:00', 'Checking Health · HRV 62, slept 7 h 20', 'Looking at your last long runs', 'Drafting the plan · 16 km Zone 2'], verein: ['Searching Verein/context', 'Reading satzung.md', 'Drafting the answer'], _: ['Reading scoped folders', 'Working on it', 'Writing the result'] };
 function foldSteps(box, key, play) {
   const steps = [...box.querySelectorAll('.step')].map((s) => s.textContent); if (!steps.length) return;
   const sum = () => { box.className = 'steps m-steps'; box.innerHTML = `<button class="step m-sum" data-k="${key}">${ic('check', 11, 2.4)}${steps.length} step${steps.length > 1 ? 's' : ''}${ic('chevd', 11)}</button>${openSteps.has(key) ? `<div class="m-tl">${steps.map((s) => `<span>${esc(s)}</span>`).join('')}</div>` : ''}`; box.querySelector('.m-sum').onclick = () => { openSteps.has(key) ? openSteps.delete(key) : openSteps.add(key); sum(); }; };

@@ -28,7 +28,7 @@ test('interaction smoke across every page', async ({ page }) => {
   await test.step('weight dialog', async () => { await page.click('.page-h [data-dlg="weight"]'); await page.click('[data-act="dlg-ok"]'); });
   await test.step('finance file', async () => { await page.click('.si[data-go="finance"]'); await page.click('[data-act="fn-file"][data-i="i1"]'); await page.waitForTimeout(800); });
   await test.step('finance tabs', async () => { await page.click('[data-act="fn-tab"][data-v="subs"]'); await page.click('[data-act="fn-tab"][data-v="month"]'); });
-  await test.step('projects', async () => { await page.click('.si[data-nav="projects"]'); await page.click('.tn[data-file="_context/satzung.md"]'); await page.click('.blk[data-i="2"]'); await page.keyboard.type(' (test)'); await page.keyboard.press('Escape'); });
+  await test.step('projects', async () => { await page.click('.si[data-nav="projects"]'); await page.click('.tn[data-file="context/satzung.md"]'); await page.click('.blk[data-i="2"]'); await page.keyboard.type(' (test)'); await page.keyboard.press('Escape'); });
   await test.step('projects graph + switch', async () => { await page.click('[data-act="p-view"][data-v="graph"]'); await page.click('.si[data-act="proj"][data-p="fin"]'); });
   await test.step('new note skill', async () => { await page.click('.page-h [data-dlg="note"]'); await page.click('#dlg [data-type="seg"] button[data-v="skill"]'); await page.fill('#dlg [data-k="n"]', 'mahnung'); await page.click('[data-act="dlg-ok"]'); });
   await test.step('automations', async () => { await page.click('.si[data-go="automations"]'); await page.click('[data-act="sugg-ok"][data-s="s1"]'); await page.waitForTimeout(500); await page.click('[data-act="auto-run"]'); });

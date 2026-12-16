@@ -1,4 +1,4 @@
-"""Per-role model defaults stored in the workspace's `_config/models.toml` (Phase 2 CONTRACTS §13)."""
+"""Per-role model defaults stored in the workspace's `config/models.toml` (Phase 2 CONTRACTS §13, §17: legacy `_config/`)."""
 
 import json
 import os
@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Iterable
 
 from tandem_brain.errors import CommandError
+from tandem_brain.folders import config_file
 
 # §13 canonical roles (chat, voice, heartbeat, dreaming, fast) + Phase-1 roles (background, cheap, local).
 ROLES = frozenset({"chat", "voice", "heartbeat", "dreaming", "fast", "background", "cheap", "local"})
@@ -15,7 +16,12 @@ VOICE_MODES = ("parakeet+chat", "gemini-live")
 
 class ModelSettings:
     def __init__(self, root: str | Path):
-        self.path = Path(root) / "_config" / "models.toml"
+        self.root = Path(root)
+
+    @property
+    def path(self) -> Path:
+        # Looked up on every access: the folder migration may rename _config/ while the brain runs (§17).
+        return config_file(self.root, "models.toml")
 
     def roles(self) -> dict[str, str]:
         try:
@@ -24,7 +30,7 @@ class ModelSettings:
         except FileNotFoundError:
             return {}
         except (OSError, tomllib.TOMLDecodeError) as error:
-            raise CommandError("invalid_models", "_config/models.toml is invalid") from error
+            raise CommandError("invalid_models", f"{self.path.parent.name}/models.toml is invalid") from error
         return {key: value for key, value in values.items() if key in ROLES and isinstance(value, str)} if isinstance(values, dict) else {}
 
     def set_role(self, role: str, model: str, available: Iterable[str]) -> dict[str, str]:

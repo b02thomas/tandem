@@ -50,6 +50,6 @@ assert.match(parentRow.textContent, /\/Users\/sam\/Desktop/, 'Create a New One: 
 const check = sent.filter((m) => m.type === 'secondbrain' && m.op === 'check' && m.mode === 'create').at(-1);
 assert.ok(check, 'the new root is checked straight away');
 assert.equal(check.form.root, `${HOME}/Desktop/Sam OS`, 'so the root is ~/Desktop/Sam OS');
-assert.equal(check.form.context, `${HOME}/Desktop/Sam OS/_context`, 'with the usual folders in it');
+assert.equal(check.form.context, `${HOME}/Desktop/Sam OS/context`, 'with the usual folders in it');
 console.log('brainsetup-panel: Create a New One starts at ~/Desktop/<First> OS ok');
 process.exit(0); // the page's own timers (the Home page's clock) would keep it running

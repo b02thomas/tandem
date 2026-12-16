@@ -13,6 +13,7 @@ import uuid
 
 from tandem_brain.cards import TOOL_SCHEMA as CARDS_TOOL_SCHEMA
 from tandem_brain.errors import CommandError
+from tandem_brain.folders import config_file
 from tandem_brain.memory import TOOL_SCHEMAS as MEMORY_TOOL_SCHEMAS
 from tandem_brain.workspace.onboarding import load_profile
 
@@ -117,8 +118,8 @@ class VoiceBridge:
 
         for label, rel in (
             ("Workspace Rules (AGENTS.md)", Path("AGENTS.md")),
-            ("Owner Profile (_config/owner.md)", Path("_config") / "owner.md"),
-            ("Voice & Tone (_config/voice.md)", Path("_config") / "voice.md"),
+            ("Owner Profile (config/owner.md)", config_file(self.home, "owner.md").relative_to(self.home)),
+            ("Voice & Tone (config/voice.md)", config_file(self.home, "voice.md").relative_to(self.home)),
             ("Memory Rules (Memory/AGENTS.md)", Path("Memory") / "AGENTS.md"),
         ):
             content = _read_optional(self.home / rel)

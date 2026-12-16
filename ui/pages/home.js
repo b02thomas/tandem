@@ -52,7 +52,7 @@ J.page('home', {
   prd: {
     goal: 'One screen that answers “what matters today?” across calendar, inbox, fitness, health, finance and suggestions. It is the default home and the same summary feeds iPhone and CarPlay.',
     functions: ['Daily brief written by Tandem at a set time (default 07:00), refreshed on demand', 'Today timeline with Hop In / Hop buttons per event', 'Top 3 priority threads by deterministic score, with draft status', 'Readiness ring + guardrail status from Health & Sleep', 'Fitness week ring, next workout, kcal left (computed in code)', 'Finance: invoices to review + renewals within 7 days', 'Automation suggestions with Accept / Dismiss', 'Quick-add: Event, Workout, Meal'],
-    data: ['Reads only. Every card is a view over the category stores', 'Daily brief stored as Markdown in the Second Brain (_context/daily/2026-12-09.md)'],
+    data: ['Reads only. Every card is a view over the category stores', 'Daily brief stored as Markdown in the Second Brain (context/daily/2026-12-09.md)'],
     notify: ['Brief ready (07:00, silent)', 'Cards animate in on load; counters update live'],
     context: ['activeView: "home"', 'selection: the card you clicked (event / thread / suggestion)'],
     decisions: ['Q1 → B: Mission Control replaces “Visual Map” as home'],

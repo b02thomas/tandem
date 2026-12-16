@@ -19,6 +19,7 @@ from tandem_brain import config as config_mod
 from tandem_brain import harness, logs
 from tandem_brain.connectors.composio import SensesComposioClient, connector_commands
 from tandem_brain.events import Hub
+from tandem_brain.folders import config_file
 from tandem_brain.harness.detection import detection_commands
 from tandem_brain.models import Models
 from tandem_brain.models_settings import ModelSettings
@@ -36,6 +37,7 @@ from tandem_brain.tools.mail import WRITE_TOOLS as MAIL_WRITE_TOOLS, create_tool
 from tandem_brain.tools.registry import create_registry
 from tandem_brain.voice import VoiceBridge
 from tandem_brain.workspace import load as load_workspace
+from tandem_brain.workspace import migrate_folders
 from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates, ensure_approval_tools, sync_second_brain_projects, workspace_commands
 
 
@@ -61,9 +63,29 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         sync_second_brain_projects(Path(sb_projects).expanduser(), store)
 
     tool_registry = create_registry(store)
+    def resume_card(card: dict[str, Any]) -> Any:
+        # A folder migration card is carried out by the brain itself; every other card resumes its parked run.
+        if card.get("kind") == migrate_folders.CARD_KIND:
+            outcome = migrate_folders.execute(config.home, store, card)
+            folders_failed = [item for item in outcome["failed"] if item.get("kind") != "rewrite"]
+            files_left = len(outcome["skipped"]) + len(outcome["failed"]) - len(folders_failed)
+            left_alone = len(outcome["conflicts"])
+            if folders_failed or files_left or left_alone:
+                parts = [f"{len(outcome['renamed'])} folder{'s' if len(outcome['renamed']) != 1 else ''} renamed"]
+                if folders_failed:
+                    parts.append(f"{len(folders_failed)} could not be renamed")
+                if left_alone:
+                    parts.append(f"{left_alone} left alone because both names exist (merge them by hand)")
+                if files_left:
+                    parts.append(f"{files_left} AGENTS.md left as it was")
+                title = "Some folders were not renamed" if folders_failed or left_alone else "Folders renamed, some notes not updated"
+                hub.publish("notify", {"kind": "warn", "title": title, "body": ", ".join(parts) + "."})
+            return outcome
+        return resume_from_card(harness_runner, card)
+
     cards = Cards(
         config.home, store,
-        resume_run=lambda card: resume_from_card(harness_runner, card),
+        resume_run=resume_card,
         reject_run=lambda card: reject_from_card(harness_runner, card),
     )
     settings = ModelSettings(config.home)
@@ -275,7 +297,7 @@ def main() -> None:
     log = logs.setup(config.log_file, [config.token])
     exit_when_parent_goes()
     # Step 3 detects harnesses before step 5 chooses a project folder (possibly an existing vault).
-    if config.senses_port and not (config.home / "_config" / "owner.md").exists():
+    if config.senses_port and not config_file(config.home, "owner.md").exists():
         copy_missing_templates(TEMPLATE_ROOT, config.home)
     store = Store(config.home / "Data" / "tandem.db")
     _ensure_starter_automations(store)
@@ -289,7 +311,7 @@ def main() -> None:
     added = ensure_approval_tools(config.home, sorted(MAIL_WRITE_TOOLS))
     if added:
         log.info("approvals.md: added mail write tools %s", ", ".join(added))
-        hub.publish("notify", {"kind": "ok", "title": "Mail actions now ask first", "body": "Added to _config/approvals.md: " + ", ".join(added)})
+        hub.publish("notify", {"kind": "ok", "title": "Mail actions now ask first", "body": "Added to config/approvals.md: " + ", ".join(added)})
     if senses:
         commands.update(connector_commands(store, senses))
     commands.update(detection_commands(config.home, senses, hub.publish))
@@ -297,6 +319,13 @@ def main() -> None:
     commands["memory.note"] = lambda args: {"id": modules.memory.note(args.get("text", ""), args.get("source", ""))}
     commands.update(modules.chat.commands())
     commands.update(_card_commands(modules.cards))
+    commands["workspace.migrate_folders.plan"] = lambda _args: migrate_folders.plan(config.home, store)
+    commands["workspace.migrate_folders.prepare"] = lambda _args: migrate_folders.prepare(config.home, store, modules.cards)
+    try:
+        if migrate_folders.prepare_on_start(config.home, store, modules.cards):
+            log.info("folder migration: prepared a card")
+    except Exception:  # the brain still starts; the card comes on the next start
+        log.exception("folder migration plan failed")
     commands.update(_run_commands(modules.harness))
     app = create_app(
         config,

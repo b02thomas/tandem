@@ -12,7 +12,7 @@ const fail = (code, message) => { throw { code, message }; };
 function reply(a, t) {
   const l = t.toLowerCase();
   if (a.id === 'coach') return /lauf|run|long/.test(l) ? { text: 'Saturday Long Run: 16 km at Zone 2, pace 5:50–6:10 /km, start 09:00. Readiness forecast is fine. Added to Calendar as planned.', steps: ['Read Health · readiness', 'Read Calendar · Sat', 'Updated Fitness plan'] } : { text: 'Logged. I keep the numbers in code. Want me to adjust this week’s goals?', steps: ['Updated Fitness'] };
-  if (a.id === 'verein') return { text: 'Ich habe nur im Ordner Verein/ nachgesehen. Dazu steht in _context/satzung.md nichts Konkretes. Soll ich eine Notiz in _research/ anlegen?', steps: ['Searched Verein/_context'] };
+  if (a.id === 'verein') return { text: 'Ich habe nur im Ordner Verein/ nachgesehen. Dazu steht in context/satzung.md nichts Konkretes. Soll ich eine Notiz in research/ anlegen?', steps: ['Searched Verein/context'] };
   if (a.id === 'main') return /heute|today|termin|tag/.test(l) ? { text: 'Heute noch: 19:00 Vorstandssitzung (Prep fertig). Ein Entwurf wartet auf dich im Inbox.', steps: ['Checked Calendar', 'Checked Inbox'] } : { text: 'Erledigt. Ich habe den aktuellen App-Kontext mitgenutzt und nichts ohne deine Freigabe gesendet.', steps: ['Read in-app context'] };
   return { text: `I work as “${a.role}”. I can only reach: ${a.scopes.join(', ')}. Tell me what to do.`, steps: ['Loaded role + scopes'] };
 }

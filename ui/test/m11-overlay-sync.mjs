@@ -59,7 +59,7 @@ class FakeAdapter:
 tmp = Path(tempfile.mkdtemp(prefix="tandem-m11-"))
 home = tmp / "Tandem"
 copy_missing_templates(TEMPLATE_ROOT, home)
-(home / "_config" / "owner.md").write_text("# Owner\\n\\nName: Benedikt\\n", encoding="utf-8")
+(home / "config" / "owner.md").write_text("# Owner\\n\\nName: Benedikt\\n", encoding="utf-8")
 (home / "Data").mkdir(parents=True, exist_ok=True)
 store = Store(home / "Data" / "tandem.db")
 hub = Hub()

@@ -67,9 +67,16 @@ fn save_place(p: &Place) {
     let _ = std::fs::write(path, p.to_json().to_string());
 }
 
+/// The owner file in config/, or in _config/ while only the legacy folder exists. Decided per folder, the same rule as
+/// the brain's folders.config_file, so both read the same file when both folders exist.
+fn owner_file(root: &std::path::Path) -> PathBuf {
+    let new = root.join("config");
+    let old = root.join("_config");
+    if !new.is_dir() && old.is_dir() { old.join("owner.md") } else { new.join("owner.md") }
+}
+
 fn onboarding_pending(root: &std::path::Path) -> bool {
-    let owner = root.join("_config").join("owner.md");
-    match std::fs::read_to_string(owner) {
+    match std::fs::read_to_string(owner_file(root)) {
         Ok(text) => !text.lines().any(|line| {
             line.trim_start().strip_prefix("Name:").is_some_and(|name| !name.trim().is_empty())
         }),
@@ -228,7 +235,7 @@ mod tests {
     #[test]
     fn first_run_waits_for_owner_details() {
         let root = std::env::temp_dir().join(format!("tandem-onboarding-{}", std::process::id()));
-        let owner = root.join("_config").join("owner.md");
+        let owner = root.join("config").join("owner.md");
         let _ = std::fs::remove_dir_all(&root);
         assert!(onboarding_pending(&root));
         std::fs::create_dir_all(owner.parent().unwrap()).unwrap();
@@ -236,6 +243,21 @@ mod tests {
         assert!(onboarding_pending(&root), "the template placeholder is not a completed setup");
         std::fs::write(&owner, "# Owner\n\nName: Benedikt\n").unwrap();
         assert!(!onboarding_pending(&root));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_unmigrated_workspace_still_counts_as_set_up() {
+        let root = std::env::temp_dir().join(format!("tandem-onboarding-legacy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let legacy = root.join("_config").join("owner.md");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, "# Owner\n\nName: Benedikt\n").unwrap();
+        assert!(!onboarding_pending(&root), "the legacy owner file is read until the migration ran");
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        assert!(onboarding_pending(&root), "once config/ exists it is read, like the brain does, even before owner.md is in it");
+        std::fs::write(root.join("config").join("owner.md"), "# Owner\n").unwrap();
+        assert!(onboarding_pending(&root), "the new file wins once it exists");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

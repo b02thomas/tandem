@@ -1001,9 +1001,9 @@
   // (inside the home folder) and says what's there; folders are chosen in the system's dialog (pick_folder, main.rs).
   const SB_LOCS = [
     ['root', 'Root', 'Its rules (AGENTS.md); relative file paths start here'],
-    ['raw', 'Raw evidence', 'Unedited proof: I read it, never change it', '_raw'],
-    ['context', 'Context (wiki)', 'Summarised memory, words only', '_context'],
-    ['research', 'Research', 'Write-ups built from the context', '_research'],
+    ['raw', 'Raw evidence', 'Unedited proof: I read it, never change it', 'sources'],
+    ['context', 'Context (wiki)', 'Summarised memory, words only', 'context'],
+    ['research', 'Research', 'Write-ups built from the context', 'research'],
     ['projects', 'Projects', 'Each one self-contained', 'projects'],
     ['agents', 'Agents folder', 'Its skills/ folder is listed beside your skills', '.agents'],
   ];
@@ -1442,7 +1442,7 @@
       const sbm = args.msg;
       if (sbm?.type === 'secondbrain' && sbm.op === 'check') {
         const status = Object.fromEntries(Object.entries(sbm.form).map(([k, v]) => [k, v ? { path: v, status: sbm.mode === 'create' ? 'will create' : 'found' } : { path: '', status: 'unset' }]));
-        const r = sbm.form.root, found = r && sbm.mode !== 'create' ? { raw: `${r}/_raw`, context: `${r}/_context`, research: '', projects: `${r}/projects`, agents: `${r}/.agents` } : {};
+        const r = sbm.form.root, found = r && sbm.mode !== 'create' ? { raw: `${r}/sources`, context: `${r}/context`, research: '', projects: `${r}/projects`, agents: `${r}/.agents` } : {};
         setTimeout(() => window.__panel({ kind: 'brain', op: 'check', seq: sbm.seq, status, found }), 80);
       }
       if (sbm?.type === 'secondbrain' && (sbm.op === 'save' || sbm.op === 'create')) {

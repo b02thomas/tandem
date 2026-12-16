@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 from typing import Any
 
+from tandem_brain.folders import CONTEXT, pick
+
 TOKEN_RE = re.compile(r"[a-z0-9äöüß]+", re.IGNORECASE)
 
 
@@ -51,7 +53,7 @@ def load_project_contexts(projects_root: str | Path) -> dict[str, str]:
     for proj in sorted(root.iterdir()):
         if not proj.is_dir() or proj.name.startswith("."):
             continue
-        ctx = proj / "_context"
+        ctx = pick(proj, CONTEXT)
         chunks = [proj.name]
         if ctx.is_dir():
             for md in sorted(ctx.glob("*.md"))[:10]:

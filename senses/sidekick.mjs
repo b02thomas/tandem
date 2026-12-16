@@ -80,7 +80,7 @@ import { brainMcpRoutes } from './brainmcp.mjs';
 import { createLiveBrain, createTandemLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
-import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, createBrainLocationCache, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
+import { accountNames, brainLayout, brainName, checkForm, checkSecondBrain, createBrain, createBrainLocationCache, desktopBrainDir, KEYS as BRAIN_KEYS, layoutFound, makeDesktopBrain, migrateBrain, readOnlyDirs, resolveBrain, secondBrainBlock } from './secondbrain.mjs';
 import { brainClient } from './brainclient.mjs';
 import { getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
 import { z } from 'zod';
@@ -263,7 +263,11 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
   const saved = readJson(CONFIG_PATH, { backup: true }); // an unreadable file is set aside, never overwritten
   if (saved && typeof saved === 'object' && !Array.isArray(saved)) config = { ...DEFAULTS, ...saved };
   try {
-    const modelsToml = readFileSync(path.join(path.dirname(path.dirname(CONFIG_PATH)), '_config', 'models.toml'), 'utf8');
+    // config/ since Phase 3 (§17); _config/ while only the legacy folder exists (per folder, as the brain decides).
+    const home = path.dirname(path.dirname(CONFIG_PATH));
+    const dir = !existsSync(path.join(home, 'config')) && existsSync(path.join(home, '_config')) ? '_config' : 'config';
+    let modelsToml = '';
+    try { modelsToml = readFileSync(path.join(home, dir, 'models.toml'), 'utf8'); } catch {}
     const vm = /^\s*voice\s*=\s*"([^"]+)"/m.exec(modelsToml)?.[1];
     if (vm === 'gemini-live') setVoiceMode(config, 'live');
     else if (vm === 'parakeet+chat') setVoiceMode(config, 'classic');
@@ -290,8 +294,9 @@ const refreshBrainSnapshot = async () => {
 };
 const secondBrainChanged = () => void brainLocations.invalidate().then(() => { agentStale = true; menu(); });
 const brainDir = () => brain()?.root ?? '';
-// Its raw evidence (unedited): never written, moved or deleted by the chat or its agents (safety.mjs).
-const rawDirs = () => { const b = brain(); return b?.raw ? [b.raw] : []; };
+// Its sources (unedited): never written, moved or deleted by the chat or its agents (safety.mjs). Every project's
+// sources/ (and a legacy _raw/) counts, not only the one in the settings (§17).
+const rawDirs = () => readOnlyDirs(brain());
 const brainSkills = () => setExtraSkillsDir(() => brain()?.skills ?? '');
 brainSkills();
 // Hybrid models (route.mjs): while a heavy job runs on its own model, config.provider and config.model hold that model

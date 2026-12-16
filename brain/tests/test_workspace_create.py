@@ -17,9 +17,9 @@ def open_store(tmp_path: Path) -> Store:
 def test_workspace_create_copies_template_and_creates_projects_idempotently(tmp_path: Path):
     template = tmp_path / "template"
     (template / "Agents" / "main").mkdir(parents=True)
-    (template / "_config").mkdir()
+    (template / "config").mkdir()
     (template / "AGENTS.md").write_text("template rules\n", encoding="utf-8")
-    (template / "_config" / "owner.md").write_text("template owner\n", encoding="utf-8")
+    (template / "config" / "owner.md").write_text("template owner\n", encoding="utf-8")
     (template / "Agents" / "main" / "AGENT.md").write_text("template agent\n", encoding="utf-8")
     home = tmp_path / "Tandem"
     desktop = tmp_path / "Desktop"
@@ -33,9 +33,9 @@ def test_workspace_create_copies_template_and_creates_projects_idempotently(tmp_
         for project in args["projects"]:
             project_root = root / project
             assert (project_root / "AGENTS.md").is_file()
-            assert all((project_root / part).is_dir() for part in ("_context", "_research", "_raw"))
+            assert all((project_root / part).is_dir() for part in ("context", "research", "sources"))
         assert (home / "AGENTS.md").read_text(encoding="utf-8") == "template rules\n"
-        assert not (home / "_config" / "owner.md").exists(), "onboarding finish writes the owner file"
+        assert not (home / "config" / "owner.md").exists(), "onboarding finish writes the owner file"
 
         edited = home / "AGENTS.md"
         edited.write_text("owner edit\n", encoding="utf-8")

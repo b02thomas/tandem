@@ -83,7 +83,7 @@ try {
   const commands = await page.evaluate(async () => (await (await import('/brain.js')).request('hello')).commands);
   assert.deepEqual(workspaceCommands.filter(cmd => !commands.includes(cmd)), [], 'Missing live commands');
   await page.selectOption('[data-in="mdl-role"][data-v="chat"]', { label: 'proof:local' });
-  await expect.poll(() => readFile(join(home, '_config/models.toml'), 'utf8')).toContain('chat = "proof:local"');
+  await expect.poll(() => readFile(join(home, 'config/models.toml'), 'utf8')).toContain('chat = "proof:local"');
   await page.reload();
   await page.click('[data-act="set-tab"][data-v="models"]');
   await expect(page.locator('[data-in="mdl-role"][data-v="chat"]')).toHaveValue('proof:local', { timeout: 12000 });
@@ -163,7 +163,7 @@ try {
     await page.click('[data-act="ws-menu"]');
     await expect(page.locator('#pop')).toContainText('3 projects · 1 agent');
     await page.keyboard.press('Escape');
-    assert.match(await readFile(join(home, '_config/owner.md'), 'utf8'), /Name: Ada Proof/);
+    assert.match(await readFile(join(home, 'config/owner.md'), 'utf8'), /Name: Ada Proof/);
     console.log('PASS onboarding step 5 reload, project files, memory note, owner, live profile and workspace');
   } else {
     if (process.argv.includes('--shots')) {

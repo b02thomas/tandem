@@ -131,7 +131,7 @@ export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speech
 
 /**
  * Tandem-backed Gemini Live brain (Phase 2 M11 · CONTRACTS §12): loads the canonical workspace prompt
- * (AGENTS.md + _config/voice.md + Memory/AGENTS.md) and tool schemas from Python Brain's GET /voice/context,
+ * (AGENTS.md + config/voice.md + Memory/AGENTS.md) and tool schemas from Python Brain's GET /voice/context,
  * forwards tool calls (including tandem_delegate) to POST /voice/tool, and keeps native local screen tools available.
  */
 export async function createTandemLiveBrain({ brainClient, localTools = [], page = '', slow = SLOW_TOOLS, ...liveOpts }) {

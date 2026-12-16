@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from tandem_brain.folders import CONTEXT, config_file, pick
 from tandem_brain.workspace.onboarding import load_profile
 
 _FM = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)(.*)\Z", re.DOTALL)
@@ -77,7 +78,7 @@ def build_context(
     profile = load_profile(root, store)
     parts: list[dict[str, str]] = []
 
-    for rel in ("AGENTS.md", "CONTEXT.md", "_config/owner.md", "_config/voice.md", "Memory/AGENTS.md"):
+    for rel in ("AGENTS.md", "CONTEXT.md", *(config_file(root, n).relative_to(root).as_posix() for n in ("owner.md", "voice.md")), "Memory/AGENTS.md"):
         text = _read_text(root / rel)
         if text:
             parts.append({"source": rel, "content": text})
@@ -90,15 +91,16 @@ def build_context(
     if project and str(project).strip():
         slug = str(project).strip()
         sb_root = Path(profile.get("secondBrainRoot") or "").expanduser() if profile.get("secondBrainRoot") else None
-        candidates = [root / "Projekte" / slug / "_context"]
+        candidates = [root / "Projekte" / slug]
         if sb_root:
-            candidates.insert(0, sb_root / slug / "_context")
-        for ctx_dir in candidates:
+            candidates.insert(0, sb_root / slug)
+        for project_dir in candidates:
+            ctx_dir = pick(project_dir, CONTEXT)
             if ctx_dir.is_dir():
                 for md in sorted(ctx_dir.glob("*.md"))[:10]:
                     text = _read_text(md, max_chars=4000)
                     if text:
-                        rel_name = f"Projekte/{slug}/_context/{md.name}"
+                        rel_name = f"Projekte/{slug}/{ctx_dir.name}/{md.name}"
                         project_files.append(rel_name)
                         parts.append({"source": rel_name, "content": text})
                 break

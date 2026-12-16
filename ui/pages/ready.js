@@ -28,7 +28,7 @@ const live = () => J.cards.filter((c) => c.status === 'open' && (R.filter === 'a
 const cur = () => { const l = live(); if (R.i >= l.length) R.i = Math.max(0, l.length - 1); return l[R.i]; };
 
 /* ---------- card parts ---------- */
-const kindLbl = { email: 'Email', reply: 'Reply', 'shift+reply': 'Calendar + reply', file: 'Filing', shift: 'Calendar change', automation: 'New automation' };
+const kindLbl = { email: 'Email', reply: 'Reply', 'shift+reply': 'Calendar + reply', file: 'Filing', shift: 'Calendar change', automation: 'New automation', folder_migration: 'Folders' };
 function draftBlock(c) {
   if (!c.draft) return '';
   const edited = c.edited != null && c.edited !== c.draft, updated = c.updated;
@@ -43,10 +43,24 @@ function draftBlock(c) {
 }
 const changeBlock = (c) => c.change ? `<div class="ac-blk"><div class="ac-bh">${ic('calendar', 14)}<b>${esc(c.change.what)}</b><span class="sp"></span><span class="ac-tag">Change</span></div>
   <div class="ac-diff"><span class="old">${esc(c.change.from)}</span>${ic('arrow', 14)}<span class="new">${esc(c.change.to)}</span></div><div class="tiny muted">${esc(c.change.note)}</div></div>` : '';
-const fileBlock = (c) => c.fields ? `<div class="ac-blk"><div class="ac-bh">${ic('receipt', 14)}<b>Invoice</b><span class="tiny muted">${esc(c.invoice || 'Extracted details')}</span><span class="sp"></span><span class="ac-tag">Extracted</span></div>
+const fileBlock = (c) => c.fields && c.kind !== 'folder_migration' ? `<div class="ac-blk"><div class="ac-bh">${ic('receipt', 14)}<b>Invoice</b><span class="tiny muted">${esc(c.invoice || 'Extracted details')}</span><span class="sp"></span><span class="ac-tag">Extracted</span></div>
   <div class="ac-fields">${(Array.isArray(c.fields) ? c.fields : Object.entries(c.fields)).map(([k, v]) => `<span class="muted">${esc(k)}</span><b>${esc(v)}</b>`).join('')}</div></div>` : '';
 const ruleBlock = (c) => c.rule ? `<div class="ac-blk"><div class="ac-bh">${ic('zap', 14)}<b>Automation</b><span class="sp"></span><span class="ac-tag">Suggestion</span></div>
   <div class="ac-fields"><span class="muted">When</span><b>${esc(c.rule.when)}</b><span class="muted">Then</span><b>${esc(c.rule.then)}</b><span class="muted">Sandbox</span><b class="mono" style="font-size:11.5px">${esc(c.rule.scope)}</b></div></div>` : '';
+
+// §17: the folder migration lists every rename (old → new name in its parent), each conflict left alone, and each
+// AGENTS.md that gets the new folder names. Nothing moves before Send.
+const shortPath = (p) => String(p || '').split('/').slice(-3).join('/');
+function migrationBlock(c) {
+  if (c.kind !== 'folder_migration' || !c.fields) return '';
+  const f = c.fields, renames = f.renames || [], conflicts = f.conflicts || [], rewrites = f.rewrites || [];
+  const row = (x) => `<li class="mono" style="font-size:11.5px">${esc(shortPath(x.from))} → <b>${esc(String(x.to || '').split('/').pop())}</b></li>`;
+  return `<div class="ac-blk" data-mig="${esc(c.id)}"><div class="ac-bh">${ic('folder', 14)}<b>${renames.length} folder${renames.length === 1 ? '' : 's'}</b><span class="tiny muted">renamed when you send</span></div>
+    <ul class="col" style="gap:2px;margin:6px 0 0 16px">${renames.map(row).join('')}</ul>
+    ${conflicts.length ? `<div class="tiny" style="margin-top:8px;color:var(--warn)">${conflicts.length} left alone: both names exist. Merge them by hand.</div><ul class="col" style="gap:2px;margin:4px 0 0 16px">${conflicts.map(row).join('')}</ul>` : ''}
+    ${rewrites.length ? `<button class="ac-link" data-act="ac-expand-mig" data-c="${esc(c.id)}">${R.open[c.id + 'm'] ? 'Hide' : 'See'} ${rewrites.length} AGENTS.md change${rewrites.length === 1 ? '' : 's'}</button>${R.open[c.id + 'm'] ? rewrites.map((r) => `<pre class="ac-body mono" style="font-size:11px;white-space:pre-wrap">${esc(r.diff)}</pre>`).join('') : ''}` : ''}
+  </div>`;
+}
 
 function cardHtml(c, cls = '') {
   const o = orig(c);
@@ -55,7 +69,7 @@ function cardHtml(c, cls = '') {
       <span class="pill">${kindLbl[c.kind] || 'Action'}</span><button class="ib" data-act="ac-snooze" data-c="${esc(c.id)}" title="Snooze">${ic('clock', 16)}</button></header>
     <div class="ac-why">${J.avatar(J.agents[0], 26)}<p>${esc(c.why)}</p></div>
     ${o ? `<div class="ac-blk ac-orig ${R.open[c.id] ? 'open' : ''}"><div class="ac-bh"><b>${esc(o.from)}</b><span class="tiny muted">${esc(o.meta)}</span><span class="sp"></span><button class="ac-link" data-act="ac-expand" data-c="${esc(c.id)}">${R.open[c.id] ? 'Collapse' : 'Expand'}</button></div><div class="ac-body">${esc(o.text)}</div></div>` : ''}
-    ${changeBlock(c)}${fileBlock(c)}${ruleBlock(c)}${draftBlock(c)}
+    ${changeBlock(c)}${fileBlock(c)}${ruleBlock(c)}${migrationBlock(c)}${draftBlock(c)}
     <footer class="ac-f">
       <button class="ac-x" data-act="ac-dismiss" data-c="${esc(c.id)}" title="Dismiss (⌫)">${ic('x', 16)}</button>
       ${c.draft ? `<button class="btn ac-edit ${R.edit === c.id ? 'on' : ''}" data-act="ac-edit" data-c="${esc(c.id)}" title="Edit (E)">${ic('pencil', 14)}${R.edit === c.id ? 'Done' : 'Edit'}</button>` : ''}
@@ -110,6 +124,7 @@ J.act['ac-next'] = () => { if (R.i < live().length - 1) { R.i++; go('in-r'); } }
 J.act['ac-prev'] = () => { if (R.i > 0) { R.i--; go('in-l'); } };
 J.act['ac-expand'] = (el) => { R.open[el.dataset.c] = !R.open[el.dataset.c]; J.renderStage(true); };
 J.act['ac-orig'] = (el) => { R.open[el.dataset.c + 'd'] = !R.open[el.dataset.c + 'd']; J.renderStage(true); };
+J.act['ac-expand-mig'] = (el) => { R.open[el.dataset.c + 'm'] = !R.open[el.dataset.c + 'm']; J.renderStage(true); };
 J.act['ac-edit'] = (el) => { const c = card(el.dataset.c); if (R.edit === c.id) { R.edit = null; } else { R.edit = c.id; edit(c.id, { updated: null }); } J.renderStage(true); };
 J.inp['ac-edit'] = (el) => { edit(el.dataset.c, { edited: el.value }); el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; };
 
@@ -142,7 +157,7 @@ J.act['ac-send'] = (el) => {
     try {
       await decided(request('cards.decide', { id: c.id, decision: 'send', edits: { draft: c.edited ?? c.draft } }));
       J.refresh();
-      undoBar(c, c.kind === 'file' ? 'Filing the invoice' : c.kind === 'automation' ? 'Turning on the automation' : c.kind === 'shift' ? 'Updating the calendar' : `Reply to ${c.to}`, 'send');
+      undoBar(c, c.kind === 'folder_migration' ? 'Renaming folders' : c.kind === 'file' ? 'Filing the invoice' : c.kind === 'automation' ? 'Turning on the automation' : c.kind === 'shift' ? 'Updating the calendar' : `Reply to ${c.to}`, 'send');
     } catch (e) { await refresh('card').catch(() => {}); J.refresh(); actionError('Send was not started', e); }
   });
 };
@@ -153,7 +168,7 @@ on('card', async ({ id, status }) => {
   delete edits[id];
   const c = card(id); if (!c) return;
   if (J.S.page === 'ready') J.refresh(); else J.render();
-  J.toast({ kind: 'ok', title: c.kind === 'file' ? 'Filed' : c.kind === 'automation' ? 'Automation on' : c.kind === 'shift' ? 'Calendar updated' : 'Sent', body: c.title });
+  J.toast({ kind: 'ok', title: c.kind === 'folder_migration' ? 'Renaming folders' : c.kind === 'file' ? 'Filed' : c.kind === 'automation' ? 'Automation on' : c.kind === 'shift' ? 'Calendar updated' : 'Sent', body: c.title });
   if (c.styleNote) setTimeout(() => J.toast({ kind: 'suggestion', title: 'Style note saved', body: c.styleNote + '. Used in the next draft.' }), 600);
 });
 J.act['ac-dismiss'] = (el) => {

@@ -14,7 +14,7 @@ process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 const B = await import('../secondbrain.mjs');
 const K = await import('../skills.mjs');
 const { createTools, resolveAt } = await import('../tools.mjs');
-const { BLOCK, checkRead, checkWrite } = await import('../safety.mjs');
+const { BLOCK, checkRead, checkWrite, classifyCommand } = await import('../safety.mjs');
 
 const brain = path.join(HOME, 'SecondBrain');
 fs.mkdirSync(path.join(brain, '_context'), { recursive: true });
@@ -124,7 +124,60 @@ assert.notEqual(checkRead(resolveAt('_context/index.md', brain), HOME).level, BL
 
 // ---------- _raw is read-only (the chat's file tools and commands) ----------
 assert.match(side, /readOnly: rawDirs,/, 'the chat passes _raw as read-only to its tools');
-assert.match(side, /const rawDirs = \(\) => \{ const b = brain\(\); return b\?\.raw \? \[b\.raw\] : \[\]; \};/, 'the raw folder in use, not a guess');
+assert.match(side, /const rawDirs = \(\) => readOnlyDirs\(brain\(\)\);/, 'the sources folders in use, not a guess');
+
+// ---------- Phase 3 §17: sources/ in every project, the new names first, a renamed default followed ----------
+{
+  const sb = path.join(HOME, 'Brain17'), projects = path.join(sb, 'Projekte');
+  fs.mkdirSync(path.join(projects, 'Verein', '_raw'), { recursive: true });
+  fs.mkdirSync(path.join(sb, 'Direct', 'Sources'), { recursive: true }); // a project straight in the root, no projects folder
+  const ro = B.readOnlyDirs({ root: sb, raw: path.join(HOME, 'Belege'), projects: '' });
+  assert.ok(ro.includes(path.join(HOME, 'Belege')), 'the sources location, wherever it is set');
+  fs.mkdirSync(path.join(sb, 'Deep', 'a', 'b', 'c', 'd', 'sources'), { recursive: true });
+  assert.deepEqual(B.readOnlyDirs(null), [], 'no brain, nothing locked');
+  const w = (p) => checkWrite(p, HOME, { readOnly: ro }).level;
+  assert.equal(w(path.join(projects, 'Verein', 'sources', 'new.md')), BLOCK, 'a project sources/ folder, even before it exists');
+  assert.equal(w(path.join(projects, 'Verein', 'SoUrCeS', 'new.md')), BLOCK, 'in any letter case');
+  assert.equal(w(path.join(projects, 'Verein', '_Raw', 'new.md')), BLOCK, 'and the legacy _raw/');
+  assert.equal(w(path.join(sb, 'Direct', 'sources', 'x.md')), BLOCK, 'a project straight in the root, without a projects folder');
+  assert.equal(w(path.join(projects, 'Verein', 'research', 'sources', 'lit.md')), BLOCK, 'at any depth, the same rule as the brain');
+  assert.notEqual(w(path.join(projects, 'Verein', 'research', 'new.md')), BLOCK, 'research/ stays writable');
+  assert.notEqual(w(path.join(projects, 'Verein', 'sourcesX', 'new.md')), BLOCK, 'only the exact name');
+  assert.notEqual(checkWrite(path.join(HOME, 'Sources', 'Brain', 'research', 'x.md'), HOME, { readOnly: B.readOnlyDirs({ root: path.join(HOME, 'Sources', 'Brain') }) }).level, BLOCK, 'a folder called Sources above the brain locks nothing');
+  assert.equal(classifyCommand(`rm -rf ${path.join(projects, 'Verein')}`, HOME, { cwd: sb, readOnly: ro }).level, BLOCK, 'nor a command on a project that holds one');
+  assert.equal(classifyCommand(`rm -rf ${path.join(sb, 'Deep')}`, HOME, { cwd: sb, readOnly: ro }).level, BLOCK, 'however deep it sits');
+  assert.equal(classifyCommand(`rm -rf ${path.join(sb, 'Deep', 'a', 'b')}`, HOME, { cwd: sb, readOnly: ro }).level, BLOCK, 'from any level above it');
+  assert.notEqual(classifyCommand(`rm -rf ${path.join(projects, 'Verein', 'research')}`, HOME, { cwd: sb, readOnly: ro }).level, BLOCK, 'a tree without one is not locked');
+  assert.equal(w(path.join(projects, 'Neu', '\u017fources', 'new.md')), BLOCK, 'the long s, which the disk folds to s');
+  fs.mkdirSync(path.join(sb, 'Work'));
+  fs.symlinkSync(path.join(projects, 'Verein', '_raw'), path.join(sb, 'Work', 'ev'));
+  assert.equal(classifyCommand(`chmod -RL a-w ${path.join(sb, 'Work')}`, HOME, { cwd: sb, readOnly: ro }).level, BLOCK, 'nor through a link that the command follows');
+  // A folder that cannot be read may hold sources/, so a tree command on it is refused.
+  fs.mkdirSync(path.join(sb, 'Locked', 'inner', 'sources'), { recursive: true });
+  fs.chmodSync(path.join(sb, 'Locked', 'inner'), 0o000);
+  try {
+    assert.equal(classifyCommand(`chmod -R u+rwX ${path.join(sb, 'Locked')}`, HOME, { cwd: sb, readOnly: ro }).level, BLOCK, 'a folder that cannot be read counts as holding one');
+  } finally { fs.chmodSync(path.join(sb, 'Locked', 'inner'), 0o755); }
+  assert.equal(classifyCommand(`mv ${path.join(projects, 'Verein')} ${path.join(HOME, 'Out')}`, HOME, { cwd: sb, readOnly: ro }).level, BLOCK, 'nor moving a project that holds one out of the brain');
+  assert.equal(w(path.join(projects, 'Neu', 'sources', 'n\u0308.md').normalize('NFD')), BLOCK, 'a decomposed path is the same folder');
+  {
+    const plain = path.join(HOME, 'Plain'), brainIn = path.join(plain, 'Brain');
+    fs.mkdirSync(path.join(brainIn, 'notes'), { recursive: true });
+    const ro2 = B.readOnlyDirs({ root: brainIn });
+    assert.notEqual(classifyCommand(`rm -rf ${plain}`, HOME, { cwd: HOME, readOnly: ro2 }).level, BLOCK, 'a tree above a brain without sources/ is not locked');
+    fs.mkdirSync(path.join(brainIn, 'P', 'sources'), { recursive: true });
+    assert.equal(classifyCommand(`rm -rf ${plain}`, HOME, { cwd: HOME, readOnly: ro2 }).level, BLOCK, 'one above a brain that holds sources/ is');
+  }
+
+  fs.mkdirSync(path.join(sb, 'sources')); fs.mkdirSync(path.join(sb, '_context')); fs.mkdirSync(path.join(sb, 'context'));
+  const found = B.detectLocations(sb);
+  assert.equal(found.raw, path.join(sb, 'sources'), 'the new name is found');
+  assert.equal(found.context, path.join(sb, 'context'), 'the new name wins over the legacy one');
+  const saved = { root: sb, raw: path.join(sb, '_raw'), context: path.join(sb, '_context'), research: '', projects, agents: '' };
+  const live = B.resolveBrain(saved, HOME);
+  assert.equal(live.raw, path.join(sb, 'sources'), 'a saved _raw that was renamed is followed to sources/');
+  assert.equal(live.context, path.join(sb, '_context'), 'a saved folder that is still there is kept');
+}
 assert.match(side, /setExtraSkillsDir\(\(\) => brain\(\)\?\.skills \?\? ''\)/, 'skills from <agents>/skills in use');
 {
   const noop = () => {};

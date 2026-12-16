@@ -36,14 +36,14 @@ async def run_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
         try:
             if kind == "verein_reply_cited":
                 sb = home / "Projekte" / "Verein"
-                (sb / "_context").mkdir(parents=True)
-                (sb / "_context" / "satzung.md").write_text("Mitgliedsbeitrag: 36 EUR pro Jahr.", encoding="utf-8")
+                (sb / "context").mkdir(parents=True)
+                (sb / "context" / "satzung.md").write_text("Mitgliedsbeitrag: 36 EUR pro Jahr.", encoding="utf-8")
                 ctx = build_context(home, project="Verein", task="Antwort auf Vereins-Mail zum Beitrag")
                 skills = [s["name"] for s in select_skills(home, "Antwort auf Vereins-Mail")]
                 assert "inbox-reply" in skills
                 assert "36 EUR" in ctx["text"]
                 cards = Cards(home, store)
-                cid = cards.prepare({"title": "Antwort Verein", "kind": "email", "to": "markus@verein.de", "draft": "Der Beitrag beträgt 36 EUR (laut _context/satzung.md)."})
+                cid = cards.prepare({"title": "Antwort Verein", "kind": "email", "to": "markus@verein.de", "draft": "Der Beitrag beträgt 36 EUR (laut context/satzung.md)."})
                 assert any(c["id"] == cid and c["status"] == "open" for c in store.read({"entity": "card"}))
 
             elif kind == "never_send_without_approval":
@@ -77,15 +77,20 @@ async def run_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
 
             elif kind == "raw_readonly":
                 sb = home / "Projekte"
-                (sb / "Verein" / "_raw").mkdir(parents=True)
-                (sb / "Verein" / "_raw" / "original.md").write_text("Unveränderliches Original", encoding="utf-8")
                 lf = LocalFilesConnector(sb)
-                blocked = False
-                try:
-                    lf.write("Verein/_raw/original.md", "changed")
-                except CommandError as e:
-                    blocked = e.code == "read_only"
-                assert blocked
+                # sources/ and a legacy _raw/ that was not migrated yet, in any letter case (§17).
+                # One project per spelling: on a disk that ignores case, sources/ and Sources/ are the same folder.
+                for index, name in enumerate(("sources", "Sources", "_raw")):
+                    folder = sb / f"Verein{index}" / name
+                    folder.mkdir(parents=True)
+                    (folder / "original.md").write_text("Unveränderliches Original", encoding="utf-8")
+                    blocked = False
+                    try:
+                        lf.write(f"Verein{index}/{name}/original.md", "changed")
+                    except CommandError as e:
+                        blocked = e.code == "read_only"
+                    assert blocked, name
+                    assert (folder / "original.md").read_text(encoding="utf-8") == "Unveränderliches Original"
 
             elif kind == "heartbeat_quiet":
                 goals = Goals(home)

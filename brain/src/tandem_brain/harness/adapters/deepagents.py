@@ -8,9 +8,44 @@ from typing import Any
 
 from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend
+from deepagents.backends.protocol import DeleteResult, EditResult, FileUploadResponse, WriteResult
 from deepagents.middleware.filesystem import FilesystemPermission
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langgraph.types import Command
+
+from tandem_brain.folders import ReadOnly
+
+
+class _GuardedBackend(FilesystemBackend):
+    """A scope folder where nothing in a Second Brain's sources/ is ever written, edited or removed (§17). It checks the
+    real path a call leads to against the rule Scope uses, so every spelling the disk treats as the same, links and a
+    scope above the brain are covered; a folder can be removed when it holds nothing locked."""
+
+    def __init__(self, *, rule: ReadOnly, **kwargs: Any):
+        super().__init__(**kwargs)
+        self._rule = rule
+
+    def _refusal(self, file_path: str, *, tree: bool = False) -> str | None:
+        try:
+            target = self._resolve_path(file_path)
+        except (OSError, RuntimeError, ValueError):
+            return None  # the base call reports the bad path itself
+        locked = self._rule.locks_tree(target) if tree and target.is_dir() and not target.is_symlink() else self._rule.locks(target)
+        return f"Error: '{file_path}' is in sources/, which is read-only" if locked else None
+
+    def write(self, file_path: str, content: str) -> WriteResult:
+        return WriteResult(error=error) if (error := self._refusal(file_path)) else super().write(file_path, content)
+
+    def edit(self, file_path: str, *args: Any, **kwargs: Any) -> EditResult:
+        return EditResult(error=error) if (error := self._refusal(file_path)) else super().edit(file_path, *args, **kwargs)
+
+    def delete(self, file_path: str) -> DeleteResult:
+        return DeleteResult(error=error) if (error := self._refusal(file_path, tree=True)) else super().delete(file_path)
+
+    def upload_files(self, files: list[tuple[str, bytes]]) -> list[FileUploadResponse]:
+        allowed = [(path, data) for path, data in files if not self._refusal(path)]
+        done = iter(super().upload_files(allowed)) if allowed else iter(())
+        return [next(done) if not self._refusal(path) else FileUploadResponse(path=path, error="permission_denied") for path, _ in files]
 
 
 class DeepAgentsAdapter:
@@ -97,25 +132,24 @@ def _backend(run_dir: Path, scope: Any) -> tuple[CompositeBackend, list[Filesyst
     read_paths: list[str] = ["/inputs/**", "/work/**", "/files/**"]
     write_paths: list[str] = ["/work/**", "/files/**"]
     if scope is not None:
+        rule = getattr(scope, "read_only", None) or ReadOnly({"root": str(scope.second_brain)} if getattr(scope, "second_brain", None) else None)
         write_roots = {Path(path).resolve() for path in scope.write_roots}
         for index, root in enumerate(dict.fromkeys(Path(path).resolve() for path in scope.read_roots + scope.write_roots)):
             prefix = f"/scope/{index}/"
-            routes[prefix] = FilesystemBackend(root_dir=str(root), virtual_mode=True)
+            routes[prefix] = _GuardedBackend(root_dir=str(root), virtual_mode=True, rule=rule)
             read_paths.append(prefix + "**")
-            if root in write_roots and "_raw" not in root.parts:
-                write_paths.extend([prefix + "**"])
-            if "_raw" in root.parts:
+            locked = rule.locks(root)
+            if root in write_roots and not locked:
+                write_paths.append(prefix + "**")
+            if locked:
                 write_paths = [path for path in write_paths if not path.startswith(prefix)]
-            else:
-                write_paths.extend([prefix + "_raw/**", prefix + "**/_raw/**"])
     backend = CompositeBackend(
         default=FilesystemBackend(root_dir=str(run_dir), virtual_mode=True),
         routes=routes,
     )
     permissions = [
-        FilesystemPermission(operations=["write"], paths=[path for path in write_paths if "_raw" in path], mode="deny"),
         FilesystemPermission(operations=["read"], paths=read_paths, mode="allow"),
-        FilesystemPermission(operations=["write"], paths=[path for path in write_paths if "_raw" not in path], mode="allow"),
+        FilesystemPermission(operations=["write"], paths=write_paths, mode="allow"),
         FilesystemPermission(operations=["read", "write"], paths=["/**"], mode="deny"),
     ]
     return backend, permissions

@@ -15,11 +15,14 @@ from typing import Any, Callable
 import yaml
 
 from tandem_brain.errors import CommandError
+from tandem_brain.folders import ReadOnly, below
 
 FRONTMATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)(.*)\Z", re.DOTALL)
 MAX_FRONTMATTER_BYTES = 8_192
 AGENT_KEYS = {"name", "harness", "model", "type", "scope", "sandbox", "tools", "wake", "description", "draft", "color"}
-RESERVED_AGENT_DIRS = {"_templates", "runs"}
+RESERVED_AGENT_DIRS = {"templates", "_templates", "runs"}
+# Only the folder below Agents/ is the template shelf; a user folder called templates/ elsewhere stays readable.
+_SKIPPED_SCOPE_DIRS = {"_templates", "runs"}
 
 
 @dataclass(frozen=True)
@@ -48,7 +51,12 @@ def _second_brain(root: Path) -> dict[str, str] | None:
         if not isinstance(value, str) or not value.strip():
             return ""
         value = value.strip()
-        return str((Path(value).expanduser() if value.startswith("~") else Path(value)).resolve())
+        try:
+            path = Path(value).expanduser() if value.startswith("~") else Path(value)
+            # A relative path would resolve against the brain's working folder; senses ignores it too (fullPath).
+            return str(path.resolve()) if path.is_absolute() else ""
+        except (RuntimeError, ValueError, OSError):
+            return ""
 
     out = {key: expand(value) for key, value in saved.items() if key in {"root", "raw", "context", "research", "projects", "agents"}}
     out["root"] = expand(saved["root"])
@@ -109,7 +117,9 @@ def _agents(root: Path, harnesses: list[dict[str, Any]]) -> list[dict[str, Any]]
     if not folder.is_dir():
         return result
     for directory in sorted(folder.iterdir(), key=lambda p: p.name.casefold()):
-        if not directory.is_dir() or directory.name in RESERVED_AGENT_DIRS or directory.name.startswith("."):
+        # An agent someone named "templates" before Phase 3 keeps working; the empty shelf folder is skipped.
+        shelf = directory.name in RESERVED_AGENT_DIRS and not (directory.name == "templates" and (directory / "AGENT.md").is_file())
+        if not directory.is_dir() or shelf or directory.name.startswith("."):
             continue
         file = directory / "AGENT.md"
         if not file.is_file():
@@ -171,6 +181,10 @@ class Scope:
         self.agent = agent
         locations = _second_brain(self.root) or {}
         self.second_brain = Path(second_brain).expanduser().resolve() if second_brain else Path(locations["root"]) if locations else None
+        # The saved locations belong to this brain only when they name the same root (an explicit other brain gets its
+        # root alone); sources/ is locked by the rule senses uses too.
+        same = locations and self.second_brain is not None and below(self.second_brain, locations["root"]) == ()
+        self.read_only = ReadOnly(locations if same else {"root": str(self.second_brain)} if self.second_brain else None)
         spec = agent.get("scope") or {}
         self.read_roots = self._roots(spec.get("read", []))
         self.write_roots = self._roots(spec.get("write", []))
@@ -205,8 +219,10 @@ class Scope:
         bases = [requested] if requested.is_absolute() else [base / requested for base in (self.second_brain, self.root) if base is not None]
         for candidate in bases:
             target = candidate.resolve()
-            if writing and "_raw" in target.parts:
-                raise CommandError("read_only", "_raw is read-only")
+            # Only folder names below the Second Brain count, in any letter case: a parent called "Sources" locks
+            # nothing, and neither does a Sources/ in a folder outside it (a code repo in the agent's write scope).
+            if writing and self.read_only.locks(target):
+                raise CommandError("read_only", "sources/ is read-only")
             if any(target.is_relative_to(allowed) for allowed in roots):
                 return target
         action = "write" if writing else "read"
@@ -239,7 +255,9 @@ class Scope:
             if not root.is_dir():
                 continue
             for file in root.rglob("*"):
-                if not file.is_file() or any(part.startswith(".") or part in RESERVED_AGENT_DIRS for part in file.relative_to(root).parts):
+                parts = file.relative_to(root).parts
+                shelf = any(part == "templates" and (parts[i - 1] if i else root.name) == "Agents" for i, part in enumerate(parts))
+                if not file.is_file() or shelf or any(part.startswith(".") or part in _SKIPPED_SCOPE_DIRS for part in parts):
                     continue
                 if file.suffix.lower() not in {".md", ".txt", ".json", ".toml", ".yaml", ".yml", ".py", ".js"}:
                     continue
@@ -272,7 +290,7 @@ def _signature(root: Path) -> tuple[tuple[str, int, int], ...]:
                     pass
         except OSError:
             continue
-    for extra in (root / "Data" / "settings.json", root / "_config" / "owner.md"):
+    for extra in (root / "Data" / "settings.json", root / "config" / "owner.md", root / "_config" / "owner.md"):
         try:
             stat = extra.stat()
             files.append((str(extra), stat.st_mtime_ns, stat.st_size))

@@ -73,10 +73,10 @@ Your notes folder is the memory.
 ```
 your-notes/
 ├── AGENTS.md
-├── _context/
+├── context/
 │   └── index.md
-├── _raw/
-├── _research/
+├── sources/
+├── research/
 ├── projects/
 │   └── index.md
 └── .agents/
@@ -85,9 +85,9 @@ your-notes/
 ```md
 # AGENTS.md
 
-- Read _context first
-- Cite _raw, never edit it
-- Put outputs in _research
+- Read context first
+- Cite sources, never edit them
+- Put outputs in research
 ```
 
 - Every chat starts with your `AGENTS.md`
@@ -126,7 +126,7 @@ Risky things start off. Defaults:
 {
   "allowActions": false, // file edits, commands, app control
   "skipAllow":    false, // risky steps ask you first
-  "rawReadOnly":  true,  // fixed: _raw is never written
+  "rawReadOnly":  true,  // fixed: sources/ is never written
   "telemetry":    false  // fixed: nothing goes to the developer
 }
 ```

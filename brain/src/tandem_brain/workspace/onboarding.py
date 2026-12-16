@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from tandem_brain.errors import CommandError
+from tandem_brain.folders import CONFIG, CONTEXT, LEGACY, PROJECT_SLOTS, RESEARCH, SLOT_NAMES, SOURCES, TEMPLATES, config_file, in_read_only
 from tandem_brain.store import Store
 
 TEMPLATE_ROOT = Path(__file__).resolve().parents[4] / "templates" / "workspace"
@@ -26,7 +27,7 @@ def workspace_commands(
         name = args.get("name")
         if not isinstance(name, str) or not name.strip() or len(name.splitlines()) != 1:
             raise CommandError("bad_args", "Enter a name on one line")
-        owner = Path(home) / "_config" / "owner.md"
+        owner = config_file(home, "owner.md")
         owner.parent.mkdir(parents=True, exist_ok=True)
         existing = owner.read_text(encoding="utf-8") if owner.exists() else "# Owner\n"
         match = _OWNER_NAME_RE.search(existing)
@@ -102,7 +103,7 @@ def load_profile(home: str | Path, store: Store | None = None) -> dict[str, Any]
     sources = (store_settings, file_settings)
 
     owner_name = ""
-    owner_file = home_path / "_config" / "owner.md"
+    owner_file = config_file(home_path, "owner.md")
     if owner_file.is_file():
         try:
             for match in _OWNER_NAME_RE.finditer(owner_file.read_text(encoding="utf-8")):
@@ -227,14 +228,17 @@ def create_workspace(
             if not project_root.resolve().is_relative_to(root):
                 raise CommandError("bad_args", "Project folder must stay inside the Second Brain")
             project_root.mkdir(parents=True, exist_ok=True)
-            for child in ("_context", "_research", "_raw"):
-                (project_root / child).mkdir(exist_ok=True)
+            present = {item.name.casefold() for item in project_root.iterdir() if item.is_dir()}
+            for child in PROJECT_SLOTS:
+                # An unmigrated project keeps its legacy folder; the folder migration renames it (§17).
+                if not present & {child, LEGACY[child].casefold()}:
+                    (project_root / child).mkdir(exist_ok=True)
             rules = project_root / "AGENTS.md"
             if not rules.exists():
                 rules.write_text(
                     "# Project workspace\n\n"
-                    "Keep source evidence in `_raw/` unchanged. Put working notes in `_context/`, "
-                    "research in `_research/`, and follow project-specific instructions.\n",
+                    "Keep source evidence in `sources/` unchanged. Put working notes in `context/`, "
+                    "research in `research/`, and follow project-specific instructions.\n",
                     encoding="utf-8",
                 )
 
@@ -246,7 +250,7 @@ def create_workspace(
     return {"root": str(root), "projects": projects}
 
 
-_SKIP_PROJECT_DIRS = {"_context", "_research", "_raw", "skills", "code", ".git", "node_modules"}
+_SKIP_PROJECT_DIRS = {*SLOT_NAMES, "skills", "code", ".git", "node_modules"}
 _SKIP_WALK_DIRS = {".git", "node_modules", "__pycache__", ".venv"}
 
 
@@ -301,7 +305,7 @@ def sync_second_brain_projects(root: Path, store: Store) -> None:
             dirs[:] = sorted(
                 [
                     d for d in dirs
-                    if not (d.startswith(".") and d not in {"_context", "_research", "_raw"})
+                    if not (d.startswith(".") and d not in SLOT_NAMES)
                     and d not in _SKIP_WALK_DIRS
                 ],
                 key=str.casefold,
@@ -315,7 +319,7 @@ def sync_second_brain_projects(root: Path, store: Store) -> None:
                     continue
                 store.apply({
                     "entity": "project_file", "op": "insert",
-                    "data": {"id": file_id, "project": project_id, "path": rel, "k": "dir", "t": None, "lock": rel.startswith("_raw/")},
+                    "data": {"id": file_id, "project": project_id, "path": rel, "k": "dir", "t": None, "lock": in_read_only(rel)},
                 }, by="system")
                 existing_files.add(file_id)
             for fname in sorted(filenames, key=str.casefold):
@@ -336,7 +340,7 @@ def sync_second_brain_projects(root: Path, store: Store) -> None:
                         text = ""
                 store.apply({
                     "entity": "project_file", "op": "insert",
-                    "data": {"id": file_id, "project": project_id, "path": rel, "k": kind, "t": text, "lock": rel.startswith("_raw/")},
+                    "data": {"id": file_id, "project": project_id, "path": rel, "k": kind, "t": text, "lock": in_read_only(rel)},
                 }, by="system")
                 existing_files.add(file_id)
 
@@ -363,15 +367,25 @@ def _folder_name(name: str) -> str:
     return first
 
 
+def _existing_legacy(destination: Path, relative: Path) -> Path:
+    """Template files go into a legacy folder the workspace still has (`_config/`, `Agents/_templates/`), so an
+    unmigrated workspace never ends up with both names; the folder migration (§17) renames it later."""
+    for prefix, name in (((), CONFIG), (("Agents",), TEMPLATES)):
+        head = relative.parts[: len(prefix) + 1]
+        if head == (*prefix, name) and not destination.joinpath(*head).exists() and destination.joinpath(*prefix, LEGACY[name]).is_dir():
+            return Path(*prefix, LEGACY[name], *relative.parts[len(prefix) + 1 :])
+    return relative
+
+
 def copy_missing_templates(source: Path, destination: Path) -> None:
     if not source.is_dir():
         raise CommandError("not_ready", "Workspace templates are unavailable")
     destination.mkdir(parents=True, exist_ok=True)
     for item in source.rglob("*"):
         relative = item.relative_to(source)
-        if relative == Path("_config") / "owner.md":
+        if relative.as_posix() in {f"{CONFIG}/owner.md", f"{LEGACY[CONFIG]}/owner.md"}:
             continue
-        target = destination / relative
+        target = destination / _existing_legacy(destination, relative)
         if target.is_symlink():
             raise CommandError("bad_workspace", f"Workspace template target is a symbolic link: {target.name}")
         if item.is_dir():
@@ -385,9 +399,10 @@ def _locations(root: Path) -> dict[str, str]:
     children = {item.name.casefold(): item for item in root.iterdir() if item.is_dir()}
     return {
         "root": str(root),
-        "raw": str(children.get("_raw", "")) if children.get("_raw") else "",
-        "context": str(children.get("_context", "")) if children.get("_context") else "",
-        "research": str(children.get("_research", "")) if children.get("_research") else "",
+        # The new name wins over the legacy one, as everywhere else (§17).
+        "raw": str(children.get(SOURCES) or children.get(LEGACY[SOURCES]) or ""),
+        "context": str(children.get(CONTEXT) or children.get(LEGACY[CONTEXT]) or ""),
+        "research": str(children.get(RESEARCH) or children.get(LEGACY[RESEARCH]) or ""),
         "projects": str(children.get("projekte") or children.get("projects") or root),
         "agents": str(children.get(".agents", "")) if children.get(".agents") else "",
     }
@@ -413,11 +428,11 @@ MAIL_APPROVALS_MARK = "<!-- tandem:mail-tools -->"
 
 
 def ensure_approval_tools(home: Path, names: list[str]) -> list[str]:
-    """Add the mail write tools to an existing `_config/approvals.md` once.
+    """Add the mail write tools to an existing `config/approvals.md` (or legacy `_config/`) once.
 
     The marker records that Tandem offered them, so a tool the owner later removes is never added back.
     Returns the names that were added."""
-    path = Path(home) / "_config" / "approvals.md"
+    path = config_file(home, "approvals.md")
     if not path.is_file():
         return []
     text = path.read_text(encoding="utf-8")

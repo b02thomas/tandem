@@ -2,7 +2,7 @@
 
 Read tools run directly. Write tools run only while the current run holds an approved Approval-Card for exactly that
 tool, and each upstream call spends its own one-time grant bound to that card. The approval interrupt comes from
-`_config/approvals.md`; the card check here holds even if a write tool is missing from that file.
+`config/approvals.md`; the card check here holds even if a write tool is missing from that file.
 """
 
 from __future__ import annotations

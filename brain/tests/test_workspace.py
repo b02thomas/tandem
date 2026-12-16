@@ -147,7 +147,7 @@ def test_scope_resolves_symlinks_and_raw_is_read_only(tmp_path):
     (tmp_path / "outside" / "secret.md").write_text("secret")
     assert access.read("_raw/source.txt") == "source"
     assert access.write("Projekte/Verein/new.md", "new") == project / "new.md"
-    with pytest.raises(CommandError, match="_raw is read-only"):
+    with pytest.raises(CommandError, match="read-only"):
         access.write("_raw/source.txt", "changed")
     with pytest.raises(CommandError, match="outside its declared scope"):
         access.read("linked/secret.md")

@@ -4,7 +4,7 @@
   - tandem memory note <text> --source <src>
   - tandem ask <agent> <prompt>
 Works against a running local Brain on 127.0.0.1 (with launch token) or directly offline on ~/Tandem/.
-Never bypasses Approval-Cards; `_raw/` remains strictly read-only."""
+Never bypasses Approval-Cards; `sources/` remains strictly read-only."""
 
 from __future__ import annotations
 

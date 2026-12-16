@@ -1,7 +1,7 @@
 import { J } from '../core.js';
 import { on, request } from '../brain.js';
 /* Settings → Models & sign-ins: subscriptions with a browser sign-in (redirect + callback), CLI detection with download,
-   API key management, local servers, and the default model per role (written to ~/Tandem/_config/models.toml). */
+   API key management, local servers, and the default model per role (written to ~/Tandem/config/models.toml). */
 const { ic, esc } = J;
 Object.assign(J.icons, {
   key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M15 8l2 2"/>',
@@ -61,7 +61,7 @@ J.modelsTab = () => {
     <div class="lbl" style="margin:22px 0 6px">Command-line tools · used as agent harnesses</div><div class="mcard">${M.state.clis.map(cliRow).join('')}<div class="mrow"><span class="lg">${ic('terminal', 15)}</span><div class="sr-t"><b>Your own harness</b><span class="muted">Hermes, OpenCode, Aider… add a folder with <code>HARNESS.toml</code> to <code>~/Tandem/Harnesses/</code></span></div><button class="btn sm ghost" data-act="mdl-harness">${ic('folder', 13)}Open folder</button></div></div>
     <div class="lbl" style="margin:22px 0 6px">API keys</div><div class="mcard">${keys.map(keyRow).join('')}<button class="mmore" data-act="mdl-more">${M.showMoreKeys ? 'Show fewer' : `Show ${M.state.keys.length - 6} more providers`}</button></div>
     <div class="lbl" style="margin:22px 0 6px">Local models</div><div class="mcard">${M.state.local.map(localRow).join('')}<div class="mrow"><span class="lg">${ic('cpu', 15)}</span><div class="sr-t"><b>Custom server</b><span class="muted">Any OpenAI-compatible URL: llama.cpp, vLLM, oMLX (up to 8)</span></div><button class="btn sm" data-dlg="mdl-custom">${ic('plus', 12)}Add</button></div></div>
-    <div class="lbl" style="margin:22px 0 6px">Default model per role · <span class="mono" style="text-transform:none;letter-spacing:0">_config/models.toml</span></div><div class="mcard">${[
+    <div class="lbl" style="margin:22px 0 6px">Default model per role · <span class="mono" style="text-transform:none;letter-spacing:0">config/models.toml</span></div><div class="mcard">${[
       ['chat', 'Chat', 'Main agent, complex tasks and workspace replies'],
       ['voice', 'Voice', 'gemini-live (real-time) or parakeet+chat (any model)'],
       ['heartbeat', 'Heartbeat', 'Hourly goal check · smaller or local model recommended'],
@@ -142,4 +142,4 @@ J.act['mdl-key-save'] = async (el) => {
 J.act['mdl-key-del'] = async (el) => { await request('keys.delete', { id: el.dataset.v }); await reload(); };
 J.act['mdl-more'] = () => { M.showMoreKeys = !M.showMoreKeys; J.refresh(); };
 J.act['mdl-local'] = async (el) => { await reload(); const l = M.state.local.find((x) => x.k === el.dataset.v); J.toast({ kind: l.state === 'running' ? 'ok' : 'warn', title: l.state === 'running' ? `${l.n}: ${l.models.length} models` : `${l.n} is not running`, body: l.models.join(', ') || 'Start its local server, then detect again.' }); };
-J.inp['mdl-role'] = async (el) => { await request('models.set_role', { role: el.dataset.v, model: el.value }); const roles = await request('models.roles'); M.state.roles = roles?.roles ?? roles; J.toast({ kind: 'ok', title: 'Default saved', body: `${el.dataset.v} = ${el.value} in _config/models.toml` }); };
+J.inp['mdl-role'] = async (el) => { await request('models.set_role', { role: el.dataset.v, model: el.value }); const roles = await request('models.roles'); M.state.roles = roles?.roles ?? roles; J.toast({ kind: 'ok', title: 'Default saved', body: `${el.dataset.v} = ${el.value} in config/models.toml` }); };

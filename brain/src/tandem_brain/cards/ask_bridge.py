@@ -1,6 +1,6 @@
 """Approval interrupts of agent runs become Approval-Cards.
 
-A tool listed in `_config/approvals.md` parks its run with an `ask`. The card created here is that ask made visible
+A tool listed in `config/approvals.md` parks its run with an `ask`. The card created here is that ask made visible
 in Ready: Send resumes the run (an edited draft becomes the tool's edited arguments), Dismiss rejects it.
 """
 

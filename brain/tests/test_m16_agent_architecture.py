@@ -169,7 +169,7 @@ async def test_t16_6_event_triggers_and_context_presence_middleware():
 def test_t16_7_tandem_cli_context_and_memory_offline(tmp_path: Path):
     home = tmp_path / "Tandem"
     copy_missing_templates(TEMPLATE_ROOT, home)
-    (home / "_config" / "owner.md").write_text("# Owner\n\nName: Benedikt\n", encoding="utf-8")
+    (home / "config" / "owner.md").write_text("# Owner\n\nName: Benedikt\n", encoding="utf-8")
     (home / "Projekte" / "Verein" / "_context").mkdir(parents=True)
     (home / "Projekte" / "Verein" / "_context" / "satzung.md").write_text("Beitrag 36 EUR", encoding="utf-8")
 

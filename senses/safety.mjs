@@ -113,17 +113,56 @@ export function checkRead(p, home, { recursive = false } = {}) {
   return { ...verdict(SAFE), path: abs };
 }
 
-// Read-only folders (the second brain's raw evidence folder, _raw or wherever it's set): reading is fine, changing anything never.
+// Read-only folders (the second brain's sources: sources/ or a legacy _raw/, in the root and every project): reading is fine, changing anything never.
 // Checked where the path really leads (links followed) and in any letter case on every platform: Linux can hold the
 // folder on a disk that ignores case (exFAT, NTFS, a casefold ext4 folder, a network share), where _RAW is _raw.
 export const READ_ONLY_REASON = 'That is raw evidence in your second brain, so it is read-only.';
-const foldCase = (p) => p.toLowerCase();
-/** Whether `p` is in (or is) one of the `readOnly` folders. */
+// Compared as the macOS disk does: the long s (ſ) folds to s like a capital (toLowerCase alone keeps it), and a
+// decomposed Ü is the same as a composed one (realpath gives one form, a typed path may have the other).
+const foldCase = (p) => p.normalize('NFD').toLowerCase().replace(/ſ/g, 's');
+// The names of the read-only folders (Phase 3 §17): below a second brain's root, any folder called sources/ or the legacy
+// _raw/, in any letter case and at any depth, is read-only. The same rule as the brain's folders.in_read_only.
+export const READ_ONLY_NAMES = ['sources', '_raw'];
+/** Whether `p` is in (or is) one of the `readOnly` entries: a folder (a path), or `{ under: root }`, meaning any
+ *  sources/ or _raw/ folder below that root. */
 export function inReadOnly(p, home, readOnly = []) {
   if (!readOnly?.length) return false;
   home = slash(home);
   const all = bothOf(norm(p, home)).map(foldCase);
-  return readOnly.some((d) => { const o = norm(d, home); return [o, realOf(o)].map(foldCase).some((r) => all.some((a) => a === r || a.startsWith(r + '/'))); });
+  const roots = (d) => { const o = norm(d, home); return [o, realOf(o)].map(foldCase); };
+  return readOnly.some((d) => {
+    if (d && typeof d === 'object') {
+      return roots(d.under).some((r) => all.some((a) => a.startsWith(r + '/') && a.slice(r.length + 1).split('/').some((seg) => READ_ONLY_NAMES.includes(seg))));
+    }
+    return roots(d).some((r) => all.some((a) => a === r || a.startsWith(r + '/')));
+  });
+}
+// Whether the tree at `t` holds a sources/ or _raw/ folder at any depth. Links to folders are looked behind as well,
+// since some tree commands follow them (chmod -RL, chown -RH); past `cap` folders the answer is yes, so a tree too
+// large to look through is never changed unseen.
+function holdsReadOnly(t, home, cap = 20000) {
+  const stack = [norm(t, home)], visited = new Set();
+  let seen = 0;
+  while (stack.length) {
+    const dir = stack.pop();
+    let real = dir;
+    try { real = fs.realpathSync.native(dir); } catch {}
+    if (visited.has(real)) continue;
+    visited.add(real);
+    if (READ_ONLY_NAMES.includes(foldCase(path.basename(slash(real))))) return true;
+    let entries;
+    // A folder that cannot be read may hold one, so it counts as holding one (a gone one does not).
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { if (e?.code === 'ENOENT') continue; return true; }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      let isDir = e.isDirectory();
+      if (!isDir && e.isSymbolicLink()) { try { isDir = fs.statSync(full).isDirectory(); } catch {} }
+      if (!isDir) continue;
+      if (++seen > cap || READ_ONLY_NAMES.includes(foldCase(e.name))) return true;
+      stack.push(full);
+    }
+  }
+  return false;
 }
 
 /** write_file. Existing files need a yes; secrets, startup files and system folders never. `own`: a folder that is
@@ -278,6 +317,8 @@ function treeTargets(name, args, pathArgs, joined, cwd, home) {
   if (name === 'tar') return /^-?[a-zA-Z]*x[a-zA-Z]*$/.test(args[0] ?? '') || args.some((a) => /^-[a-zA-Z]*x[a-zA-Z]*$/.test(a) || a === '--extract' || a === '--get') ? [opt(/^(-C|--directory(=.*)?)$/) ?? cwd] : [];
   if (name === 'unzip') return [opt(/^-d$/) ?? cwd];
   if (['cp', 'rsync', 'ditto'].includes(name)) return name === 'ditto' || /(^|\s)-[a-zA-Z]*[rRa]|--recursive|--archive|--delete/.test(joined) ? plain.slice(-1) : [];
+  // mv takes the whole tree with it: moved out of the brain, a sources/ inside would lose its protection.
+  if (name === 'mv') return plain.slice(0, -1);
   if (/(^|\s)-[a-zA-Z]*[rR]|--recursive/.test(joined)) return plain.length ? plain : [cwd];
   return [];
 }
@@ -300,8 +341,8 @@ function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
     const plain = pathArgs.filter((a) => !a.startsWith('-')), named = ['cp', 'ditto', 'rsync', 'ln', 'install'].includes(name) ? plain.slice(-1) : plain;
     const hits = (a) => (/[*?[]/.test(a) ? (globHits(a, home, cwd) ?? [a]) : [a]).some((x) => inReadOnly(x.replace(/^\$\{?HOME\}?(?=\/|$)/, '~'), home, ro));
     if (named.some(hits) && !looksOnly(name, args, joined, prog)) return verdict(BLOCK, READ_ONLY_REASON);
-    // Nor a whole tree that holds one: commands start in the second brain, the folder above _raw.
-    if (!looksOnly(name, args, joined, prog) && treeTargets(name, args, pathArgs, joined, cwd, home).some((t) => ro.some((d) => inReadOnly(d, home, [t])))) return verdict(BLOCK, READ_ONLY_REASON);
+    // Nor a whole tree that holds one: commands start in the second brain, the folder above sources/.
+    if (!looksOnly(name, args, joined, prog) && treeTargets(name, args, pathArgs, joined, cwd, home).some((t) => ro.some((d) => typeof d === 'string' ? inReadOnly(d, home, [t]) : (inReadOnly(d.under, home, [t]) && holdsReadOnly(d.under, home)) || (inReadOnly(t, home, [d.under]) && holdsReadOnly(t, home))))) return verdict(BLOCK, READ_ONLY_REASON);
   }
   if (name === 'diskutil' && /\b(erase\w*|partition\w*|zero\w*|secureErase|reformat|apfs\s+(delete|erase)\w*|unmount\w*|eject)\b/i.test(joined)) return verdict(BLOCK, '`diskutil` would erase or change a disk.');
   if (name === 'dd' && /\bof=/.test(joined)) return verdict(BLOCK, '`dd` writing to a file or disk can wipe it.');

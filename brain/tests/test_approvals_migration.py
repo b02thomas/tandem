@@ -12,7 +12,7 @@ NAMES = sorted(WRITE_TOOLS)
 def test_template_already_lists_every_mail_write_tool(tmp_path):
     assert WRITE_TOOLS <= approval_tools(TEMPLATE_ROOT)
     (tmp_path / "_config").mkdir()
-    (tmp_path / "_config" / "approvals.md").write_text((TEMPLATE_ROOT / "_config" / "approvals.md").read_text())
+    (tmp_path / "_config" / "approvals.md").write_text((TEMPLATE_ROOT / "config" / "approvals.md").read_text())
     assert ensure_approval_tools(tmp_path, NAMES) == []
 
 

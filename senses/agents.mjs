@@ -255,7 +255,7 @@ export async function migrateLegacyRuns(root, log = () => {}) {
   await fs.promises.mkdir(runsDir, { recursive: true });
   const moved = [];
   for (const name of names) {
-    if (name === 'main' || name === '_templates' || name === 'runs' || name.startsWith('.')) continue;
+    if (name === 'main' || name === 'templates' || name === '_templates' || name === 'runs' || name.startsWith('.')) continue;
     const from = path.join(agentsDir, name), marker = path.join(from, '.agent.json');
     if (!(await exists(marker)) || !(await fs.promises.stat(from).then((s) => s.isDirectory(), () => false))) continue;
     const to = path.join(runsDir, name);

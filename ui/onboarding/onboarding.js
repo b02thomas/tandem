@@ -164,7 +164,7 @@ const STEPS = [
         <div class="row"><div class="tx"><b>Wake word</b><span>Say “${esc(wakeWord())}” to talk. Listening for it happens on this Mac only.</span></div><button type="button" class="tog ${S.wake ? 'on' : ''}" role="switch" aria-checked="${S.wake}" aria-label="Wake word" data-act="wake"></button></div>
         ${S.wake ? `<div class="row wake"><div class="tx"><b>Your wake word</b><span>Two or three syllables work best. Avoid words you say all the time.</span></div><label class="field sm" style="width:200px"><input id="in-wake" value="${esc(wakeWord())}" maxlength="30" aria-label="Custom wake word" spellcheck="false"></label><button type="button" class="btn s sm" data-act="waketry">${ic('mic', 13)}Try it</button></div>` : ''}</div></div>` },
   { id: 'brain', t: 'Second brain', ok: () => S.brainMode === 'desktop' || !!S.existing, quip: () => `On your Desktop, ${first() || 'friend'}.`,
-    h: () => `<div class="build"><div class="kicker">Your files</div><h1>Your Second Brain</h1><p class="lead">One folder for your projects, on the Desktop so you find everything in Finder. I read each project's <code>_context</code> and write only where you allow it.</p>
+    h: () => `<div class="build"><div class="kicker">Your files</div><h1>Your Second Brain</h1><p class="lead">One folder for your projects, on the Desktop so you find everything in Finder. I read each project's <code>context</code> and write only where you allow it.</p>
       <div class="blk"><div class="cards c2">
         <button type="button" class="choice ${S.brainMode === 'desktop' ? 'on' : ''}" data-act="brainmode" data-v="desktop" aria-pressed="${S.brainMode === 'desktop'}"><span class="tick">${S.brainMode === 'desktop' ? drawChk(11) : ''}</span><b>${ic('folder', 15)}Create it on the Desktop</b><span class="mono" style="font-size:12px">~/Desktop/${esc(first() || 'Name')}/Projekte</span><span class="badge b" style="margin-top:6px;align-self:flex-start">Recommended</span></button>
         <button type="button" class="choice ${S.brainMode === 'existing' ? 'on' : ''}" data-act="brainmode" data-v="existing" aria-pressed="${S.brainMode === 'existing'}"><span class="tick">${S.brainMode === 'existing' ? drawChk(11) : ''}</span><b>${ic('folder', 15)}Use a folder I have</b><span>${S.existing ? `<span class="mono" style="font-size:12px">${esc(S.existing)}</span>` : 'Obsidian vault, iCloud folder…'}</span>${S.brainMode === 'existing' ? `<span class="btn s sm" style="margin-top:6px;align-self:flex-start" data-act="choose">Choose folder…</span>` : ''}</button></div></div>
@@ -203,7 +203,7 @@ function placePills(anim) { $$('.seg').forEach((s) => { const on = $('button.on'
 function treeHtml(fresh) {
   const root = brainPath().replace(/\/$/, ''), parts = root.split('/');
   return `<div class="d">${esc(parts.slice(0, -1).join('/'))}/</div><div class="d" style="padding-left:14px">${esc(parts[parts.length - 1])}/ <span class="n">your Second Brain</span></div>` +
-    S.projects.map((p) => `<div class="${fresh === p ? 'new' : ''}" style="padding-left:28px"><span class="d">${esc(p)}/</span><span class="n">_context/ · _research/ · _raw/</span></div>`).join('');
+    S.projects.map((p) => `<div class="${fresh === p ? 'new' : ''}" style="padding-left:28px"><span class="d">${esc(p)}/</span><span class="n">context/ · research/ · sources/</span></div>`).join('');
 }
 
 /* ---------- render ---------- */

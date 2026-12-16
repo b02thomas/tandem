@@ -53,9 +53,10 @@ export function rulesOf(dir) {
 // "Create a new one") and the one-line role the prompt gives it.
 export const LOCATIONS = [
   { key: 'root', label: 'Root' },
-  { key: 'raw', label: 'Raw evidence', name: '_raw', role: 'raw evidence, unedited: the proof. Read and cite it; never change it' },
-  { key: 'context', label: 'Context (wiki)', name: '_context', also: ['wiki'], role: 'memory and the wiki: summarised context, notes and decisions. Memory, not proof' },
-  { key: 'research', label: 'Research', name: '_research', role: 'research write-ups built from the context' },
+  // Phase 3 §17: the names without an underscore come first; the legacy ones are still found until the migration ran.
+  { key: 'raw', label: 'Raw evidence', name: 'sources', also: ['_raw'], role: 'raw evidence, unedited: the proof. Read and cite it; never change it' },
+  { key: 'context', label: 'Context (wiki)', name: 'context', also: ['_context', 'wiki'], role: 'memory and the wiki: summarised context, notes and decisions. Memory, not proof' },
+  { key: 'research', label: 'Research', name: 'research', also: ['_research'], role: 'research write-ups built from the context' },
   { key: 'projects', label: 'Projects', name: 'projects', role: 'projects, each self-contained with its own rules' },
   { key: 'agents', label: 'Agents folder', name: '.agents', role: 'agent files; its skills/ folder holds skills (how-tos), listed beside your own' },
 ];
@@ -173,13 +174,33 @@ export function migrateBrain(saved) {
   return out.root ? out : null;
 }
 
+// A saved default folder that the migration (§17) renamed: `…/_raw` is gone and `…/sources` is there. Read the new one
+// until the saved setting is rewritten, instead of pointing at a folder that no longer exists.
+const RENAMED = { _raw: 'sources', _context: 'context', _research: 'research' };
+function renamed(dir) {
+  const to = RENAMED[path.basename(dir).toLowerCase()];
+  if (!to) return dir;
+  const there = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+  const next = path.join(path.dirname(dir), to);
+  return !there(dir) && there(next) ? next : dir;
+}
+
+/** What nothing may be written in (safety.mjs inReadOnly): the sources location wherever it is set, and below the root
+ *  any folder called sources/ or the legacy _raw/, at any depth and in any letter case (§17, the brain's rule too).
+ *  A command on a whole tree below the root is refused when the tree holds one (safety.mjs looks through it). */
+export function readOnlyDirs(b) {
+  if (!b?.root) return [];
+  const outside = b.projects && !inside(b.projects, b.root) && b.projects !== b.root;
+  return [...(b.raw ? [b.raw] : []), { under: b.root }, ...(outside ? [{ under: b.projects }] : [])];
+}
+
 /** The locations in use: the saved ones (each still inside the home folder), and for each one left unset, the one
  *  found in root now; plus skills (<agents>/skills). null when off or root is gone. */
 export function resolveBrain(saved, home) {
   const s = migrateBrain(saved);
   if (!s || !checkSecondBrain(s.root, home).ok) return null;
   const found = detectLocations(s.root), out = { root: s.root };
-  for (const k of SUBS) { const c = s[k] ? checkLocation(s[k], home) : null; out[k] = c?.ok ? c.dir : found[k]; }
+  for (const k of SUBS) { const c = s[k] ? checkLocation(s[k], home) : null; out[k] = c?.ok ? renamed(c.dir) : found[k]; }
   out.skills = out.agents ? path.join(out.agents, 'skills') : '';
   return out;
 }

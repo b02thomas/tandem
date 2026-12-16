@@ -75,7 +75,7 @@ try {
         cursor: [640, 520],
       });
       R.panel.open({ status: 'Tandem · Project Context', near: [60, 120] });
-      R.panel.append('**Mitgliedsbeitrag 2027**\n\n- Betrag: `36 €` pro Jahr laut `_context/satzung.md`\n- Fälligkeit: 31.03.2027\n- Versand wartet auf deine **Approval-Card**.');
+      R.panel.append('**Mitgliedsbeitrag 2027**\n\n- Betrag: `36 €` pro Jahr laut `context/satzung.md`\n- Fälligkeit: 31.03.2027\n- Versand wartet auf deine **Approval-Card**.');
       R.panel.end();
       R.notch.enabled = true;
       R.notch.style = 'drop';

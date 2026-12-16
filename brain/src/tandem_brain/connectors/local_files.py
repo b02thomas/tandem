@@ -1,5 +1,5 @@
 """Priority 3 local data sources (Phase 2 M14 T14.5):
-- Local Second Brain file search & read (enforcing `_raw/` strictly read-only).
+- Local Second Brain file search & read (enforcing `sources/` and legacy `_raw/` strictly read-only).
 - Local Apple Calendar (EventKit via macOS helper)."""
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import subprocess
 from typing import Any
 
 from tandem_brain.errors import CommandError
+from tandem_brain.folders import in_read_only
 from tandem_brain.store import Store
 
 PRUNED_DIRS = frozenset({".git", "node_modules", ".venv", "__pycache__", "target", "dist"})
@@ -20,7 +21,7 @@ TEXT_EXTS = frozenset({".md", ".txt", ".json", ".toml", ".yaml", ".yml", ".csv"}
 
 
 class LocalFilesConnector:
-    """Indexes and searches files inside the user's configured Second Brain scope; `_raw/` is strictly read-only."""
+    """Indexes and searches files inside the user's configured Second Brain scope; `sources/` (and `_raw/`) is read-only."""
 
     def __init__(self, root: str | Path):
         self.root = Path(root).expanduser().resolve()
@@ -46,7 +47,7 @@ class LocalFilesConnector:
                 path = Path(dirpath) / fname
                 rel = str(path.relative_to(self.root))
                 if needle in rel.lower():
-                    hits.append({"path": rel, "snippet": fname, "read_only": "_raw" in path.parts})
+                    hits.append({"path": rel, "snippet": fname, "read_only": in_read_only(path, self.root)})
                     continue
                 if path.suffix.lower() not in TEXT_EXTS:
                     continue
@@ -58,7 +59,7 @@ class LocalFilesConnector:
                 if idx >= 0:
                     start = max(0, idx - 60)
                     snippet = text[start : idx + len(needle) + 100].replace("\n", " ").strip()
-                    hits.append({"path": rel, "snippet": snippet, "read_only": "_raw" in path.parts})
+                    hits.append({"path": rel, "snippet": snippet, "read_only": in_read_only(path, self.root)})
         return hits
 
     def read(self, rel_path: str, *, max_chars: int = 16_000) -> dict[str, Any]:
@@ -67,14 +68,14 @@ class LocalFilesConnector:
             raise CommandError("not_found", f"File not found: {rel_path}")
         return {
             "path": str(path.relative_to(self.root)),
-            "read_only": "_raw" in path.parts,
+            "read_only": in_read_only(path, self.root),
             "content": path.read_text(encoding="utf-8", errors="ignore")[:max_chars],
         }
 
     def write(self, rel_path: str, content: str) -> dict[str, Any]:
         path = self._safe_resolve(rel_path)
-        if "_raw" in path.parts:
-            raise CommandError("read_only", f"Cannot write inside _raw/ (strictly read-only): {rel_path}")
+        if in_read_only(path, self.root):
+            raise CommandError("read_only", f"Cannot write inside sources/ (strictly read-only): {rel_path}")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         return {"path": str(path.relative_to(self.root)), "bytes": len(content.encode("utf-8"))}

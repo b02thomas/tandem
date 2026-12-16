@@ -26,7 +26,7 @@ export function brainClient({ port, token }) {
     workspaceSnapshot: () => get('/workspace/snapshot'),
     /** Save one learned note in the brain's canonical memory. */
     memoryNote: (text, source) => post('/memory/note', { text, source }),
-    /** Tandem voice context (AGENTS.md + _config/voice.md + Memory/AGENTS.md + tool schemas, CONTRACTS §12). */
+    /** Tandem voice context (AGENTS.md + config/voice.md + Memory/AGENTS.md + tool schemas, CONTRACTS §12). */
     voiceContext: (page = '') => get(page ? `/voice/context?page=${encodeURIComponent(page)}` : '/voice/context'),
     /** Execute a Tandem brain tool (or tandem.delegate) from Gemini Live (CONTRACTS §12). */
     voiceTool: (name, args = {}, timeoutMs = 120_000) => post('/voice/tool', { name, args }, timeoutMs),

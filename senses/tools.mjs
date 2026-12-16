@@ -259,8 +259,8 @@ export function oneYesNoAtATime(ask) {
 export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Tandem isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null }) {
   // Relative paths (and run_command) start in workdir: ~/Tandem for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
-  // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
-  // readOnly: folders write_file and run_command never change (the second brain's _raw, safety.mjs).
+  // secondbrain.mjs), so `grep x context/…` finds the same notes read_file does. Its read-only folders still hold.
+  // readOnly: folders write_file and run_command never change (the second brain's sources/, safety.mjs).
   const at = (p) => resolveAt(p, fileDir() || workdir);
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
   let axNudged = 0;

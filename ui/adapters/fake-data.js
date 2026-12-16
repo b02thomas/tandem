@@ -20,33 +20,33 @@ const PROJECTS = [
 const md = (d, t, x = {}) => ({ d, k: 'md', t, ...x });
 const FILES = {
   verein: [
-    { d: '_context/', k: 'dir', c: [md('satzung.md', '# Satzung (Kurzfassung)\n\n- §4 Mitgliedsbeitrag: 36 € pro Jahr, fällig am 31.03.\n- Vorstandssitzung: erster Mittwoch im Monat, 19:00.\n- Austritt: schriftlich, 4 Wochen zum Jahresende.'), md('mitglieder-faq.md', '# Mitglieder FAQ\n\n## Beitrag vergessen?\nZahlung per SEPA möglich, Mahnung erst nach 30 Tagen.\n\n## Neue Mitglieder\nFormular im Ordner `vorlagen/`.')] },
-    { d: '_research/', k: 'dir', c: [md('vereinsfest-2027.md', '# Vereinsfest 2027\n\n- Termin: 12.06.2027\n- Budget: 1.800 €\n- Offen: Zelt, Musik, Genehmigung')] },
-    { d: '_raw/', k: 'dir', lock: true, c: [{ d: 'protokoll-2026-11.pdf', k: 'pdf', lock: true, t: 'Protokoll Vorstandssitzung 03.11.2026.\nBeschluss: Beitrag bleibt 36 €.' }] },
-    { d: 'skills/', k: 'dir', c: [{ d: 'antwort-mitglied/', k: 'dir', c: [{ d: 'SKILL.md', k: 'skill', t: '# antwort-mitglied\n\nBeantwortet Mitgliederanfragen aus `_context/`.\n\n## Schritte\n- Frage einordnen (Beitrag, Austritt, Termin).\n- Passende Stelle in `satzung.md` zitieren.\n- Entwurf erstellen, Freigabe abwarten.' }] }] },
+    { d: 'context/', k: 'dir', c: [md('satzung.md', '# Satzung (Kurzfassung)\n\n- §4 Mitgliedsbeitrag: 36 € pro Jahr, fällig am 31.03.\n- Vorstandssitzung: erster Mittwoch im Monat, 19:00.\n- Austritt: schriftlich, 4 Wochen zum Jahresende.'), md('mitglieder-faq.md', '# Mitglieder FAQ\n\n## Beitrag vergessen?\nZahlung per SEPA möglich, Mahnung erst nach 30 Tagen.\n\n## Neue Mitglieder\nFormular im Ordner `vorlagen/`.')] },
+    { d: 'research/', k: 'dir', c: [md('vereinsfest-2027.md', '# Vereinsfest 2027\n\n- Termin: 12.06.2027\n- Budget: 1.800 €\n- Offen: Zelt, Musik, Genehmigung')] },
+    { d: 'sources/', k: 'dir', lock: true, c: [{ d: 'protokoll-2026-11.pdf', k: 'pdf', lock: true, t: 'Protokoll Vorstandssitzung 03.11.2026.\nBeschluss: Beitrag bleibt 36 €.' }] },
+    { d: 'skills/', k: 'dir', c: [{ d: 'antwort-mitglied/', k: 'dir', c: [{ d: 'SKILL.md', k: 'skill', t: '# antwort-mitglied\n\nBeantwortet Mitgliederanfragen aus `context/`.\n\n## Schritte\n- Frage einordnen (Beitrag, Austritt, Termin).\n- Passende Stelle in `satzung.md` zitieren.\n- Entwurf erstellen, Freigabe abwarten.' }] }] },
     { d: 'code/', k: 'dir', c: [{ d: 'beitraege.py', k: 'code', t: 'from datetime import date\n\ndef beitrag_faellig(eintritt, stichtag=date(2027, 3, 31)):\n    """True, wenn der Beitrag fällig ist."""\n    return date.today() >= stichtag and eintritt < stichtag\n\nprint(beitrag_faellig(date(2025, 1, 10)))' }] },
-    md('AGENTS.md', '# Verein · Agent Rules\n\n- Read `_context/` before drafting any reply.\n- Tone: freundlich, per Du, kurz.\n- Never send without approval.\n\n## Triage keywords\n`Verein` `Mitglied` `Beitrag` `Vorstand`'),
+    md('AGENTS.md', '# Verein · Agent Rules\n\n- Read `context/` before drafting any reply.\n- Tone: freundlich, per Du, kurz.\n- Never send without approval.\n\n## Triage keywords\n`Verein` `Mitglied` `Beitrag` `Vorstand`'),
   ],
   steve: [
-    { d: '_context/', k: 'dir', c: [md('q4-roadmap.md', '# Q4 Roadmap\n\n- Persistent desktop window next to the floating orb.\n- Unified inbox with code-first triage.\n- iPhone + CarPlay over Tailscale.'), md('architecture.md', '# Architecture\n\n- Tauri v2 shell (Rust) + Node sidecar + Swift helpers.\n- Workspace pushes `workspace_context` to the sidecar.')] },
-    { d: '_raw/', k: 'dir', lock: true, c: [] },
+    { d: 'context/', k: 'dir', c: [md('q4-roadmap.md', '# Q4 Roadmap\n\n- Persistent desktop window next to the floating orb.\n- Unified inbox with code-first triage.\n- iPhone + CarPlay over Tailscale.'), md('architecture.md', '# Architecture\n\n- Tauri v2 shell (Rust) + Node sidecar + Swift helpers.\n- Workspace pushes `workspace_context` to the sidecar.')] },
+    { d: 'sources/', k: 'dir', lock: true, c: [] },
     { d: 'skills/', k: 'dir', c: [{ d: 'release-notes/', k: 'dir', c: [{ d: 'SKILL.md', k: 'skill', t: '# release-notes\n\nSummarize merged PRs into user-facing notes.' }] }] },
     { d: 'code/', k: 'dir', c: [{ d: 'tandem → ~/code/tandem', k: 'code', t: '// Linked repository\n// Open in Terminal or spawn a project agent in its sandbox.' }] },
     md('AGENTS.md', '# Steve · Agent Rules\n\n- Keep the floating orb untouched.\n- Run sidecar tests with the bundled Node.'),
   ],
   fin: [
-    { d: '_context/', k: 'dir', c: [md('steuer-2026.md', '# Steuer 2026\n\n- Steuerkanzlei Huber, Abgabe bis 31.07.2027.\n- Arbeitsmittel: Laptop, USB-C Hub, Software.')] },
-    { d: '_raw/', k: 'dir', lock: true, c: [{ d: '2026-12/', k: 'dir', lock: true, c: [{ d: 'amazon-usb-c-hub.pdf', k: 'pdf', lock: true, t: 'Receipt · Amazon · 39,99 €' }, { d: 'telekom-mobilfunk.pdf', k: 'pdf', lock: true, t: 'Invoice · Telekom · 44,95 €' }] }] },
-    { d: '_research/', k: 'dir', c: [{ d: 'exports/', k: 'dir', c: [] }] },
-    md('AGENTS.md', '# Admin & Finanzen · Agent Rules\n\n- Never pay anything.\n- File documents to `_raw/YYYY-MM/`, never edit them.'),
+    { d: 'context/', k: 'dir', c: [md('steuer-2026.md', '# Steuer 2026\n\n- Steuerkanzlei Huber, Abgabe bis 31.07.2027.\n- Arbeitsmittel: Laptop, USB-C Hub, Software.')] },
+    { d: 'sources/', k: 'dir', lock: true, c: [{ d: '2026-12/', k: 'dir', lock: true, c: [{ d: 'amazon-usb-c-hub.pdf', k: 'pdf', lock: true, t: 'Receipt · Amazon · 39,99 €' }, { d: 'telekom-mobilfunk.pdf', k: 'pdf', lock: true, t: 'Invoice · Telekom · 44,95 €' }] }] },
+    { d: 'research/', k: 'dir', c: [{ d: 'exports/', k: 'dir', c: [] }] },
+    md('AGENTS.md', '# Admin & Finanzen · Agent Rules\n\n- Never pay anything.\n- File documents to `sources/YYYY-MM/`, never edit them.'),
   ],
   studium: [
-    { d: '_context/', k: 'dir', c: [md('klausuren.md', '# Klausuren WS 26/27\n\n- IoT: 19.02.2027, 10:00, Hörsaal B2 (verschoben)\n- Datenbanken: 24.02.2027')] },
-    { d: '_raw/', k: 'dir', lock: true, c: [] }, { d: 'skills/', k: 'dir', c: [] }, { d: 'code/', k: 'dir', c: [] },
+    { d: 'context/', k: 'dir', c: [md('klausuren.md', '# Klausuren WS 26/27\n\n- IoT: 19.02.2027, 10:00, Hörsaal B2 (verschoben)\n- Datenbanken: 24.02.2027')] },
+    { d: 'sources/', k: 'dir', lock: true, c: [] }, { d: 'skills/', k: 'dir', c: [] }, { d: 'code/', k: 'dir', c: [] },
     md('AGENTS.md', '# Studium · Agent Rules\n\n- Mails from the university route here.'),
   ],
 };
-const generic = (n) => [{ d: '_context/', k: 'dir', c: [md('overview.md', `# ${n}\n\nProject overview. Add context so Tandem can ground replies.`)] }, { d: '_raw/', k: 'dir', lock: true, c: [] }, { d: 'skills/', k: 'dir', c: [] }, { d: 'code/', k: 'dir', c: [] }, md('AGENTS.md', `# ${n} · Agent Rules\n\n- Read \`_context/\` first.\n- Cite \`_raw/\`, never edit it.`)];
+const generic = (n) => [{ d: 'context/', k: 'dir', c: [md('overview.md', `# ${n}\n\nProject overview. Add context so Tandem can ground replies.`)] }, { d: 'sources/', k: 'dir', lock: true, c: [] }, { d: 'skills/', k: 'dir', c: [] }, { d: 'code/', k: 'dir', c: [] }, md('AGENTS.md', `# ${n} · Agent Rules\n\n- Read \`context/\` first.\n- Cite \`sources/\`, never edit it.`)];
 const flatten = (project, items, pre = '') => items.flatMap(({ d, c, ...rest }) => {
   const path = pre + d, row = { id: `${project}:${path}`, project, path, ...rest };
   return rest.k === 'dir' ? [row, ...flatten(project, c, path)] : [row];
@@ -61,9 +61,9 @@ export const DATA = {
   run: [
   { id: 'l1', name: 'Inbox Triage', agent: 'Tandem', status: 'running', pct: 46, note: 'Scoring 3 new threads with keyword rules + folder match', sandbox: 'read-only' },
   { id: 'l2', name: 'Calendar Prep', agent: 'Tandem', status: 'done', pct: 100, note: 'Linked Hop targets for Wed 19:00 Vorstandssitzung', sandbox: 'read-only' },
-  { id: 'l3', name: 'Fitness Sync', agent: 'Fitness Coach', status: 'done', pct: 100, note: 'Wrote _context/fitness/2026-w50.md', sandbox: 'write: _context/fitness/' },
-  { id: 'lv', name: 'Reply to Markus · Beitrag', agent: 'Verein-Assistent', status: 'done', pct: 100, note: 'Draft ready in Inbox, cites _context/satzung.md', sandbox: 'read: Verein/' },
-  { id: 'l4', name: 'Invoice Capture', agent: 'Tandem', status: 'queued', pct: 0, note: 'Waiting for Gmail sync', sandbox: 'write: Finance/_raw/' },
+  { id: 'l3', name: 'Fitness Sync', agent: 'Fitness Coach', status: 'done', pct: 100, note: 'Wrote context/fitness/2026-w50.md', sandbox: 'write: context/fitness/' },
+  { id: 'lv', name: 'Reply to Markus · Beitrag', agent: 'Verein-Assistent', status: 'done', pct: 100, note: 'Draft ready in Inbox, cites context/satzung.md', sandbox: 'read: Verein/' },
+  { id: 'l4', name: 'Invoice Capture', agent: 'Tandem', status: 'queued', pct: 0, note: 'Waiting for Gmail sync', sandbox: 'write: Finance/sources/' },
 ],
   notification: [
   { id: 'n1', kind: 'priority', title: 'Priority · Verein', body: 'Markus Weber: Frage zum Mitgliedsbeitrag 2027. Draft ready.', time: '08:41', go: 'inbox', thread: 't1' },
@@ -82,7 +82,7 @@ export const DATA = {
     T({ id: 't1', src: 'gmail', acct: 'Verein', from: 'Markus Weber', time: '08:41', subj: 'Frage zum Mitgliedsbeitrag 2027', snip: 'Hallo Alex, ich habe den Beitrag für 2027 noch nicht überwiesen. Bis wann muss das passieren und geht das auch per SEPA?',
       body: 'Hallo Alex,\n\nich habe den Beitrag für 2027 noch nicht überwiesen. Bis wann muss das passieren und geht das auch per SEPA?\n\nDanke dir und viele Grüße\nMarkus',
       why: [['Rule “Beitrag” in subject', 40], ['Rule “Verein” in signature', 20], ['Folder match → Verein (BM25 0.71)', 12], ['Known sender · 4 earlier threads', 6], ['Contains a question', 4]],
-      route: 'verein', skill: 'antwort-mitglied', cites: ['Verein/_context/satzung.md', 'Verein/_context/mitglieder-faq.md'],
+      route: 'verein', skill: 'antwort-mitglied', cites: ['Verein/context/satzung.md', 'Verein/context/mitglieder-faq.md'],
       draft: 'Hallo Markus,\n\nder Mitgliedsbeitrag für 2027 beträgt 36 € und ist bis zum 31.03.2027 fällig (Satzung §4). SEPA geht gern, das Formular schicke ich dir mit. Eine Mahnung kommt erst nach 30 Tagen.\n\nViele Grüße\nAlex' }),
     T({ id: 't8', src: 'outlook', acct: 'Uni', from: 'Prof. Schmid', time: '10:12', subj: 'Klausurtermin IoT verschoben', snip: 'Liebe Studierende, die Klausur „Internet of Things“ findet nicht am 12.02., sondern am 19.02.2027 um 10:00 in Hörsaal B2 statt.',
       body: 'Liebe Studierende,\n\ndie Klausur „Internet of Things“ findet nicht am 12.02., sondern am 19.02.2027 um 10:00 Uhr in Hörsaal B2 statt.\n\nBeste Grüße\nM. Schmid',
@@ -118,9 +118,9 @@ export const DATA = {
     { id: 'm-main-7', agent: 'main', who: 'main', t: '11:31', text: 'Done. If Tuesday’s 10:00 sync runs past 11:15, I move the Zone 2 Run to 19:00 and ask you first.', steps: ['Read Calendar · Tue', 'Drafted an automation (needs your OK)'] },
     { id: 'm-verein-1', agent: 'verein', day: 'Today' },
     { id: 'm-verein-2', agent: 'verein', who: 'main', t: '09:14', text: '@Verein-Assistent Markus Weber fragt nach Beitrag 2027 und SEPA. Bitte Entwurf aus der Satzung.' },
-    { id: 'm-verein-3', agent: 'verein', who: 'verein', t: '09:15', text: 'Entwurf erstellt. Quelle: _context/satzung.md (§4 Beitrag 36 €, fällig 31.03.) und mitglieder-faq.md (SEPA, Mahnung nach 30 Tagen). Wartet auf deine Freigabe im Inbox.', steps: ['Read _context/satzung.md', 'Read _context/mitglieder-faq.md', 'Used skill antwort-mitglied'] },
+    { id: 'm-verein-3', agent: 'verein', who: 'verein', t: '09:15', text: 'Entwurf erstellt. Quelle: context/satzung.md (§4 Beitrag 36 €, fällig 31.03.) und mitglieder-faq.md (SEPA, Mahnung nach 30 Tagen). Wartet auf deine Freigabe im Inbox.', steps: ['Read context/satzung.md', 'Read context/mitglieder-faq.md', 'Used skill antwort-mitglied'] },
     { id: 'm-coach-1', agent: 'coach', day: 'Monday' },
-    { id: 'm-coach-2', agent: 'coach', who: 'coach', t: '07:20', text: 'Week 50 plan is in _context/fitness/2026-w50.md. 6 sessions, 40 km goal. Protein target 157 g/day from your 78.4 kg.', steps: ['Read Health · weight trend', 'Wrote _context/fitness/2026-w50.md'] },
+    { id: 'm-coach-2', agent: 'coach', who: 'coach', t: '07:20', text: 'Week 50 plan is in context/fitness/2026-w50.md. 6 sessions, 40 km goal. Protein target 157 g/day from your 78.4 kg.', steps: ['Read Health · weight trend', 'Wrote context/fitness/2026-w50.md'] },
     { id: 'm-coach-3', agent: 'coach', who: 'me', t: '07:41', text: 'Bench felt heavy today, RPE 9 on the last set' },
     { id: 'm-coach-4', agent: 'coach', who: 'coach', t: '07:41', text: 'Logged. Next upper session: keep 80 kg for 4×8 and aim for RPE 8 before adding 2.5 kg.', steps: ['Updated Mon · Upper Strength'] },
   ],
@@ -132,7 +132,7 @@ export const DATA = {
     E({ id: 'e5', rep: true, day: 2, start: 7, dur: 0.5, title: 'Mobility & Core', cat: 'fitness', src: 'jarvis' }),
     E({ id: 'e6', day: 2, start: 12, dur: 1, title: 'Lunch mit Lena', cat: 'personal', loc: 'Café Luitpold', hopIn: { kind: 'map', l: 'Navigate · Café Luitpold (9 min)' } }),
     E({ id: 'e7', day: 2, start: 19, dur: 1.5, title: 'Vorstandssitzung Verein', cat: 'verein', att: 6, loc: 'Vereinsheim Weichs', hopIn: { kind: 'map', l: 'Navigate · Vereinsheim (14 min)' },
-      hopTo: [{ l: 'Verein folder', s: '_context/satzung.md', go: 'projects', p: 'verein', file: '_context/satzung.md' }, { l: 'Markus · Beitrag 2027', s: 'Inbox · draft ready', go: 'inbox', thread: 't1' }, { l: 'Prep: Vereinsfest 2027', s: '_research/vereinsfest-2027.md', go: 'projects', p: 'verein', file: '_research/vereinsfest-2027.md' }],
+      hopTo: [{ l: 'Verein folder', s: 'context/satzung.md', go: 'projects', p: 'verein', file: 'context/satzung.md' }, { l: 'Markus · Beitrag 2027', s: 'Inbox · draft ready', go: 'inbox', thread: 't1' }, { l: 'Prep: Vereinsfest 2027', s: 'research/vereinsfest-2027.md', go: 'projects', p: 'verein', file: 'research/vereinsfest-2027.md' }],
       prep: ['Beitrag bleibt 36 € (Protokoll 03.11.)', '2 offene Mitgliederfragen, 1 Entwurf fertig', 'Vereinsfest 2027: Zelt, Musik, Genehmigung offen'] }),
     E({ id: 'e8', rep: true, day: 3, start: 7, dur: 0.83, title: 'Lower Strength', cat: 'fitness', src: 'jarvis' }),
     E({ id: 'e9', day: 3, start: 14, dur: 0.75, title: 'CRM Demo · Finanzexperten', cat: 'work', att: 2, hopIn: { kind: 'video', l: 'Join Zoom' }, hopTo: [{ l: 'Finanzexperten-CRM', s: 'Projects', go: 'projects', p: 'crm' }] }),
@@ -240,8 +240,8 @@ export const DATA = {
   project: PROJECTS,
   project_file: PROJECTS.flatMap((p) => flatten(p.id, FILES[p.id] || generic(p.name))),
   recent_file: [
-    { id: 'rf1', p: 'verein', file: '_context/satzung.md', line: 2, label: 'Verein/_context/satzung.md', why: 'cited in a draft', t: '09:14' },
-    { id: 'rf2', p: 'fin', file: '_context/steuer-2026.md', line: 3, label: 'Admin & Finanzen/_context/steuer-2026.md', why: 'updated by Invoice capture', t: '07:02' },
+    { id: 'rf1', p: 'verein', file: 'context/satzung.md', line: 2, label: 'Verein/context/satzung.md', why: 'cited in a draft', t: '09:14' },
+    { id: 'rf2', p: 'fin', file: 'context/steuer-2026.md', line: 3, label: 'Admin & Finanzen/context/steuer-2026.md', why: 'updated by Invoice capture', t: '07:02' },
     { id: 'rf3', p: 'steve', file: 'AGENTS.md', line: 3, label: 'Steve/AGENTS.md', why: 'edited by you', t: 'Yesterday' },
   ],
   automation: [
@@ -250,7 +250,7 @@ export const DATA = {
     { id: 'a2', n: 'Verein mail → draft reply', tk: 'mail', tl: 'New mail matches Verein keywords', act: 'Draft with skill antwort-mitglied', ap: 'Always ask', box: 'read: Verein/', last: 'Today 08:41', on: true },
     { id: 'a3', n: 'Invoice capture', tk: 'mail', tl: 'Subject has Rechnung | Invoice | Beleg + PDF', act: 'Add to Finance as “Needs review”', ap: 'Filing needs approval', box: 'write: Finance queue', last: 'Today 07:02', on: true },
     { id: 'a4', n: 'Renewal reminder', tk: 'calendar', tl: '7 days before a subscription renews', act: 'Notification + Calendar reminder', ap: 'No external effect', box: 'read-only', last: 'Today 09:00', on: true },
-    { id: 'a5', n: 'Weekly fitness review', tk: 'schedule', tl: 'Sun 20:00', act: 'Write week summary, propose next week', ap: 'Plan needs approval', box: 'write: _context/fitness/', last: 'Sun 20:00', on: false },
+    { id: 'a5', n: 'Weekly fitness review', tk: 'schedule', tl: 'Sun 20:00', act: 'Write week summary, propose next week', ap: 'Plan needs approval', box: 'write: context/fitness/', last: 'Sun 20:00', on: false },
   ],
   automation_suggestion: [
     { id: 's1', title: 'Move Tuesday runs after long meetings', why: 'You moved 3 of the last 4 Tuesday runs to the evening after the 10:00 sync ran past 11:15.', ev: ['Tue 17 Nov', 'Tue 24 Nov', 'Tue 1 Dec'], tl: 'Tue sync ends after 11:15', tk: 'calendar', act: 'Propose moving Zone 2 Run to 19:00' },
@@ -283,15 +283,15 @@ const CARDS = [
   { id: 'c1', src: 'gmail', acct: 'Verein', goal: 'Verein · member questions', kind: 'reply', thread: 't1',
     title: 'Answer Markus about the 2027 fee',
     why: 'He asks for the deadline and whether SEPA works. Satzung §4 answers both; the SEPA form is already in the Verein folder.',
-    to: 'Markus Weber', cites: ['Verein/_context/satzung.md', 'Verein/_context/mitglieder-faq.md'], cta: 'Send reply', tool: 'send_approved(draft_id)' },
+    to: 'Markus Weber', cites: ['Verein/context/satzung.md', 'Verein/context/mitglieder-faq.md'], cta: 'Send reply', tool: 'send_approved(draft_id)' },
   { id: 'c2', src: 'slack', goal: 'Steve · Tandem v2', kind: 'shift+reply', thread: 't3',
     title: 'Move the sync to 10:30 and tell Lena',
     why: 'Her train is late tomorrow. 10:30–11:30 is free for all three attendees, and nothing else moves.',
     to: 'Lena · #tandem-v2', change: { what: 'Architecture Sync · Tandem v2', from: 'Tue 10:00–11:00', to: 'Tue 10:30–11:30', note: '3 attendees get an update' }, cta: 'Move & reply', tool: 'shift_event(e3, 10:30) + send_approved(draft_id)' },
   { id: 'c3', src: 'outlook', acct: 'Work', goal: 'Admin & Finanzen · invoices', kind: 'file', thread: 't2', invoice: 'i1',
     title: 'File the Huber invoice (380 €)',
-    why: 'Due 20 Dec and tax-deductible. It goes to Admin & Finanzen/_raw/2026-12/ and into the monthly total.',
-    fields: [['Vendor', 'Steuerkanzlei Huber'], ['Amount', '380,00 €'], ['Due', '20.12.2026'], ['Category', 'Tax advisor · deductible'], ['Folder', 'Admin & Finanzen/_raw/2026-12/']], cta: 'Approve & file', tool: 'file_invoice(i1)' },
+    why: 'Due 20 Dec and tax-deductible. It goes to Admin & Finanzen/sources/2026-12/ and into the monthly total.',
+    fields: [['Vendor', 'Steuerkanzlei Huber'], ['Amount', '380,00 €'], ['Due', '20.12.2026'], ['Category', 'Tax advisor · deductible'], ['Folder', 'Admin & Finanzen/sources/2026-12/']], cta: 'Approve & file', tool: 'file_invoice(i1)' },
   { id: 'c4', src: 'whatsapp', goal: 'Family', kind: 'reply', thread: 't4',
     title: 'Say yes to Sunday lunch',
     why: 'Your Sunday 12:00–15:00 is free, and you said yes the last two times.',
@@ -303,7 +303,7 @@ const CARDS = [
   { id: 'c6', src: 'gmail', goal: 'Automations · from your patterns', kind: 'automation', suggestion: 's2',
     title: 'Auto-file Hetzner invoices from now on',
     why: 'You filed 5 of the last 5 Hetzner invoices within a day, always as “Cloud hosting”.',
-    rule: { when: 'Invoice from Hetzner Online arrives', then: 'File as Cloud hosting without asking', scope: 'write: Admin & Finanzen/_raw/' }, cta: 'Turn on', tool: 'accept_suggestion(s2)' },
+    rule: { when: 'Invoice from Hetzner Online arrives', then: 'File as Cloud hosting without asking', scope: 'write: Admin & Finanzen/sources/' }, cta: 'Turn on', tool: 'accept_suggestion(s2)' },
 ];
 const slug = (s) => s.toLowerCase().replace(/[äöü]/g, (m) => ({ ä: 'ae', ö: 'oe', ü: 'ue' }[m])).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').split('-').slice(0, 4).join('-');
 DATA.card = CARDS.map((c) => {
