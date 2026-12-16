@@ -109,3 +109,12 @@ test('finance start: a checklist instead of zero KPIs, the first receipt ticks i
   await expect(page.locator('.kpi').first()).toBeVisible();
   expect(errs).toEqual([]);
 });
+
+test('fresh onboarding: the first station of a new workspace (M22 T22.1 screenshot)', async ({ page }) => {
+  const errs = watchErrors(page);
+  await page.goto('/onboarding/');
+  await page.fill('#in-name', 'Acceptance');
+  await expect(page.locator('#next')).toBeEnabled();
+  await page.screenshot({ path: '../docs/phase-3/shots/fresh-onboarding.png' });
+  expect(errs).toEqual([]);
+});
