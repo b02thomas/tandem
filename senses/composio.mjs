@@ -18,6 +18,8 @@ const ALLOWED_TOOLKITS = new Set([
   'linear',
   'notion',
   'dropbox',
+  'whoop', // M20; no WHOOP toolkit in Composio's public index yet (16.12.2026): linking may fail upstream
+  'strava', // M20
 ]);
 const GRANT_TTL_MS = 5 * 60_000;
 

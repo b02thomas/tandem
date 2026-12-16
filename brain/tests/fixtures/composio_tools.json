@@ -1285,5 +1285,35 @@
   "required": [],
   "types": {},
   "version": "20261211_00"
+ },
+ "STRAVA_GET_ACTIVITY": {
+  "params": [
+   "id",
+   "include_all_efforts"
+  ],
+  "required": [
+   "id"
+  ],
+  "types": {
+   "id": "string",
+   "include_all_efforts": "boolean"
+  },
+  "version": "20260422_01"
+ },
+ "STRAVA_LIST_ATHLETE_ACTIVITIES": {
+  "params": [
+   "after",
+   "before",
+   "page",
+   "per_page"
+  ],
+  "required": [],
+  "types": {
+   "after": "integer",
+   "before": "integer",
+   "page": "integer",
+   "per_page": "integer"
+  },
+  "version": "20260422_01"
  }
 }

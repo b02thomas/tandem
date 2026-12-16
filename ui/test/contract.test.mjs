@@ -34,7 +34,7 @@ const missing = [...used].filter(([cmd]) => !fake.commands.includes(cmd)).map(([
 assert.ok(used.size > 0, 'found no request() calls at all; the scan is broken');
 assert.deepEqual(missing, [], 'commands the UI sends but the fake does not implement');
 assert.deepEqual(dynamic, [], 'request() with a command that is not a string literal');
-for (const cmd of used.keys()) assert.match(cmd, /^(store|gmail|connectors|chat|cards|agents|runs|memory|models|auth|keys|harness|settings|workspace|onboarding|automation|automation_suggestion)\./, `${cmd} is outside the CONTRACTS §2 namespaces`);
+for (const cmd of used.keys()) assert.match(cmd, /^(store|gmail|connectors|chat|cards|agents|runs|memory|models|auth|keys|harness|settings|workspace|onboarding|automation|automation_suggestion|wearables)\./, `${cmd} is outside the CONTRACTS §2 namespaces`);
 
 console.log(`contract tests: passed (${used.size} commands)`);
 

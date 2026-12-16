@@ -26,7 +26,7 @@ const { server, port } = await startServer({
       delete: async (id) => { calls.push(['provider-delete', id]); return true; },
       list: () => [{ id: 'gemini', last4: '5678' }],
     },
-    secrets: { set: async (n, v) => secretStore.set(n, v), delete: async (n) => secretStore.delete(n) },
+    secrets: { set: async (n, v) => secretStore.set(n, v), get: async (n) => secretStore.get(n) ?? null, delete: async (n) => secretStore.delete(n) },
     events,
   }),
 });
@@ -58,7 +58,8 @@ assert.equal(r.status, 502);
 const failed = await r.json();
 assert.equal(failed.error.code, 'key_failed');
 assert.ok(!JSON.stringify(failed).includes('sk-test-bad1'), 'the key is not echoed in an error');
-assert.deepEqual(await (await fetch(url('/keys/list'), { headers: { Authorization: `Bearer ${TOKEN}` } })).json(), [{ id: 'gemini', last4: '5678' }]);
+// The fake Keychain can read now (M20), so the stored Composio key shows with its last four.
+assert.deepEqual(await (await fetch(url('/keys/list'), { headers: { Authorization: `Bearer ${TOKEN}` } })).json(), [{ id: 'gemini', last4: '5678' }, { id: 'composio', name: 'Composio (BYOK)', logo: null, last4: '5678' }]);
 for (const bad of [{}, { id: 'openai' }, { id: 'openai', value: '   ' }, { value: 'x' }]) assert.equal((await post('/keys/set', bad)).status, 400, JSON.stringify(bad));
 r = await post('/keys/delete', { id: 'composio' });
 assert.deepEqual(await r.json(), { ok: true });
@@ -66,6 +67,25 @@ assert.ok(!secretStore.has('composio'));
 assert.equal((await post('/keys/delete', { id: 'openai' })).status, 200);
 assert.deepEqual(calls.at(-1), ['provider-delete', 'openai']);
 assert.equal((await post('/keys/delete', { id: 'nope' })).status, 400);
+
+// M20: Garmin's session tokens are a Keychain secret (name `garmin-tokens`: Keychain names take no underscore). Set
+// answers only the last four characters; only the brain reads them back, through /keys/get, which answers nothing else.
+const garminTokens = JSON.stringify({ di_token: 'tok-synthetic-abcd', di_refresh_token: 'refresh-synthetic-wxyz' });
+r = await post('/keys/set', { id: 'garmin_tokens', value: garminTokens });
+assert.deepEqual(await r.json(), { id: 'garmin_tokens', last4: garminTokens.slice(-4) });
+assert.equal(secretStore.get('garmin-tokens'), garminTokens);
+assert.deepEqual(await (await post('/keys/get', { id: 'garmin_tokens' })).json(), { id: 'garmin_tokens', value: garminTokens });
+secretStore.set('composio', 'ak_test_5678');
+for (const id of ['composio', 'openai', 'nope']) {
+  const refused = await post('/keys/get', { id });
+  assert.equal(refused.status, 403, id);
+  assert.ok(!(await refused.text()).includes('ak_test_5678'), 'no other key is read back');
+}
+assert.ok(!(await (await fetch(url('/keys/list'), { headers: { Authorization: `Bearer ${TOKEN}` } })).text()).includes('garmin'), 'the tokens are not a key the owner manages');
+assert.equal((await post('/keys/delete', { id: 'garmin_tokens' })).status, 200);
+assert.ok(!secretStore.has('garmin-tokens'));
+assert.deepEqual(await (await post('/keys/get', { id: 'garmin_tokens' })).json(), { id: 'garmin_tokens', value: null });
+secretStore.delete('composio');
 
 // Sign-ins: start (a sign-in provider only), cancel, the pasted code (only while one waits for it), sign out.
 assert.deepEqual(await (await post('/auth/login', { provider: 'openai' })).json(), { id: 'l1' });
@@ -97,6 +117,6 @@ ac.abort();
 for (let i = 0; i < 50 && events.listenerCount('auth'); i++) await new Promise((res) => setTimeout(res, 20));
 assert.equal(events.listenerCount('auth'), 0, 'a closed stream stops listening');
 
-assert.ok(!logs.join('\n').match(/sk-test-|ak_test_/), 'no key value in the log');
+assert.ok(!logs.join('\n').match(/sk-test-|ak_test_|tok-synthetic|refresh-synthetic/), 'no key value in the log');
 server.close();
 console.log('authapi tests: passed');
