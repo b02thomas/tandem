@@ -11,7 +11,6 @@ from collections.abc import AsyncIterator, Iterable, Mapping
 from typing import Any
 
 from tandem_brain.harness import LIVE
-from tandem_brain.harness.fs_tools import run_tool_names
 
 SERVER = "tandem"
 LINE_LIMIT = 16 * 1024 * 1024  # one stream-json line can carry a whole tool result
@@ -42,12 +41,8 @@ def child_env(base: Mapping[str, str], probe_env: Mapping[str, str]) -> dict[str
     return {**{k: v for k, v in base.items() if not k.startswith("TANDEM_")}, **probe_env}
 
 
-def command(path: str, config_file: str, tools: Iterable[str], model: str | None, scope: Any = None) -> list[str]:
-    """The prompt is not in here: it goes on stdin, where nothing in it can be read as one of Claude Code's options.
-    With the agent's `scope` (§18) the allowlist gets the scoped file tools and loses network and terminal tools the
-    scope does not grant."""
-    if scope is not None:
-        tools = run_tool_names(tools, scope, network=scope.network, terminal=scope.terminal)
+def command(path: str, config_file: str, tools: Iterable[str], model: str | None) -> list[str]:
+    """The prompt is not in here: it goes on stdin, where nothing in it can be read as one of Claude Code's options."""
     return [
         path, "-p",
         "--output-format", "stream-json", "--verbose",
@@ -62,7 +57,7 @@ def command(path: str, config_file: str, tools: Iterable[str], model: str | None
 
 async def run(
     probe: Mapping[str, Any], *, prompt: str, mcp_url: str, run_token: str, tools: Iterable[str],
-    model: str | None = None, cwd: str | None = None, base_env: Mapping[str, str] | None = None, scope: Any = None,
+    model: str | None = None, cwd: str | None = None, base_env: Mapping[str, str] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Runs one headless turn and yields Claude Code's stream-json events. Raises HarnessError if it can't start or
     exits with an error."""
@@ -76,7 +71,7 @@ async def run(
         with os.fdopen(fd, "w") as f:
             json.dump(mcp_config(mcp_url, run_token), f)
         proc = await asyncio.create_subprocess_exec(
-            *command(probe["path"], config_file, tools, model, scope),
+            *command(probe["path"], config_file, tools, model),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             env=child_env(os.environ if base_env is None else base_env, probe.get("env") or {}), cwd=cwd, limit=LINE_LIMIT,
         )

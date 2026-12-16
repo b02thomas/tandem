@@ -13,6 +13,12 @@ from typing import Any
 
 from tandem_brain.harness import LIVE
 
+# Gemini CLI's own tools (shell, web, files, sub-agents), switched off like `--tools ""` for Claude Code and the
+# features.* flags for Codex: a run reaches files and the outside only through Tandem's scoped MCP tools.
+GEMINI_BUILTINS = ("run_shell_command", "web_fetch", "google_web_search", "write_file", "replace", "read_file",
+                   "read_many_files", "list_directory", "glob", "grep_search", "invoke_agent", "activate_skill",
+                   "get_internal_docs", "save_memory")
+
 _PATH = re.compile(r"^\$\.([A-Za-z0-9_.-]+)$")
 _EQUALS = re.compile(r"^\$\.([A-Za-z0-9_.-]+)\s*==\s*(['\"])(.*?)\2$")
 
@@ -101,8 +107,11 @@ async def run(
                     server.update(httpUrl=mcp_url)
                 else:
                     server.update(type="http", url=mcp_url)
+                settings: dict[str, Any] = {"mcpServers": {"tandem": server}}
+                if harness.get("mcp_format") == "gemini":
+                    settings["tools"] = {"exclude": list(GEMINI_BUILTINS)}  # §18: Tandem's scoped tools only
                 with os.fdopen(fd, "w", encoding="utf-8") as file:
-                    json.dump({"mcpServers": {"tandem": server}}, file)
+                    json.dump(settings, file)
                 if harness.get("mcp_format") == "gemini":
                     env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"] = config_path
         env.update({key: value for key, value in (probe or {}).get("env", {}).items() if not key.startswith("TANDEM_")})

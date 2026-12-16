@@ -230,7 +230,7 @@ class Automations:
                 "project": kwargs.get("project"), "model": model,
             }, by="agent")
 
-        for attribute in ("__name__", "__qualname__", "__doc__", "__signature__", "__annotations__"):
+        for attribute in ("__name__", "__qualname__", "__doc__", "__signature__", "__annotations__", "tandem_reach"):
             if hasattr(template, attribute):
                 setattr(create_automation, attribute, getattr(template, attribute))
         return create_automation

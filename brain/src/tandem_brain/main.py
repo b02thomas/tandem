@@ -22,7 +22,7 @@ from tandem_brain.connectors.composio import SensesComposioClient, connector_com
 from tandem_brain.events import Hub
 from tandem_brain.folders import config_file
 from tandem_brain.harness.detection import detection_commands
-from tandem_brain.harness.fs_tools import create_tools as fs_tools
+from tandem_brain.harness.fs_tools import create_tools as fs_tools, reach
 from tandem_brain.models import Models
 from tandem_brain.models_settings import ModelSettings
 from tandem_brain.cards import Cards, create_tool as cards_tool
@@ -86,7 +86,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
                 hub.publish("notify", {"kind": "warn", "title": title, "body": ", ".join(parts) + "."})
             return outcome
         if card.get("kind") == "scope_grant":  # §22: an agent may read one more file from now on
-            return agents_mod.grant_from_card(config.home, card)
+            return agents_mod.grant_from_card(config.home, card, store)
         if wearables.is_reconnect_card(card):
             # The owner reconnects in Settings → Connected Apps; approving only clears the card.
             return {"status": "acknowledged"}
@@ -119,7 +119,8 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     registry_functions = tuple(automations.agent_tool(fn) if fn.__name__ == "create_automation" else fn
                                for fn in tool_registry.functions)
     run_tokens = RunTokens()
-    functions = (*registry_functions, cards_tool(cards), *memory_tools(memory), *user_tools, *mail, *fs_tools(run_tokens))
+    functions = (*registry_functions, *reach("local", (cards_tool(cards), *memory_tools(memory), *fs_tools(run_tokens))),
+                 *reach("network", (*user_tools, *mail)))
     harness_runner = harness.Harness(
         config.home,
         models=Models(config),

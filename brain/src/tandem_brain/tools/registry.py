@@ -22,6 +22,9 @@ _SCREEN_ENGINE = FreefallScreenEngine()
 
 SCHEMAS = Path(__file__).parent / "schemas"
 CONNECTOR_TOOLS = frozenset({"connect_app", "add_account"})
+# What a registry tool reaches (A2, harness/fs_tools.reach): every other tool only reads or writes the local Store.
+REACH = {"screen.find": "terminal", "screen.check": "terminal", "screen.act": "terminal", "screen.task": "terminal",
+         "stage.open": "network", "connect_app": "network", "add_account": "network"}
 
 
 @dataclass(frozen=True)
@@ -63,6 +66,7 @@ def create_registry(store: Store) -> ToolRegistry:
         handler.__qualname__ = name
         handler.__doc__ = schema["description"]
         handler.__signature__ = sig
+        handler.tandem_reach = REACH.get(name, "local")
         handler.__annotations__ = {
             **{param.name: param.annotation for param in sig.parameters.values()},
             "return": Any,

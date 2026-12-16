@@ -8,7 +8,7 @@ path goes through the `Scope` its run token was minted with, the same rule deepa
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,21 +18,31 @@ from tandem_brain.errors import CommandError
 from tandem_brain.server.run_tokens import CURRENT_TOKEN, RunTokens
 
 FS_TOOLS = ("fs_list", "fs_read", "fs_write")
-# Tools that reach the network or a shell, by name. Tandem's own registry has none today; the names guard what a
-# workspace or a later milestone adds, so `network: false` / `terminal: false` (A2) holds for them too.
-NETWORK_TOOLS = frozenset({"fetch", "web_fetch", "web_search", "http_request", "browser"})
-TERMINAL_TOOLS = frozenset({"run_command", "shell", "bash", "terminal"})
+# What a tool reaches (A2): `local` stays on this Mac inside Tandem's own data, `network` leaves it (mail, connected
+# apps, a browser), `terminal` drives other apps or a shell. Every tool source declares it with `reach()`; a tool
+# without a declaration is never given to a confined agent.
+REACH = ("local", "network", "terminal")
 READ_LIMIT = 256 * 1024
 
 
-def run_tool_names(names: Iterable[str], scope: Any, *, network: bool = False, terminal: bool = False) -> tuple[str, ...]:
-    """The tool names a run gets under its scope: the file tools when `scope` (a CLI run's) reaches any folder, no
-    network tool unless `network`, no terminal tool unless `terminal`."""
-    result = {name for name in names if name not in FS_TOOLS}
-    if not network:
-        result -= NETWORK_TOOLS
-    if not terminal:
-        result -= TERMINAL_TOOLS
+def reach(kind: str, tools: Iterable[Any]) -> tuple[Any, ...]:
+    """Marks every tool of one source with what it reaches; returns them for the tool tuple."""
+    if kind not in REACH:
+        raise ValueError(f"reach must be one of {REACH}")
+    tools = tuple(tools)
+    for tool in tools:
+        setattr(tool, "tandem_reach", kind)
+    return tools
+
+
+def run_tool_names(tools: Mapping[str, Any], scope: Any, *, network: bool = False, terminal: bool = False,
+                   confined: bool = True) -> tuple[str, ...]:
+    """The tool names a run gets under its scope. A confined agent (every agent but main, A2) gets `local` tools,
+    `network` ones only with `network`, `terminal` ones only with `terminal`, undeclared ones never. Plus the file
+    tools when `scope` (a CLI run's) reaches any folder."""
+    granted = {"local": True, "network": network, "terminal": terminal}
+    result = {name for name, tool in tools.items()
+              if name not in FS_TOOLS and (not confined or granted.get(getattr(tool, "tandem_reach", None), False))}
     if scope is not None and (scope.read_roots or scope.write_roots):
         result.update(FS_TOOLS)
     return tuple(sorted(result))

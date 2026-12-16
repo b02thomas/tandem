@@ -16,7 +16,6 @@ import uvicorn
 
 from tandem_brain.config import Config
 from tandem_brain.harness import Harness
-from tandem_brain.harness.adapters import claude_code
 from tandem_brain.harness.adapters.deepagents import _backend
 from tandem_brain.harness.fs_tools import FS_TOOLS, create_tools, run_tool_names
 from tandem_brain.server.app import create_app
@@ -88,24 +87,50 @@ def test_deepagents_reads_the_project_but_nothing_outside_it(tmp_path):
 
 # ---------- the scoped file tools and the tool allowlist ----------
 
-def test_run_tool_names_adds_the_file_tools_and_drops_network_and_terminal(tmp_path):
+def _tool(name, kind=None):
+    def fn() -> str:
+        return name
+    fn.__name__ = name
+    if kind:
+        fn.tandem_reach = kind
+    return fn
+
+
+def test_run_tool_names_follows_the_declared_reach_and_denies_undeclared_tools(tmp_path):
     home, _, project = brain(tmp_path)
     scoped = Scope(home, agent(project))
-    names = ["calendar.read", "fetch", "run_command", "fs_write"]
-    assert run_tool_names(names, scoped) == ("calendar.read", *FS_TOOLS)
-    assert run_tool_names(names, None) == ("calendar.read",), "deepagents uses its backend, not the file tools"
-    assert run_tool_names(names, scoped, network=True, terminal=True) == ("calendar.read", "fetch", *FS_TOOLS, "run_command")
+    tools = {name: _tool(name, kind) for name, kind in (
+        ("log_workout", "local"), ("mail_search", "network"), ("screen.act", "terminal"), ("mystery", None), ("fs_write", None))}
+    assert run_tool_names(tools, scoped) == ("fs_list", "fs_read", "fs_write", "log_workout")
+    assert run_tool_names(tools, None) == ("log_workout",), "deepagents uses its backend, not the file tools"
+    assert run_tool_names(tools, None, network=True, terminal=True) == ("log_workout", "mail_search", "screen.act")
     no_folders = Scope(home, {"id": "x", "name": "X", "harness": "claude-code", "scope": {"read": [], "write": []}})
-    assert run_tool_names(names, no_folders) == ("calendar.read",)
+    assert run_tool_names(tools, no_folders) == ("log_workout",)
     assert (scoped.network, scoped.terminal) == (False, False)
 
 
-def test_claude_code_allowlist_gets_the_file_tools_and_no_fetch(tmp_path):
-    home, _, project = brain(tmp_path)
-    argv = claude_code.command("/bin/claude", "/tmp/cfg.json", ["echo", "fetch", "run_command"], None, scope=Scope(home, agent(project)))
-    allowed = argv[argv.index("--allowedTools") + 1:argv.index("--permission-mode")]
-    assert allowed == ["mcp__tandem__echo", "mcp__tandem__fs_list", "mcp__tandem__fs_read", "mcp__tandem__fs_write"]
-    assert argv[argv.index("--tools") + 1] == "", "still no built-in tools"
+class _Senses:
+    async def call(self, *args, **kwargs):
+        return {}
+
+
+def test_every_brain_tool_declares_its_reach_and_a_confined_agent_gets_nothing_that_leaves(tmp_path):
+    """The review's probe (16.12.): mail, screen and stage tools reached a `network: false` agent by name gaps."""
+    from tandem_brain.events import Hub
+    from tandem_brain.harness.fs_tools import REACH
+    from tandem_brain.main import compose_modules
+    from tandem_brain.store import Store
+
+    config = Config(token="ab" * 32, home=tmp_path, brain_port=4112, senses_port=0)
+    modules = compose_modules(config, Store(tmp_path / "tandem.db"), Hub(), senses=_Senses())
+    tools = {getattr(t, "name", getattr(t, "__name__", "")): t for t in modules.tools}
+    undeclared = sorted(name for name, tool in tools.items() if getattr(tool, "tandem_reach", None) not in REACH)
+    assert undeclared == []
+    confined = set(run_tool_names(tools, None))
+    leaving = {"mail_search", "mail_read_thread", "mail_draft", "mail_send", "screen.act", "screen.task", "stage.open", "mcp_call"}
+    assert leaving & tools.keys() == leaving, "the probe must still see the real tools"
+    assert not confined & leaving
+    assert {"cards.prepare", "log_workout"} <= confined
 
 
 # ---------- claude-code through the CLI adapter, a fake `claude` and the real /mcp ----------
@@ -245,3 +270,37 @@ def test_deepagents_prompt_names_the_mounted_folders(tmp_path):
     prompt = _prompt({"id": "a", "name": "A"}, Scope(home, agent(project)))
     assert f"/scope/0/ is {project}" in prompt and f"/scope/1/ is {project / 'research'}" in prompt
     assert "Your folders" not in _prompt({"id": "a", "name": "A"})
+
+
+async def test_a_cli_agent_without_a_model_keeps_its_harness_and_its_own_default_model(tmp_path):
+    """Review 16.12.: a codex agent without a model got the chat role's anthropic model and failed with `-m`."""
+    from tandem_brain import workspace
+
+    home, _, project = brain(tmp_path)
+    shutil.copytree(TEMPLATES / "codex", home / "Harnesses" / "codex")
+    runner = Harness(home, models=Models(), tools=(), default_model=lambda _agent: {"harness": "claude-code", "model": "anthropic:claude-sonnet-5-5"})
+    selected = await runner._configured_agent(agent(project, harness="codex"), workspace.load(home))
+    assert selected["harness"] == "codex" and "model" not in selected
+
+
+async def test_gemini_cli_runs_with_its_own_shell_web_and_file_tools_switched_off(tmp_path, served):
+    url, tokens, functions = served
+    home, _, project = brain(tmp_path)
+    shutil.copytree(TEMPLATES / "gemini-cli", home / "Harnesses" / "gemini-cli")
+    fake = tmp_path / "gemini"
+    fake.write_text(f"#!{sys.executable}\nimport json, os, sys\nsys.stdin.read()\n"
+                    "print(json.dumps({'type': 'result', 'result': open(os.environ['GEMINI_CLI_SYSTEM_SETTINGS_PATH']).read()}))\n",
+                    encoding="utf-8")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    folder = home / "Agents" / "gem"
+    folder.mkdir(parents=True)
+    (folder / "AGENT.md").write_text(f"---\nname: Gem\nharness: gemini-cli\nscope:\n  read: [\"{project}\"]\n  write: [\"{project / 'research'}\"]\n---\nx\n", encoding="utf-8")
+    probes = {"gemini-cli": {"installed": True, "path": str(fake), "env": {}}}
+    async with Harness(home, models=Models(), tools=functions, run_tokens=tokens, mcp_url=url, probes=probes) as runner:
+        run = await runner.start("gem", "hi")
+        result = None
+        async for event in run.events():
+            if event["kind"] == "result":
+                result = event["data"]
+    excluded = json.loads(result["text"])["tools"]["exclude"]
+    assert {"run_shell_command", "web_fetch", "google_web_search", "write_file", "replace", "read_file"} <= set(excluded)

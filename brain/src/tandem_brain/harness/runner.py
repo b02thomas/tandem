@@ -172,6 +172,10 @@ class Harness:
         profile = configured if isinstance(configured, dict) else {"model": configured}
         selected = dict(agent)
         explicit_model = selected.get("model")
+        if not explicit_model and selected["id"] != "main" and selected.get("harness") not in (None, "deepagents"):
+            # §18: a spawned CLI agent without a model runs its own harness's default; the role model (which may also
+            # pick a harness) is for the main agent and deepagents agents.
+            profile = {}
         selected_harness = selected.get("harness") if explicit_model else profile.get("harness") or selected.get("harness")
         model_id = explicit_model or profile.get("model")
         if model_id:
@@ -277,8 +281,10 @@ class Harness:
             raise CommandError("invalid_agent", f"Agent {agent['id']} tools must be a list of names")
         names = set(available) if requested is None else available.keys() & set(requested)
         # §18: the scope decides the file tools (CLI harnesses only; deepagents has its scoped backend), network and
-        # terminal tools.
-        names = set(run_tool_names(names, scoped if is_cli else None, network=scoped.network, terminal=scoped.terminal)) & available.keys()
+        # terminal tools. The main agent is the user's own assistant and asks before external actions instead (A2 is
+        # the rule for the agents it spawns).
+        names = set(run_tool_names({n: available[n] for n in names}, scoped if is_cli else None,
+                                   network=scoped.network, terminal=scoped.terminal, confined=agent["id"] != "main"))
         approvals = set(approval_tools(self.root))
         if agent["id"] == "main" and "mcp_call" in names:
             approvals.add("mcp_call")
