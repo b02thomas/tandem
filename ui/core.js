@@ -122,6 +122,7 @@ J.APPS = {
   acal: { name: 'Apple Calendar', bg: '#FFFFFF', fg: '#FF3B30', g: '9', cat: 'Calendar' },
   health: { name: 'Apple Health', bg: '#FFFFFF', fg: '#FF2D55', g: '♥', cat: 'Health' },
   garmin: { name: 'Garmin Connect', bg: '#111', fg: '#fff', g: 'G', cat: 'Health' },
+  whoop: { name: 'WHOOP', bg: '#000', fg: '#fff', g: 'W', cat: 'Health' },
   strava: { name: 'Strava', bg: '#FC4C02', fg: '#fff', g: 'S', cat: 'Health' },
   oura: { name: 'Oura', bg: '#2B2B33', fg: '#fff', g: 'O', cat: 'Health' },
   notion: { name: 'Notion', bg: '#FFFFFF', fg: '#111', g: 'N', cat: 'Docs' },

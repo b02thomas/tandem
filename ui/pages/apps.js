@@ -1,6 +1,7 @@
 // Connected Apps (Phase 2 M14 · CONTRACTS §14): Composio BYOK API key + Multi-Account OAuth + Approval-gated actions.
 import { J } from '../core.js';
 import { apply, read, request, refresh } from '../brain.js';
+import { WEARABLE_APPS, healthSection } from './health-sources.js';
 
 const { ic, esc, $ } = J;
 
@@ -69,6 +70,7 @@ async function reconcileAccounts() {
 let composioLast4 = null;
 let composioLoaded = false;
 let composioEditing = false;
+J.hasComposioKey = () => !!composioLast4;
 
 async function loadComposioKey() {
   try {
@@ -118,7 +120,7 @@ J.page('apps', {
         : composioLast4 ? `<div class="row" style="gap:6px"><span class="pill g"><span class="dot g"></span>•••• ${esc(composioLast4)}</span><button class="btn sm ghost" data-act="comp-key-edit">Replace</button><button class="btn sm ghost danger" data-act="comp-key-del">Remove</button></div>`
         : `<button class="btn sm p" data-act="comp-key-edit">${ic('plus', 12)}Add Composio key</button>`}
     </div>`;
-    return `${byokCard}<div class="grid g3">${ids.map((id) => {
+    return `${byokCard}${healthSection({ composioKey: !!composioLast4 })}<div class="grid g3">${ids.map((id) => {
       const a = J.APPS[id] || { name: id, cat: 'App', inbox: false }, c = J.conn[id];
       const syncable = id === 'outlook' || id === 'gmail' || id === 'gcal';
       return `<div class="appc"><div class="row" style="gap:12px">${J.tile(id, 38)}<div class="sp"><b style="font-size:13.5px">${esc(a.name)}</b><div class="tiny muted">${esc(J.acctLbl(c))} · ${esc(a.cat)}</div></div><span class="pill g"><span class="dot g"></span>Connected</span></div>
@@ -228,6 +230,7 @@ J.dlg('connect', { page: 'apps', title: 'Connect an app', wide: true, sub: 'Sign
   ok() {
     if (!pick || J.conn[pick]) return false;
     const id = pick;
+    if (WEARABLE_APPS[id]) { pick = null; J.closeDlg(); J.act['wear-connect']({ dataset: { a: id, ...(id !== 'garmin' && !composioLast4 ? { nokey: '1' } : {}) } }); return false; }
     if (desktop && TOOLKIT_MAP[id]) {
       const host = $('#oauth');
       finishDesktopLink(id, 'Primary', J.APPS[id].name)

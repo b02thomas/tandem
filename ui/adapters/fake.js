@@ -3,6 +3,7 @@
 // Not shipped in release builds (T8.17).
 import { DATA, SETTINGS } from './fake-data.js';
 import { modelsHandlers } from './fake-models.js';
+import { wearablesHandlers } from './fake-wearables.js';
 
 const SETTINGS_KEY = 'tandem_fake_settings';
 const clone = (v) => (v === undefined ? v : structuredClone(v));
@@ -214,6 +215,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     'cards.snooze': ({ id, until }) => setCard(card(id, ['open']), { status: 'snoozed', snooze_until: until }),
     'cards.reopen': ({ id }) => setCard(card(id, ['snoozed']), { status: 'open', snooze_until: null }),
     ...modelsHandlers({ emit, fail }),
+    ...wearablesHandlers({ table, insert, changed, fail, uid }),
   };
 
   const pending = new Map(); // card id -> undo timer

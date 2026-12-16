@@ -20,7 +20,8 @@ import './motion/index.js';
 // The entities the pages read; each is one Store table (CONTRACTS §5).
 const ENTITIES = ['agent', 'run', 'notification', 'thread', 'triage_rule', 'message',
   'event', 'workout', 'fitness_goals', 'fitness_profile', 'meal_item', 'workout_template', 'food', 'health', 'supplement', 'guardrail',
-  'invoice', 'subscription', 'finance_month', 'project', 'project_file', 'recent_file', 'automation', 'automation_suggestion', 'automation_run', 'connection', 'card'];
+  'invoice', 'subscription', 'finance_month', 'project', 'project_file', 'recent_file', 'automation', 'automation_suggestion', 'automation_run', 'connection', 'card',
+  'health_daily', 'wearable_source'];
 
 // Shown instead of the UI while it cannot start: no brain yet, or the brain lacks what the pages need.
 const status = (text) => {
