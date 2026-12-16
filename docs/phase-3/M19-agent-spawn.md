@@ -9,7 +9,7 @@ Vorbild für Sidebar und Status ist Orca: eine Zeile pro Agent mit Logo des Harn
 
 ## Tickets
 
-- [ ] **T19.1 Design-Mockup im Prototyp (Abnahme durch den Owner, vor jedem Code)**
+- [x] **T19.1 Design-Mockup im Prototyp (Abnahme durch den Owner, vor jedem Code)**
   - Stand 15.12.2026: Entwurf liegt in `Steve/design/phase-3.html` (Screens 1–3, animiert). Offen ist nur die Abnahme durch den Owner.
   - Do: Im Steve-Prototyp (`design/app/`, Seite Chat und Sidebar) drei Zustände bauen:
     1. **Sidebar:** unter `Tandem MAIN` die Agent-Zeilen mit Avatar, Harness-Badge (Logo aus `ui/assets/logos/`: `claude-code.svg`, `codex.svg`, `gemini.svg`), Statuspunkt (§21) und bei Projekt-Agents dem Projekt-Monogramm. Hover zeigt „läuft seit 2 min · Entwurf Antwort Mitglied“.
