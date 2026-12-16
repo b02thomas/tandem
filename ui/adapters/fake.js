@@ -18,6 +18,15 @@ function reply(a, t) {
   return { text: `I work as “${a.role}”. I can only reach: ${a.scopes.join(', ')}. Tell me what to do.`, steps: ['Loaded role + scopes'] };
 }
 
+// The models each harness can run in the fake (the brain filters senses' /v1/models the same way, §18).
+const HARNESS_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex CLI', 'gemini-cli': 'Gemini CLI', deepagents: 'Deep Agents' };
+const HARNESS_MODELS = {
+  'claude-code': [['claude:claude-sonnet-4-6', 'Claude Sonnet 4.6'], ['claude:claude-opus-4-7', 'Claude Opus 4.7']],
+  codex: [['openai:gpt-5', 'GPT-5']],
+  'gemini-cli': [['gemini:gemini-3-pro', 'Gemini 3 Pro'], ['gemini:gemini-3-flash', 'Gemini 3 Flash']],
+  deepagents: [['gemini:gemini-3-flash', 'Gemini 3 Flash'], ['openai:gpt-5', 'GPT-5'], ['ollama:qwen3:8b', 'Qwen3 8B · local']],
+};
+
 export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, undo = 5000 } = {}) {
   const db = clone(DATA);
   const listeners = new Map();
@@ -30,6 +39,27 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
   const changed = (entity, id, by = 'you') => emit('changed', { entity, id, by });
   const now = () => new Date().toTimeString().slice(0, 5);
   const handoffs = new Map(); // run id -> agent that posts the result when the run is done
+  const chatRuns = new Map(); // a DM's run id -> its agent (status running until the reply, runs.cancel)
+  const cancelled = new Set();
+  const agentRow = (id) => table('agent').find((x) => x.id === id) || fail('not_found', `No agent ${id}`);
+  const setStatus = (id, status) => { const a = table('agent').find((x) => x.id === id); if (a && a.status !== status) { a.status = status; changed('agent', id, 'agent'); } };
+  // §18 agents.create v2 in the fake: the same checks the brain makes, the same frontmatter fields on the row.
+  function spawnAgent({ name, role, color, harness, model, project, context }) {
+    if (!HARNESS_MODELS[harness]) fail('unknown_harness', 'There is no such harness folder under Harnesses/');
+    const cli = modelsCli(harness);
+    if (cli && !cli.ver) throw { code: 'harness_missing', message: `${cli.n} is not installed`, install: cli.inst };
+    if (harness === 'deepagents' && !model) fail('bad_args', 'Pick a model for Deep Agents');
+    if (model && !HARNESS_MODELS[harness].some(([id]) => id === model)) fail('model_unavailable', `${model} is not available for ${harness}`);
+    const p = project ? table('project').find((x) => x.id === project) || fail('bad_args', 'No such project') : null;
+    const id = name.trim().toLowerCase().replace(/[äöü]/g, (m) => ({ ä: 'ae', ö: 'oe', ü: 'ue' }[m])).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    if (table('agent').some((x) => x.id === id)) fail('already_exists', `An agent ${id} already exists`);
+    const scope = p ? { read: [p.name], write: [`${p.name}/research`], network: false, terminal: false } : { read: [], write: [], network: false, terminal: false };
+    const outside = context && (context.startsWith('/') || context.startsWith('../'));
+    const row = insert('agent', { id, name: name.trim(), role, description: role, color, harness, harnessName: HARNESS_NAMES[harness], model: model || '', project: p?.id || null, context: context && !outside ? [context] : [], scope, scopes: scope.read, status: 'idle', archived: false, av: name.trim().split(/\s+/).map((x) => x[0]).join('').slice(0, 2).toUpperCase() }, 'you');
+    if (outside) return { id: row.id, card: handlers['agents.set_context']({ id: row.id, path: context }).card };
+    return { id: row.id };
+  }
+  const modelsCli = (harness) => harness === 'deepagents' ? null : handlers['harness.list']().find((r) => r.logo === { 'claude-code': 'claude-code', codex: 'codex', 'gemini-cli': 'gemini' }[harness]);
 
   // Runs and notifications are listed newest first (as the brain's queries order them); everything else in order.
   const NEWEST_FIRST = new Set(['run', 'notification', 'invoice', 'automation', 'automation_run', 'workout_template']);
@@ -132,9 +162,47 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       }
       return { completed: true };
     },
-    'agents.create': ({ name, role, color }) => {
+    'agents.create': (args) => {
+      const { name, role, color } = args;
       if (!name?.trim() || !role?.trim()) fail('bad_args', 'Enter an agent name and role');
+      if ('harness' in args) return spawnAgent(args);
       return insert('agent', { name, role, color, harness: 'deepagents' }, 'you');
+    },
+    // M19 (§18): the models a harness can run, archive/restore with the agent's automations, the pinned context file.
+    'harness.models': ({ harness }) => (HARNESS_MODELS[harness] || fail('unknown_harness', 'There is no such harness folder under Harnesses/')).map(([id, name]) => ({ id, name, provider: id.split(':')[0] })),
+    'agents.archive': ({ id }) => {
+      const a = agentRow(id);
+      if (a.id === 'main') fail('bad_args', 'The main agent cannot be archived');
+      a.archived = true; a.status = 'idle';
+      const paused = (db.automation || []).filter((x) => x.agent === id && x.on);
+      for (const x of paused) { x.on = false; x.paused_by_archive = true; changed('automation', x.id, 'agent'); }
+      changed('agent', id);
+      return { id, archived: true };
+    },
+    'agents.restore': ({ id }) => {
+      const a = agentRow(id);
+      a.archived = false;
+      for (const x of (db.automation || []).filter((r) => r.agent === id && r.paused_by_archive)) { x.on = true; x.paused_by_archive = false; changed('automation', x.id, 'agent'); }
+      changed('agent', id);
+      return { id, archived: false };
+    },
+    'agents.set_context': ({ id, path }) => {
+      const a = agentRow(id);
+      if (path == null || path === '') { a.context = []; changed('agent', id); return { id, context: [] }; }
+      if (path.startsWith('/') || path.startsWith('../')) {
+        const c = insert('card', { kind: 'scope_grant', agent: id, status: 'open', title: `Let ${a.name} read ${path}`, why: 'Pinned as its context file, outside its project.', fields: { path, access: 'read', context: true }, cta: 'Allow reading', tool: 'agents.set_context(id, path)' }, 'agent');
+        return { id, context: a.context || [], card: c.id };
+      }
+      a.context = [path]; changed('agent', id);
+      return { id, context: [path] };
+    },
+    'runs.cancel': ({ runId }) => {
+      cancelled.add(runId);
+      const run = table('run').find((x) => x.id === runId);
+      if (run) { run.status = 'cancelled'; changed('run', runId); }
+      const agent = chatRuns.get(runId);
+      if (agent) { setStatus(agent, 'idle'); chatRuns.delete(runId); emit('run', { runId, agent, thread: agent, kind: 'result', data: { status: 'cancelled' } }); }
+      return { runId, state: 'cancelled' };
     },
     // Your message is stored at once; the agent answers a moment later (canned replies, or a handoff to the agent
     // named with @). The brain streams the same rows as `changed` events.
@@ -147,6 +215,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     'memory.dream': () => ({ ok: true, summary: 'Consolidated recent notes into Memory/topics/.' }),
     'chat.send': ({ agent, text, via = 'workspace' }) => {
       const a = table('agent').find((x) => x.id === agent) || fail('not_found', `No agent ${agent}`);
+      if (a.archived) fail('agent_archived', `${a.name} is archived; restore it to start a run`);
       const t = now();
       const msg = insert('message', { agent, who: 'me', t, text }, 'you');
       const target = table('agent').find((x) => x.id !== agent && text.includes('@' + x.name));
@@ -160,16 +229,19 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       }
       const runId = `run_${uid()}`;
       emit('voice.state', { state: 'thinking', runId, agent, via });
+      chatRuns.set(runId, agent); setStatus(agent, 'running');
       const response = reply(a, text);
       const pieces = response.text.match(/.{1,24}(?:\s|$)/g) || [response.text];
-      pieces.forEach((piece, index) => setTimeout(() => emit('run', {
+      pieces.forEach((piece, index) => setTimeout(() => cancelled.has(runId) || emit('run', {
         runId, agent, thread: agent, via, kind: 'progress', data: { text: pieces.slice(0, index + 1).join('') },
       }), 100 + index * 90));
       setTimeout(() => {
+        if (cancelled.has(runId)) return;
+        chatRuns.delete(runId); setStatus(agent, 'idle');
         insert('message', { agent, who: agent, t, ...response }, 'agent');
         emit('run', { runId, agent, thread: agent, via, kind: 'result', data: { text: response.text } });
         emit('voice.state', { state: via === 'voice' ? 'speaking' : 'idle', runId, agent, via, text: response.text });
-      }, 1100);
+      }, a.harness ? 2400 : 1100);
       return { runId, id: msg.id };
     },
     'chat.voice_state': ({ state, ...rest }) => {

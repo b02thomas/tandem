@@ -16,6 +16,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import config_file
 from tandem_brain.harness.context import CURRENT_RUN
+from tandem_brain.harness.fs_tools import run_tool_names
 from tandem_brain import workspace
 from tandem_brain.server.run_tokens import RunTokens
 
@@ -35,6 +36,7 @@ class Run:
         if self.overrides:
             data["overrides"] = self.overrides
         (self.folder / "run.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        self.manager._state_changed(self)
 
     def launch(self, resume: dict[str, Any] | None = None) -> None:
         self.state = "running"
@@ -135,6 +137,9 @@ class Harness:
         self._saver_context = None
         self.runs: dict[str, Run] = {}
         self._run_tokens: dict[str, str] = {}
+        # Called with an agent id whenever one of its runs changes state (§18: agents.list status, `changed` agent).
+        self.on_state: Callable[[str], Any] | None = None
+        self._states: dict[str, str] = {}
 
     async def open(self) -> Harness:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -179,8 +184,11 @@ class Harness:
                 if model is None:
                     raise CommandError("model_unavailable", f"Configured model {model_id} is not available from Senses")
                 if model.get("harnessOnly"):
+                    # An agent that names its own harness's model keeps it (§18: chosen in agents.create); a role
+                    # model only picks the harness, which then runs its own default.
+                    keep = explicit_model and model["harnessOnly"] == selected.get("harness")
                     selected_harness = model["harnessOnly"]
-                    model_id = None
+                    model_id = model_id if keep else None
         if selected_harness != selected.get("harness"):
             if not any(item["id"] == selected_harness and not item.get("error") for item in snapshot.harnesses):
                 raise CommandError("unknown_harness", f"Agent {agent['id']} references an invalid harness {selected_harness}")
@@ -190,7 +198,26 @@ class Harness:
         else:
             selected.pop("model", None)
         selected["instructions"] = self._instructions(selected)
+        pinned = self._pinned_context(selected, snapshot)
+        if pinned:
+            selected["instructions"] = "\n\n".join(part for part in (pinned, selected["instructions"]) if part)
         return selected
+
+    def _pinned_context(self, agent: dict[str, Any], snapshot: workspace.Snapshot) -> str:
+        """The agent's context file (§18, T19.7), read first in every run and only through its scope: a file the
+        scope does not reach is left out (agents.set_context asked for a scope_grant card instead)."""
+        context = agent.get("context") or []
+        context = [context] if isinstance(context, str) else context
+        if not isinstance(context, list) or not context or not isinstance(context[0], str):
+            return ""
+        try:
+            scoped = workspace.scope(self.root, agent, snapshot.second_brain.get("root") if snapshot.second_brain else None)
+            if scoped.base is None:
+                return ""
+            content = scoped.read(scoped.base / context[0]).strip()
+        except CommandError:
+            return ""
+        return f"## Pinned context: {context[0]}\n\n{content[:262_144]}" if content else ""
 
     def _instructions(self, agent: dict[str, Any]) -> str:
         sections = []
@@ -249,6 +276,9 @@ class Harness:
         if requested is not None and (not isinstance(requested, list) or not all(isinstance(item, str) for item in requested)):
             raise CommandError("invalid_agent", f"Agent {agent['id']} tools must be a list of names")
         names = set(available) if requested is None else available.keys() & set(requested)
+        # §18: the scope decides the file tools (CLI harnesses only; deepagents has its scoped backend), network and
+        # terminal tools.
+        names = set(run_tool_names(names, scoped if is_cli else None, network=scoped.network, terminal=scoped.terminal)) & available.keys()
         approvals = set(approval_tools(self.root))
         if agent["id"] == "main" and "mcp_call" in names:
             approvals.add("mcp_call")
@@ -265,7 +295,7 @@ class Harness:
         if cli and harness.get("mcp", True):
             if not self.mcp_url:
                 raise CommandError("harness_unavailable", f"{name} needs a brain MCP URL")
-            run_token = self.run_tokens.mint(tool_names)
+            run_token = self.run_tokens.mint(tool_names, scope=scoped)
             self._run_tokens[run_id] = run_token
         try:
             options = {
@@ -279,6 +309,13 @@ class Harness:
             self._revoke_token(run_id)
             raise
         return adapter
+
+    def _state_changed(self, run: Run) -> None:
+        if self._states.get(run.id) == run.state:
+            return
+        self._states[run.id] = run.state
+        if self.on_state is not None:
+            self.on_state(run.agent["id"])
 
     def _revoke_token(self, run_id: str) -> None:
         token = self._run_tokens.pop(run_id, None)
@@ -312,6 +349,8 @@ class Harness:
         entry = next((item for item in snapshot.agents if item["id"] == agent), None)
         if entry is None or entry.get("error"):
             raise CommandError("invalid_agent", f"Agent {agent} is missing or invalid")
+        if entry.get("archived") is True:
+            raise CommandError("agent_archived", f"Agent {agent} is archived; restore it to start a run")
         entry = await self._configured_agent(entry, snapshot)
         overrides: dict[str, Any] = {}
         if isinstance(model, str) and model.strip():

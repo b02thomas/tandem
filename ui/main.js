@@ -58,7 +58,7 @@ try {
 }
 if (loaded) {
   const selectAvailableAgent = () => {
-    if (!J.agents.some((agent) => agent.id === J.S.agent)) J.S.agent = J.agents.find((agent) => agent.pinned)?.id || J.agents[0]?.id || '';
+    if (!J.allAgents.some((agent) => agent.id === J.S.agent)) J.S.agent = J.agents.find((agent) => agent.pinned)?.id || J.agents[0]?.id || '';
   };
   selectAvailableAgent();
   watch((entity) => {

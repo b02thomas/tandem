@@ -51,7 +51,7 @@ Die Verträge aus `docs/phase-1/CONTRACTS.md` und `docs/phase-2/CONTRACTS.md` ge
 ## §18 · Agents v2: Harness, Modell, Scope (M19)
 
 **Anlegen**
-- `agents.create { name, role, harness, model?, project?, color? }`
+- `agents.create { name, role, harness, model?, project?, context?, color? }`
   - `harness`: eine Ordner-ID aus `Harnesses/` (`claude-code | codex | gemini-cli | deepagents | <eigene>`).
   - `model`: `provider:model`. Pflicht für `deepagents`. Für CLI-Harnesses optional, sonst gilt der Harness-Standard.
   - `project`: eine Projekt-ID. Fehlt sie, bekommt der Agent keine Ordnerrechte; nur Chat und Brain-Tools.
@@ -61,7 +61,8 @@ Die Verträge aus `docs/phase-1/CONTRACTS.md` und `docs/phase-2/CONTRACTS.md` ge
   - `harness_missing`: CLI nicht installiert, die Antwort trägt `install`;
   - `model_unavailable`: Modell nicht von Senses gemeldet oder passt nicht zum Harness;
   - `already_exists`.
-- Antwort: `{ "id": "<slug>" }`.
+- Antwort: `{ "id": "<slug>" }`; liegt `context` außerhalb des Projekts, zusätzlich `card` (die `scope_grant`-Karte).
+- Ohne `harness` gilt weiter der Phase-2-Aufruf `{ name, role, color? }` (M19: rückwärtskompatibel, Frontmatter wie bisher).
 
 **Frontmatter, die das Brain schreibt (A2)**
 ```yaml
@@ -80,7 +81,10 @@ scope:
   terminal: false
 ```
 
-**Erzwingung**
+**Erzwingung** (umgesetzt M19, `harness/fs_tools.py`)
+- Der Run-Token trägt den `Scope` des Agents (`RunTokens.mint(tools, scope=)`); `fs_*` finden ihn über den Token des laufenden `/mcp`-Aufrufs. Relative Pfade gehen vom Projektordner (`Scope.base`) aus; Ablehnungen kommen als Tool-Fehler `<code>: <Meldung>` zurück (`scope_denied`, `read_only`).
+- `network`/`terminal` filtern die Allowlist für alle Harnesses nach Namen (`fetch`, `web_fetch`, `web_search`, `http_request`, `browser` bzw. `run_command`, `shell`, `bash`, `terminal`); heute hat die Registry keines davon.
+- deepagents nutzt die `fs_*` nicht, sondern sein Scope-Backend (`/scope/<n>/`, im System-Prompt aufgelistet).
 - `Scope` gibt es schon (`workspace/__init__.py:159-176`; liest `scope.read`/`scope.write`, genutzt in `runner.py:231` und `deepagents.py:95-118`). Er wird um `network` und `terminal` erweitert, und `scope.repo` (`runner.py:278-291`) bleibt erhalten.
 - `sources/` und `_raw/` sind immer `deny`, auch wenn `scope.write` sie einschließt.
 - CLI-Harnesses bekommen weiter `--tools ""` plus die Brain-MCP-Allowlist. **Neu:** Die Brain-MCP bekommt scoped Datei-Tools (`fs_read`, `fs_list`, `fs_write`), die jeden Pfad gegen den `Scope` des laufenden Agents prüfen. Sie werden in den CLI-Adapter (`harness/adapters/cli.py`, heute nur `run_dir/work`) und `claude_code.py` eingehängt. Heute definiert `mcp_tools.py` nur `mcp_list`/`mcp_call`.
@@ -92,7 +96,7 @@ scope:
 
 **Kontextdatei (Owner 15.12.2026, T19.7)**
 - Frontmatter `context: ["<Pfad relativ zum Projekt>"]`, gesetzt über `agents.create {…, context?}` oder `agents.set_context {id, path|null}`.
-- Wird bei jedem Lauf zuerst gelesen, nur lesend. Pfade außerhalb von `scope.read` → Karte `scope_grant` statt Fehler.
+- Wird bei jedem Lauf zuerst gelesen (Abschnitt `## Pinned context: <Pfad>` vor den Agent-Anweisungen), nur lesend: Schreiben in die Datei → `read_only`, außer sie liegt in `research/`. Pfade außerhalb des Projekts → Karte `scope_grant` (`fields {path, access: "read", context: true}`) statt Fehler; `agents.set_context` antwortet dann `{id, context, card}`. Freigeben trägt den Pfad dauerhaft in `scope.read` und `context` ein. Ist die Datei beim Lauf nicht lesbar, fehlt der Abschnitt.
 
 **`agents.list`** liefert zusätzlich `{ harness, harnessName, model, project, scope, status, archived, context }`.
 - `status ∈ idle | running | waiting_approval | error`, abgeleitet aus dem letzten `run` und offenen Karten des Agents.
@@ -100,11 +104,13 @@ scope:
 
 **Modell-Filter je Harness**
 - `harness.models { harness }` (registriert neben den übrigen `harness.*`-Befehlen in `harness/detection.py`, `detection_commands`) liefert die zulässigen Modelle aus `models.list` von Senses:
-  - `claude-code` → Provider `anthropic` (Claude-Login);
+  - `claude-code` → Provider `claude` (Claude-Login) und `anthropic`;
   - `codex` → `openai` (ChatGPT-Login);
-  - `gemini-cli` → `google`;
+  - `gemini-cli` → `gemini`, `gemini-api`, `google`;
   - `deepagents` → alle.
-- Ein eigener Harness ohne Angabe bekommt alle Modelle.
+- Ein eigener Harness ohne Angabe bekommt alle Modelle; `providers = [...]` in seiner `HARNESS.toml` schränkt ein.
+- Modelle mit `harnessOnly` (Claude per Abo) gehören nur ihrem Harness, auch nicht `deepagents`. Antwortzeilen `{ id, name, provider }`.
+- Die CLI-Adapter geben `--model` ohne Provider-Präfix weiter (`claude:claude-sonnet-5-5` → `claude-sonnet-5-5`).
 
 ## §19 · Wearables (M20)
 
@@ -215,6 +221,8 @@ Neue Bereiche zeigen den Einstieg aus M21 statt Kacheln mit 0-Werten.
   - rot `error`.
 - `Tandem` (main) bleibt oben angeheftet mit `MAIN`. Projekt-Agents zeigen zusätzlich das Projekt-Monogramm.
 - Die Reihenfolge ist: main, dann laufende Agents, dann der Rest alphabetisch.
+- Archivierte Agents stehen in einer einklappbaren Gruppe „Archived“ (Deckkraft .6), ohne Statuspunkt.
+- Der Status kommt aus `agents.list`; das Brain sendet `changed {entity: "agent", id}` bei jedem Zustandswechsel eines Laufs.
 
 ## §22 · Karten & Updates (M23)
 

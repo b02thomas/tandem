@@ -34,6 +34,7 @@ const P = {
   mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
   send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
   doc: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13H8M16 17H8M16 13h-2"/>',
+  archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/>',
   bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
@@ -169,10 +170,25 @@ function displayAgent(entry) {
     sandbox: typeof entry.sandbox === 'string' ? entry.sandbox : entry.sandbox?.policy || entry.harness || 'Workspace scope',
     pinned: entry.pinned || entry.id === 'main',
     unread: entry.unread || 0,
+    status: entry.status || 'idle',
+    archived: entry.archived === true,
   };
 }
+// §18/§21: the harness an agent runs in, as a logo (deepagents and folders of your own get the bot icon).
+const HARNESS_LOGO = { 'claude-code': 'claude-code', codex: 'codex', 'gemini-cli': 'gemini' };
+J.HARNESS_LOGO = HARNESS_LOGO;
+J.harnessLogo = (h, s = 14) => HARNESS_LOGO[h] ? `<img src="assets/logos/${HARNESS_LOGO[h]}.svg" alt="" width="${s}" height="${s}">` : J.ic('bot', s);
+// A sidebar agent row (§21): avatar with harness badge, project monogram, status dot.
+J.agentRow = (a, on) => {
+  const project = a.project && J.projects ? J.projects.list.find((p) => p.id === a.project) : null;
+  const badge = a.harness && !a.pinned ? `<span class="ag-hb" title="${esc(a.harnessName || a.harness)}">${J.harnessLogo(a.harness, 9)}</span>` : '';
+  const status = { running: 'Running', waiting_approval: 'Waiting for your approval', error: 'Last run failed' }[a.status] || 'Idle';
+  return `<button class="si ${on ? 'on' : ''} ${a.archived ? 'archived' : ''}" data-go="chat" data-agent="${esc(a.id)}"><span class="ag-av">${J.avatar(a, 18)}${badge}</span><span class="nm">${esc(a.name)}</span>${a.pinned ? '<span class="tag">MAIN</span>' : project ? `<span class="ag-pm" title="${esc(project.name)}">${esc(project.mono)}</span>` : ''}${a.unread ? `<span class="cnt hot">${a.unread}</span>` : ''}${a.pinned || a.archived ? '' : `<span class="st ${a.status === 'waiting_approval' ? 'waiting' : esc(a.status)}" data-status="${esc(a.status)}" title="${status}"></span>`}</button>`;
+};
 Object.defineProperty(J, 'profile', { get: () => getProfile() });
-Object.defineProperty(J, 'agents', { get: () => read('agent').filter((a) => !a.error && !a.draft).map(displayAgent).sort((a, b) => Number(b.pinned) - Number(a.pinned)) });
+Object.defineProperty(J, 'agents', { get: () => J.allAgents.filter((a) => !a.archived) });
+// Archived agents included (§18: archive keeps the folder and the history; the sidebar shows them in their own group).
+Object.defineProperty(J, 'allAgents', { get: () => read('agent').filter((a) => !a.error && !a.draft).map(displayAgent).sort((a, b) => Number(b.pinned) - Number(a.pinned)) });
 J.avatar = (a, s = 20, st = J.S.jarvisAv) => {
   if (!a) return `<span class="av" style="width:${s}px;height:${s}px;font-size:${Math.round(s * .36)}px;border-radius:${Math.round(s * .3)}px">TN</span>`;
   if (a.id === 'me') return `<span class="av" style="width:${s}px;height:${s}px;font-size:${Math.round(s * .36)}px;border-radius:${Math.round(s * .3)}px">${esc(J.profile.initials || 'TA')}</span>`;
@@ -225,6 +241,7 @@ J.go = (page, opts = {}) => {
   J.render(true);
   hideReply();
 };
+J.renderAsk = () => renderAsk();
 J.render = (anim) => { renderTop(); renderRail(); renderSide(); renderHead(); J.renderStage(false, anim); renderRight(); renderAsk(); };
 J.refresh = () => { renderRail(); renderSide(); renderHead(); J.renderStage(true); renderRight(); };
 
@@ -261,7 +278,10 @@ function renderSide() {
   h += it('home', 'Mission Control', 'home', badge('home'));
   h += it('ready', 'Prepared for you', 'sparkles', badge('ready'));
   h += `<div class="sec"><span class="lbl">Agents</span><button class="ib sm" data-dlg="agent" ${J.canCreateAgents ? '' : 'disabled'} title="${J.canCreateAgents ? 'New agent' : 'Agent files are managed under Agents/ until M8'}">${J.ic('plus', 14)}</button></div>`;
-  h += J.agents.map((a) => `<button class="si ${pg === 'chat' && S.agent === a.id ? 'on' : ''}" data-go="chat" data-agent="${esc(a.id)}">${J.avatar(a, 18)}<span class="nm">${esc(a.name)}</span>${a.pinned ? '<span class="tag">MAIN</span>' : ''}${a.unread ? `<span class="cnt hot">${a.unread}</span>` : ''}</button>`).join('');
+  const order = (a) => (a.pinned ? 0 : a.status === 'running' ? 1 : 2);
+  h += [...J.agents].sort((a, b) => order(a) - order(b) || (a.pinned || b.pinned ? 0 : a.name.localeCompare(b.name))).map((a) => J.agentRow(a, pg === 'chat' && S.agent === a.id)).join('');
+  const archived = J.allAgents.filter((a) => a.archived);
+  if (archived.length) h += `<button class="si sub" data-act="arch-toggle" aria-expanded="${!!S.archOpen}">${J.ic('archive', 14)}<span class="nm">Archived</span><span class="cnt">${archived.length}</span></button>` + (S.archOpen ? archived.map((a) => J.agentRow(a, pg === 'chat' && S.agent === a.id)).join('') : '');
   const ib = J.inbox ? J.inbox.threads.filter((t) => t.unread && S.sources.includes(t.src)) : [];
   h += `<div class="sec"><span class="lbl">Inbox</span><button class="ib sm" data-dlg="compose" title="Compose">${J.ic('pencil', 13)}</button></div>`;
   h += `<button class="si ${pg === 'inbox' && (!J.inboxSrc || J.inboxSrc === 'all') ? 'on' : ''}" data-go="inbox" data-src="all">${J.ic('inbox', 16)}<span class="nm">Unified Inbox</span>${ib.length ? `<span class="cnt hot">${ib.length}</span>` : ''}</button>`;
@@ -321,8 +341,18 @@ function formatTalkChord(chord) {
 }
 function renderAsk() {
   const p = J.pages[J.S.page];
-  const ph = J.S.page === 'chat' ? `Message ${(J.agents.find((a) => a.id === J.S.agent) || {}).name || 'Tandem'} · type @ to hand off to another agent` : (p.askPh || 'Ask Tandem about this page…');
+  const chatAgent = J.S.page === 'chat' ? J.allAgents.find((a) => a.id === J.S.agent) : null;
+  const ph = chatAgent?.archived ? `${chatAgent.name} is archived · restore it to write` : J.S.page === 'chat' ? `Message ${(J.agents.find((a) => a.id === J.S.agent) || {}).name || 'Tandem'} · type @ to hand off to another agent` : (p.askPh || 'Ask Tandem about this page…');
   $('#ask-in').placeholder = ph;
+  $('#ask-in').disabled = !!chatAgent?.archived;
+  // T19.7: the agent's pinned context file sits in the input as a chip; × unpins it (agents.set_context null).
+  const ctx = chatAgent && !chatAgent.archived ? (chatAgent.context || [])[0] : '';
+  let chip = $('#ask-ctx');
+  if (!ctx) chip?.remove();
+  else {
+    if (!chip) { chip = document.createElement('span'); chip.id = 'ask-ctx'; chip.className = 'ctx-chip'; $('#ask-in').before(chip); }
+    chip.innerHTML = `${J.ic('pin', 11)}<span title="Read first in every run">${esc(ctx)}</span><button type="button" data-act="ctx-clear" data-agent="${esc(chatAgent.id)}" title="Unpin context" aria-label="Unpin context">${J.ic('x', 11)}</button>`;
+  }
   const kbd = $('#ask-talk-kbd');
   if (kbd) kbd.textContent = `${formatTalkChord(J.S.hotkeys?.talk)} talk`;
 }
@@ -380,7 +410,7 @@ J.dialog = (key, data = {}) => {
     let ctl;
     if (f.type === 'select') ctl = `<select ${attrs}>${f.opts.map((o) => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`; }).join('')}</select>`;
     else if (f.type === 'textarea') ctl = `<textarea ${attrs} placeholder="${esc(f.ph || '')}">${esc(v)}</textarea>`;
-    else if (f.type === 'seg') ctl = `<div class="seg" ${attrs} data-type="seg">${f.opts.map((o) => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<button type="button" data-v="${esc(val)}" class="${String(val) === String(v) ? 'on' : ''}">${lab}</button>`; }).join('')}</div>`;
+    else if (f.type === 'seg') ctl = `<div class="seg ${f.cls || ''}" ${attrs} data-type="seg">${f.opts.map((o) => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<button type="button" data-v="${esc(val)}" class="${String(val) === String(v) ? 'on' : ''}">${lab}</button>`; }).join('')}</div>`;
     else if (f.type === 'checks') { const arr = Array.isArray(v) ? v : (f.val || []); ctl = `<div class="chips" ${attrs} data-type="checks">${f.opts.map((o) => `<button type="button" class="chip ${arr.includes(o) ? 'on' : ''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`; }
     else if (f.type === 'toggle') ctl = `<button type="button" class="tog ${v ? 'on' : ''}" ${attrs} data-type="toggle"></button>`;
     else if (f.type === 'file') ctl = `<div class="drop">${J.ic('upload', 16)}<span>${esc(f.ph || 'Drop a file or click to attach')}</span></div>`;
@@ -622,6 +652,7 @@ J.act['ws-new'] = () => { J.popClose(); J.toast({ kind: 'ok', title: 'New worksp
 J.act['ws-finder'] = () => { J.popClose(); J.toast({ kind: 'ok', title: 'Opened in Finder', body: J.profile.secondBrainRoot || '~/Tandem' }); };
 J.act['ws-sync'] = () => { J.popClose(); J.toast({ kind: 'ok', title: 'Synced', body: 'iPhone is up to date.' }); };
 J.act['ws-quit'] = () => { J.popClose(); J.confirm({ title: 'Quit Tandem?', body: 'The orb and voice stop. Scheduled jobs and automations do not run until you start Tandem again.', tool: 'quit_app()', ok_label: 'Quit', ok() { J.toast({ kind: 'warn', title: 'Prototype', body: 'In the app this quits; here nothing happens.' }); } }); };
+J.act['arch-toggle'] = () => { J.S.archOpen = !J.S.archOpen; renderSide(); };
 J.act['proj-nav'] = () => { if (J.S.page === 'projects') { J.S.projTree = J.S.projTree === false; renderSide(); } else { J.S.projTree = true; J.go('projects'); } };
 J.act['ws-keys'] = () => { J.popClose(); J.dialog('__keys'); };
 

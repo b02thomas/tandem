@@ -38,6 +38,32 @@ async def _execute(argv, *, installing=None):
             await process.wait()
 
 
+# Which model providers (the part of a senses model id before the first ":") a harness can run (§18). Data, not a
+# branch: a harness folder may list its own with `providers = [...]` in HARNESS.toml; without either it takes all.
+HARNESS_PROVIDERS = {"claude-code": ("claude", "anthropic"), "codex": ("openai",), "gemini-cli": ("gemini", "gemini-api", "google")}
+
+
+def models_for(harness, models):
+    """The models from senses' /v1/models that `harness` can use. A harness-only route (Claude by subscription runs
+    only in claude-code) belongs to that harness alone."""
+    adapter = harness.get("adapter") or harness["id"]
+    declared = harness.get("providers")
+    providers = tuple(declared) if isinstance(declared, list) and all(isinstance(item, str) for item in declared) else HARNESS_PROVIDERS.get(adapter)
+    result = []
+    for model in models:
+        model_id = model.get("id") if isinstance(model, dict) else None
+        if not isinstance(model_id, str) or ":" not in model_id:
+            continue
+        only = model.get("harnessOnly")
+        if only and only not in {harness["id"], adapter}:
+            continue
+        provider = model_id.split(":", 1)[0]
+        if providers is not None and provider not in providers:
+            continue
+        result.append({"id": model_id, "name": model.get("name") or model_id, "provider": provider})
+    return result
+
+
 def detection_commands(home, senses, publish, execute=_execute):
     cache = {}
 
@@ -104,4 +130,11 @@ def detection_commands(home, senses, publish, execute=_execute):
             raise CommandError("install_failed", "Installation failed or timed out")
         return await detect(h)
 
-    return {"harness.list": listing, "harness.detect": lambda args: detect(lookup(args)), "harness.install": install}
+    async def models(args):
+        harness = next((h for h in load(home).harnesses if h["id"] == args.get("harness") and not h.get("error")), None)
+        if harness is None:
+            raise CommandError("unknown_harness", "There is no such harness folder under Harnesses/")
+        data = await senses.call("GET", "/v1/models", {}) if senses else {}
+        return models_for(harness, data.get("data", []) if isinstance(data, dict) else [])
+
+    return {"harness.list": listing, "harness.detect": lambda args: detect(lookup(args)), "harness.install": install, "harness.models": models}
