@@ -36,10 +36,10 @@ Die Verträge aus `docs/phase-1/CONTRACTS.md` und `docs/phase-2/CONTRACTS.md` ge
   ```
   Der Befehl ist rein lesend und idempotent; bei bereits migriertem Workspace sind alle drei Listen leer.
 - `workspace.migrate_folders.prepare` legt eine Prepared-Karte (`kind: "folder_migration"`) mit genau dieser Liste an.
-- Ausgeführt wird **nur** über `cards.decide(<id>, "approve")`. Ausführung heißt:
-  - `os.rename` je Eintrag;
-  - Textersetzung der fünf alten Pfadpräfixe in den gelisteten `AGENTS.md`;
-  - danach `workspace.profile` neu laden.
+- Ausgeführt wird **nur** über `cards.decide(<id>, "send")` (Freigabe der Karte, nach den 5 s Undo). Ausführung heißt:
+  - `os.rename` je Eintrag, der auf der Karte steht und noch geplant ist;
+  - in den gelisteten `AGENTS.md` werden die Pfade zu den wirklich umbenannten Ordnern ersetzt (relativ zur Datei, auch `./`); im Tandem-Ordner und in der Brain-Wurzel zusätzlich die alten Namen allein, in der Brain-Wurzel nur die der Slots. Eine seit dem Plan geänderte Datei bleibt unberührt (`skipped`);
+  - `workspace.profile` liest danach die neuen Namen (kein Zustand im Speicher). (Korrigiert 16.12.: „approve“ gibt es in `cards.decide` nicht.)
 - Konflikte werden nie zusammengeführt. Sie bleiben in der Karte stehen.
 - Vom Nutzer selbst gesetzte Pfade in den Second-Brain-Settings (`secondbrain.mjs` LOCATIONS, nicht Default) werden nicht angefasst.
 - **Wurzel-Slots (`root_slot`, 15.12.):** Gespeichert sind auch Standardorte als absolute Pfade (`secondbrain.mjs` `makeDesktopBrain`). Ein Ort gilt deshalb als Standard, wenn sein Ordnername der alte Standardname ist. Er wird umbenannt, und `secondBrain` wird in `Data/settings.json` und `setting` in derselben Freigabe umgeschrieben. `plan` liefert dafür zusätzlich `settings: [{ key, from, to }]`.
