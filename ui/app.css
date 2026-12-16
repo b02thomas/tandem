@@ -705,3 +705,7 @@ mark.m-typing::after { content:""; display:inline-block; width:1.5px; height:1em
 .arch-banner b { color:var(--text); } .arch-banner .sp { min-width:0; }
 .chat-h:has(.scope) { height:auto; min-height:58px; padding:10px 20px; }
 .seg.hz .seg-ind { display:none; } .seg.hz.seg-anim button.on { background:var(--accent-soft); box-shadow:0 0 0 1.5px var(--accent); }
+.ctx-chip { display:inline-flex; align-items:center; gap:5px; height:26px; padding:0 3px 0 9px; margin-right:4px; border-radius:13px; background:var(--accent-soft); box-shadow:0 0 0 1px var(--accent); color:var(--text); font:11.5px var(--mono); white-space:nowrap; max-width:240px; flex-shrink:0; }
+.ctx-chip span { overflow:hidden; text-overflow:ellipsis; }
+.ctx-chip button { width:24px; height:24px; border:0; border-radius:50%; background:none; color:var(--sub); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+.ctx-chip button:hover { color:var(--text); background:var(--hover); }

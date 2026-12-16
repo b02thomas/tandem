@@ -241,6 +241,7 @@ J.go = (page, opts = {}) => {
   J.render(true);
   hideReply();
 };
+J.renderAsk = () => renderAsk();
 J.render = (anim) => { renderTop(); renderRail(); renderSide(); renderHead(); J.renderStage(false, anim); renderRight(); renderAsk(); };
 J.refresh = () => { renderRail(); renderSide(); renderHead(); J.renderStage(true); renderRight(); };
 
@@ -277,7 +278,8 @@ function renderSide() {
   h += it('home', 'Mission Control', 'home', badge('home'));
   h += it('ready', 'Prepared for you', 'sparkles', badge('ready'));
   h += `<div class="sec"><span class="lbl">Agents</span><button class="ib sm" data-dlg="agent" ${J.canCreateAgents ? '' : 'disabled'} title="${J.canCreateAgents ? 'New agent' : 'Agent files are managed under Agents/ until M8'}">${J.ic('plus', 14)}</button></div>`;
-  h += J.agents.map((a) => J.agentRow(a, pg === 'chat' && S.agent === a.id)).join('');
+  const order = (a) => (a.pinned ? 0 : a.status === 'running' ? 1 : 2);
+  h += [...J.agents].sort((a, b) => order(a) - order(b) || (a.pinned || b.pinned ? 0 : a.name.localeCompare(b.name))).map((a) => J.agentRow(a, pg === 'chat' && S.agent === a.id)).join('');
   const archived = J.allAgents.filter((a) => a.archived);
   if (archived.length) h += `<button class="si sub" data-act="arch-toggle" aria-expanded="${!!S.archOpen}">${J.ic('archive', 14)}<span class="nm">Archived</span><span class="cnt">${archived.length}</span></button>` + (S.archOpen ? archived.map((a) => J.agentRow(a, pg === 'chat' && S.agent === a.id)).join('') : '');
   const ib = J.inbox ? J.inbox.threads.filter((t) => t.unread && S.sources.includes(t.src)) : [];
@@ -343,6 +345,14 @@ function renderAsk() {
   const ph = chatAgent?.archived ? `${chatAgent.name} is archived · restore it to write` : J.S.page === 'chat' ? `Message ${(J.agents.find((a) => a.id === J.S.agent) || {}).name || 'Tandem'} · type @ to hand off to another agent` : (p.askPh || 'Ask Tandem about this page…');
   $('#ask-in').placeholder = ph;
   $('#ask-in').disabled = !!chatAgent?.archived;
+  // T19.7: the agent's pinned context file sits in the input as a chip; × unpins it (agents.set_context null).
+  const ctx = chatAgent && !chatAgent.archived ? (chatAgent.context || [])[0] : '';
+  let chip = $('#ask-ctx');
+  if (!ctx) chip?.remove();
+  else {
+    if (!chip) { chip = document.createElement('span'); chip.id = 'ask-ctx'; chip.className = 'ctx-chip'; $('#ask-in').before(chip); }
+    chip.innerHTML = `${J.ic('pin', 11)}<span title="Read first in every run">${esc(ctx)}</span><button type="button" data-act="ctx-clear" data-agent="${esc(chatAgent.id)}" title="Unpin context" aria-label="Unpin context">${J.ic('x', 11)}</button>`;
+  }
   const kbd = $('#ask-talk-kbd');
   if (kbd) kbd.textContent = `${formatTalkChord(J.S.hotkeys?.talk)} talk`;
 }

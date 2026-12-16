@@ -61,6 +61,14 @@ test('spawn a Claude Code agent for Verein: dialog, sidebar row, scope chips, St
   await expect(page.locator('.stopbtn')).toHaveCount(0);
   await page.waitForTimeout(2600);
   await expect(page.locator('#msgs .msg:not(.me)')).toHaveCount(0);
+
+  // Without Stop the run ends by itself: idle → running → idle, and the reply lands in the grok-style DM.
+  await expect(page.locator('#msgs')).toHaveAttribute('data-chat', 'grok');
+  await page.locator('#ask-in').fill('Und wann ist er fällig?');
+  await page.locator('#ask-in').press('Enter');
+  await expect(row.locator('.st')).toHaveAttribute('data-status', 'running');
+  await expect(row.locator('.st')).toHaveAttribute('data-status', 'idle', { timeout: 6000 });
+  await expect(page.locator('#msgs .msg:not(.me):not(.live)')).toHaveCount(1);
   expect(errs).toEqual([]);
 });
 
@@ -100,6 +108,9 @@ test('a project file becomes the context of a new project agent', async ({ page 
   await dlg.locator('[data-k="name"]').fill('Satzung Helper');
   await page.locator('[data-act="dlg-ok"]').click();
   await expect(page.locator('.chat-h .scope [data-chip="context"]')).toContainText('context/satzung.md');
+  await expect(page.locator('#ask-ctx')).toContainText('context/satzung.md');
+  await page.waitForTimeout(400); // the closed dialog's fade-out
+  await page.screenshot({ path: SHOTS + 'm19-context-chip.png' });
 
   // Now that Verein has a spawned agent, pinning another file goes through agents.set_context.
   await page.locator('#side [data-act="proj-nav"]').click();
@@ -111,5 +122,32 @@ test('a project file becomes the context of a new project agent', async ({ page 
   await page.locator('[data-act="dlg-ok"]').click();
   await page.locator('#side .si[data-agent="satzung-helper"]').click();
   await expect(page.locator('.chat-h .scope [data-chip="context"]')).toContainText('research/vereinsfest-2027.md');
+  await page.locator('#ask-ctx [data-act="ctx-clear"]').click();
+  await expect(page.locator('#ask-ctx')).toHaveCount(0);
+  await expect(page.locator('.chat-h .scope [data-chip="context"]')).toHaveCount(0);
+  expect(errs).toEqual([]);
+});
+
+test('project view: a line edit is saved, a sources/ file has no edit mode (T19.8)', async ({ page }) => {
+  const errs = watchErrors(page);
+  await page.goto('/?page=projects');
+  await page.locator('[data-act="p-file"][data-file="context/satzung.md"]').click();
+  await page.locator('.blk[data-act="p-edit"]').first().click();
+  const editor = page.locator('textarea.bed');
+  await editor.fill('# Satzung (Kurzfassung, geprüft)');
+  await editor.press('Enter');
+  await page.locator('textarea.bed').press('Escape');
+  await expect(page.locator('textarea.bed')).toHaveCount(0);
+  const saved = await page.evaluate(async () => {
+    const brain = await import('/brain.js');
+    const rows = await brain.request('store.read', { entity: 'project_file' });
+    return rows.find((r) => r.id === 'verein:context/satzung.md').t;
+  });
+  expect(saved.split('\n')[0]).toBe('# Satzung (Kurzfassung, geprüft)');
+  await page.locator('[data-act="p-dir"][data-dir="sources/"]').click();
+  await page.locator('[data-act="p-file"][data-file="sources/protokoll-2026-11.pdf"]').click();
+  await expect(page.locator('.pdoc')).toContainText('Immutable evidence');
+  await expect(page.locator('.blk[data-act="p-edit"]')).toHaveCount(0);
+  await expect(page.locator('[data-act="p-ctx"]')).toHaveCount(0);
   expect(errs).toEqual([]);
 });
