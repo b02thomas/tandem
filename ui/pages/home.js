@@ -14,7 +14,7 @@ J.page('home', {
     const fw = J.fit?.goals ? J.fit.weekStats() : null;
     const mealCount = J.fit ? Object.values(J.fit.meals).reduce((count, items) => count + items.length, 0) : 0;
     const nut = mealCount ? J.fit.dayTotals() : null;
-    const tgt = J.fit?.profile ? J.fit.targets() : null;
+    const tgt = J.fit?.profile && J.fit.weight() != null ? J.fit.targets() : null;
     const activeRuns = (J.lanes || []).filter((r) => ['running', 'waiting'].includes(r.status));
     const openCards = (J.cards || []).filter((c) => c.status === 'open');
     const health = J.health, hasHealth = !!(health?.sleep7?.length || health?.steps != null || health?.readiness != null);
