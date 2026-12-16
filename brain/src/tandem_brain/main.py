@@ -21,6 +21,7 @@ from tandem_brain.connectors.composio import SensesComposioClient, connector_com
 from tandem_brain.events import Hub
 from tandem_brain.folders import config_file
 from tandem_brain.harness.detection import detection_commands
+from tandem_brain.harness.fs_tools import create_tools as fs_tools
 from tandem_brain.models import Models
 from tandem_brain.models_settings import ModelSettings
 from tandem_brain.cards import Cards, create_tool as cards_tool
@@ -38,6 +39,7 @@ from tandem_brain.tools.registry import create_registry
 from tandem_brain.voice import VoiceBridge
 from tandem_brain.workspace import load as load_workspace
 from tandem_brain.workspace import migrate_folders
+from tandem_brain.workspace import agents as agents_mod
 from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates, ensure_approval_tools, sync_second_brain_projects, workspace_commands
 
 
@@ -81,6 +83,8 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
                 title = "Some folders were not renamed" if folders_failed or left_alone else "Folders renamed, some notes not updated"
                 hub.publish("notify", {"kind": "warn", "title": title, "body": ", ".join(parts) + "."})
             return outcome
+        if card.get("kind") == "scope_grant":  # §22: an agent may read one more file from now on
+            return agents_mod.grant_from_card(config.home, card)
         return resume_from_card(harness_runner, card)
 
     cards = Cards(
@@ -99,8 +103,8 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     memory = Memory(config.home, store, dream_model=resolve_dream_model)
     user_tools = user_mcp_tools(senses) if senses else ()
     mail = mail_tools(store, SensesComposioClient(store, senses), cards=cards) if senses else ()
-    functions = (*tool_registry.functions, cards_tool(cards), *memory_tools(memory), *user_tools, *mail)
     run_tokens = RunTokens()
+    functions = (*tool_registry.functions, cards_tool(cards), *memory_tools(memory), *user_tools, *mail, *fs_tools(run_tokens))
     harness_runner = harness.Harness(
         config.home,
         models=Models(config),
@@ -126,7 +130,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         agent = next((item for item in snapshot.agents if item.get("id") == requested or item.get("name") == requested), None)
         if agent is None:
             job_type = job.get("type", "researcher")
-            agent = next((item for item in snapshot.agents if item.get("type") == job_type and not item.get("error")), None)
+            agent = next((item for item in snapshot.agents if item.get("type") == job_type and not item.get("error") and item.get("archived") is not True), None)
         if agent is None:
             raise RuntimeError(f"No workspace agent matches scheduled type {job.get('type', 'researcher')}")
         task = f"Scheduled job: {job.get('title', 'Routine')}\n\n{job.get('brief', '')}".strip()
@@ -315,6 +319,8 @@ def main() -> None:
     if senses:
         commands.update(connector_commands(store, senses))
     commands.update(detection_commands(config.home, senses, hub.publish))
+    commands.update(agents_mod.agent_commands(config.home, store, senses=senses, detect=commands["harness.detect"], cards=modules.cards, harness=modules.harness))
+    modules.harness.on_state = lambda agent: hub.publish("changed", {"entity": "agent", "id": agent, "by": "agent"})
     commands.update(workspace_commands(config.home, store))
     commands["memory.note"] = lambda args: {"id": modules.memory.note(args.get("text", ""), args.get("source", ""))}
     commands.update(modules.chat.commands())

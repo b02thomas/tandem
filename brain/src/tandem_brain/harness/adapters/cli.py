@@ -172,6 +172,10 @@ class CliAdapter:
         self.run_dir, self.model, self.tool_names = Path(run_dir), model or agent.get("model"), tuple(tool_names)
         self.mcp_url, self.run_token, self.probe = mcp_url, run_token, probe
         self.tools = tuple(tools)
+        # An agent names its model as senses lists it ("claude:claude-sonnet-5-5", §18); the vendor CLIs take the
+        # bare model name. A harness folder of the user's own gets the id unchanged.
+        if isinstance(self.model, str) and ":" in self.model and self.harness.get("adapter", self.harness.get("id")) in {"claude-code", "codex", "gemini-cli"}:
+            self.model = self.model.split(":", 1)[1]
 
     def _config(self) -> dict[str, Any]:
         config = dict(self.harness)

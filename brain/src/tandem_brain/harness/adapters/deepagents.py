@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -63,7 +64,7 @@ class DeepAgentsAdapter:
         self.graph = create_deep_agent(
             model=model,
             tools=tools,
-            system_prompt=_prompt(agent),
+            system_prompt=_prompt(agent, scope),
             middleware=middleware,
             backend=self.backend,
             permissions=permissions,
@@ -121,10 +122,17 @@ def _text(content: Any) -> str:
     return str(content or "")
 
 
-def _prompt(agent: dict[str, Any]) -> str:
+def _scope_folders(scope: Any) -> list[Path]:
+    """The agent's folders in the order they are mounted at /scope/<n>/."""
+    return list(dict.fromkeys(Path(path).resolve() for path in scope.read_roots + scope.write_roots)) if scope is not None else []
+
+
+def _prompt(agent: dict[str, Any], scope: Any = None) -> str:
     instructions = agent.get("instructions", "").strip()
     name = agent.get("name", agent["id"])
-    return f"You are {name}, a Tandem workspace agent. Follow the folder instructions below. Work in /work, put deliverables in /files, and read supplied files from /inputs. Do not claim a tool action completed unless its result confirms it.\n\n{instructions}"
+    folders = "".join(f"\n- /scope/{index}/ is {folder}" for index, folder in enumerate(_scope_folders(scope)))
+    mounted = f" Your folders:{folders}\nWrite only where your scope allows (by default the project's research/); sources/ is read-only." if folders else ""
+    return f"You are {name}, a Tandem workspace agent. Follow the folder instructions below. Work in /work, put deliverables in /files, and read supplied files from /inputs.{mounted} Do not claim a tool action completed unless its result confirms it.\n\n{instructions}"
 
 
 def _backend(run_dir: Path, scope: Any) -> tuple[CompositeBackend, list[FilesystemPermission]]:
@@ -134,13 +142,20 @@ def _backend(run_dir: Path, scope: Any) -> tuple[CompositeBackend, list[Filesyst
     if scope is not None:
         rule = getattr(scope, "read_only", None) or ReadOnly({"root": str(scope.second_brain)} if getattr(scope, "second_brain", None) else None)
         write_roots = {Path(path).resolve() for path in scope.write_roots}
-        for index, root in enumerate(dict.fromkeys(Path(path).resolve() for path in scope.read_roots + scope.write_roots)):
+        for index, root in enumerate(_scope_folders(scope)):
             prefix = f"/scope/{index}/"
             routes[prefix] = _GuardedBackend(root_dir=str(root), virtual_mode=True, rule=rule)
             read_paths.append(prefix + "**")
             locked = rule.locks(root)
             if root in write_roots and not locked:
                 write_paths.append(prefix + "**")
+            elif not locked:
+                # A write root inside this folder (§18: <project>/research) is writable here too, under the same name
+                # the agent reads it by; the guarded backend still refuses sources/ below it.
+                for allowed in write_roots:
+                    rest = allowed.relative_to(root).parts if allowed.is_relative_to(root) and allowed != root else ()
+                    if rest and not rule.locks(allowed):
+                        write_paths.append(prefix + "/".join(glob.escape(part) for part in rest) + "/**")
             if locked:
                 write_paths = [path for path in write_paths if not path.startswith(prefix)]
     backend = CompositeBackend(

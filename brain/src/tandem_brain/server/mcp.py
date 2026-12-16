@@ -10,7 +10,7 @@ from mcp.server import MCPServer
 from mcp.shared.exceptions import MCPError
 
 from tandem_brain import __version__
-from tandem_brain.server.run_tokens import RunTokens
+from tandem_brain.server.run_tokens import CURRENT_TOKEN, RunTokens
 
 INVALID_PARAMS = -32602
 
@@ -35,7 +35,11 @@ def create_mcp(run_tokens: RunTokens, tools: Iterable[Callable[..., Any]]) -> MC
             name = (ctx.params or {}).get("name")
             if name not in allowed:
                 raise MCPError(INVALID_PARAMS, f"The tool {name} is not allowed in this run")
-        result = await call_next(ctx)
+        current = CURRENT_TOKEN.set(bearer(ctx.request))
+        try:
+            result = await call_next(ctx)
+        finally:
+            CURRENT_TOKEN.reset(current)
         if ctx.method == "tools/list":  # the result is already the wire dict here
             result["tools"] = [t for t in result["tools"] if t["name"] in allowed]
         return result

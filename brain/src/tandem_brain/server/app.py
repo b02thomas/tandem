@@ -91,8 +91,9 @@ def create_app(
     mcp = create_mcp(run_tokens, tool_functions or ())
     mcp_routes = mcp.streamable_http_app(streamable_http_path="/mcp").routes
     table: dict[str, Handler] = dict(commands or {})
-    table["agents.create"] = lambda args: create_agent(config.home, args)
-    table["agents.list"] = lambda _args: {"agents": load_workspace(config.home).agents}
+    # The brain's agents module registers the v2 commands (§18); these are the fallback without it.
+    table.setdefault("agents.create", lambda args: create_agent(config.home, args))
+    table.setdefault("agents.list", lambda _args: {"agents": load_workspace(config.home).agents})
     table["hello"] = lambda _args: {
         "version": __version__,
         "commands": sorted(table),
@@ -246,7 +247,7 @@ def create_app(
         try:
             return {"id": rid, "ok": True, "result": await _run(handler, args or {})}
         except CommandError as e:
-            return {"id": rid, "ok": False, "error": {"code": e.code, "message": str(e)}}
+            return {"id": rid, "ok": False, "error": {**e.data, "code": e.code, "message": str(e)}}
         except Exception as e:  # a command's bug is the caller's error reply, not a dropped connection
             log.exception("command %s failed", cmd)
             return {"id": rid, "ok": False, "error": {"code": "internal", "message": str(e)}}

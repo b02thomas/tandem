@@ -15,11 +15,11 @@ from typing import Any, Callable
 import yaml
 
 from tandem_brain.errors import CommandError
-from tandem_brain.folders import ReadOnly, below
+from tandem_brain.folders import RESEARCH, ReadOnly, below, pick
 
 FRONTMATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)(.*)\Z", re.DOTALL)
 MAX_FRONTMATTER_BYTES = 8_192
-AGENT_KEYS = {"name", "harness", "model", "type", "scope", "sandbox", "tools", "wake", "description", "draft", "color"}
+AGENT_KEYS = {"name", "harness", "model", "type", "scope", "sandbox", "tools", "wake", "description", "draft", "color", "project", "archived", "context"}
 RESERVED_AGENT_DIRS = {"templates", "_templates", "runs"}
 # Only the folder below Agents/ is the template shelf; a user folder called templates/ elsewhere stays readable.
 _SKIPPED_SCOPE_DIRS = {"_templates", "runs"}
@@ -86,19 +86,42 @@ def _harnesses(root: Path) -> list[dict[str, Any]]:
     return result
 
 
-def create_agent(root: Path, args: dict[str, Any]) -> dict[str, str]:
-    """Create a folder agent using the workspace's configured model and no file grants."""
+def context_path(project: Path, value: Any) -> tuple[str, Path]:
+    """A pinned context file (§18, T19.7) as the path relative to the project and the real file it names. Raises
+    `outside` when it is not a file inside the project, so the caller can ask for a grant instead."""
+    if not isinstance(value, str) or not value.strip() or "\0" in value:
+        raise CommandError("bad_args", "Choose a context file")
+    target = (project / Path(value.strip()).expanduser()).resolve()
+    rest = below(target, project.resolve())
+    if not rest:
+        raise CommandError("outside", "The context file is outside the project", path=str(target))
+    if not target.is_file():
+        raise CommandError("bad_args", "The context file does not exist")
+    return "/".join(rest), target
+
+
+def create_agent(
+    root: Path, args: dict[str, Any], *, models: list[dict[str, Any]] | None = None,
+    installed: tuple[bool, str] | None = None, project_dir: Path | None = None,
+) -> dict[str, str]:
+    """Create a folder agent. Without `harness` (the Phase 2 dialog) it uses the workspace's configured model and no
+    file grants. With `harness` it is an agents v2 create (§18): the caller passes the models senses serves for that
+    harness, whether its CLI is installed (and the install command) and the project's folder already resolved."""
     name, role = args.get("name"), args.get("role")
     if not isinstance(name, str) or not isinstance(role, str) or not role.strip():
         raise CommandError("bad_args", "Enter an agent name and role")
     slug = re.sub(r"[\W_]+", "-", name.casefold()).strip("-")
     if not slug or slug in RESERVED_AGENT_DIRS or len(slug.encode()) > 255:
         raise CommandError("bad_args", "Choose another agent name")
-    metadata = {"name": name.strip(), "description": role.strip(), "harness": "deepagents", "type": "organizer"}
-    color = args.get("color")
-    if isinstance(color, str) and re.fullmatch(r"#[a-fA-F0-9]{6}", color):
-        metadata["color"] = color
-    header = yaml.safe_dump(metadata, allow_unicode=True)
+    if "harness" in args:
+        metadata = _metadata_v2(Path(root), args, name, role, models, installed, project_dir)
+    else:
+        metadata = {"name": name.strip(), "description": role.strip(), "harness": "deepagents", "type": "organizer"}
+        color = args.get("color")
+        if isinstance(color, str) and re.fullmatch(r"#[a-fA-F0-9]{6}", color):
+            metadata["color"] = color
+    # v2 keeps the order §18 shows; the Phase 2 frontmatter stays sorted as before.
+    header = yaml.safe_dump(metadata, allow_unicode=True, sort_keys="harness" not in args)
     if len(header.encode()) > MAX_FRONTMATTER_BYTES:
         raise CommandError("bad_args", "Shorten the agent name or role")
     folder = root / "Agents" / slug
@@ -108,6 +131,48 @@ def create_agent(root: Path, args: dict[str, Any]) -> dict[str, str]:
         raise CommandError("already_exists", "An agent folder with that name already exists") from exc
     (folder / "AGENT.md").write_text(f"---\n{header}---\n{role.strip()}\n", encoding="utf-8")
     return {"id": slug}
+
+
+def _metadata_v2(
+    root: Path, args: dict[str, Any], name: str, role: str, models: list[dict[str, Any]] | None,
+    installed: tuple[bool, str] | None, project_dir: Path | None,
+) -> dict[str, Any]:
+    """The frontmatter §18 names, in its order. Default access (A2): read the project, write only its research/, no
+    network, no terminal; without a project no folder rights at all."""
+    harness_id = args.get("harness")
+    harness = next((h for h in _harnesses(root) if h["id"] == harness_id and not h.get("error")), None) if isinstance(harness_id, str) else None
+    if harness is None:
+        raise CommandError("unknown_harness", f"There is no harness folder {harness_id!r} under Harnesses/")
+    ok, install = installed if installed is not None else (True, "")
+    if not ok:
+        raise CommandError("harness_missing", f"{harness.get('name', harness_id)} is not installed", install=install)
+    model = args.get("model")
+    if model in (None, ""):
+        model = None
+        if (harness.get("adapter") or harness["id"]) == "deepagents":
+            raise CommandError("bad_args", "A deepagents agent needs a model")
+    elif not isinstance(model, str) or not any(item.get("id") == model for item in models or ()):
+        raise CommandError("model_unavailable", f"{model} is not a model {harness.get('name', harness_id)} can use")
+    metadata: dict[str, Any] = {"name": name.strip(), "description": role.strip(), "harness": harness_id}
+    if model:
+        metadata["model"] = model
+    metadata["type"] = "organizer"
+    color = args.get("color")
+    if isinstance(color, str) and re.fullmatch(r"#[a-fA-F0-9]{6}", color):
+        metadata["color"] = color
+    read: list[str] = []
+    write: list[str] = []
+    if args.get("project") not in (None, ""):
+        if project_dir is None:
+            raise CommandError("bad_args", "Choose a project inside the Second Brain")
+        project = project_dir.resolve()
+        metadata["project"] = args["project"]
+        if args.get("context") not in (None, "", []):
+            value = args["context"][0] if isinstance(args["context"], list) and len(args["context"]) == 1 else args["context"]
+            metadata["context"] = [context_path(project, value)[0]]
+        read, write = [str(project)], [str(pick(project, RESEARCH))]
+    metadata["scope"] = {"read": read, "write": write, "network": False, "terminal": False}
+    return metadata
 
 
 def _agents(root: Path, harnesses: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -188,6 +253,14 @@ class Scope:
         spec = agent.get("scope") or {}
         self.read_roots = self._roots(spec.get("read", []))
         self.write_roots = self._roots(spec.get("write", []))
+        # §18: no network and no terminal unless the agent's AGENT.md says so (A2).
+        self.network = spec.get("network") is True
+        self.terminal = spec.get("terminal") is True
+        # Where relative paths of the scoped file tools start: the project the agent reads.
+        self.base = (self.read_roots or self.write_roots or [None])[0]
+        context = agent.get("context") or []
+        context = [context] if isinstance(context, str) else context if isinstance(context, list) else []
+        self.context = [(self.base / item).resolve() for item in context if isinstance(item, str) and self.base is not None]
 
     def _roots(self, values: Any) -> list[Path]:
         if isinstance(values, str):
@@ -223,10 +296,18 @@ class Scope:
             # nothing, and neither does a Sources/ in a folder outside it (a code repo in the agent's write scope).
             if writing and self.read_only.locks(target):
                 raise CommandError("read_only", "sources/ is read-only")
+            if writing and self._pinned(target):
+                raise CommandError("read_only", "The agent's context file is read-only")
             if any(target.is_relative_to(allowed) for allowed in roots):
                 return target
         action = "write" if writing else "read"
         raise CommandError("scope_denied", f"Agent {action} is outside its declared scope")
+
+    def _pinned(self, target: Path) -> bool:
+        """A pinned context file is read-only (T19.7), unless it is the agent's own draft in research/."""
+        if not any(below(target, item) == () for item in self.context):
+            return False
+        return self.base is None or below(target, pick(self.base, RESEARCH)) is None
 
     def read(self, path: str | os.PathLike[str]) -> str:
         target = self._resolve(path, self.read_roots + self.write_roots)
