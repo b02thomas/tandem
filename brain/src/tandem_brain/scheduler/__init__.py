@@ -85,14 +85,23 @@ class Scheduler:
         self._arm()
         return task.id
 
-    def every(self, rule: str | int | float | timedelta, route: str) -> str:
+    def every(self, rule: str | int | float | timedelta, route: str, payload: dict[str, Any] | None = None) -> str:
         interval = _duration(rule)
         if interval < timedelta(minutes=5):
             raise CommandError("bad_schedule", "Repeating schedules must be at least five minutes apart")
-        task = _Task(uuid.uuid4().hex, self._now() + interval, route, interval)
+        task = _Task(uuid.uuid4().hex, self._now() + interval, route, interval, payload)
         self.tasks.append(task)
         self._arm()
         return task.id
+
+    def cancel(self, task_id: str) -> bool:
+        """Removes the task with this id (from at() or every()); False if there was none."""
+        found = [task for task in self.tasks if task.id == task_id]
+        for task in found:
+            self.tasks.remove(task)
+        if found:
+            self._arm()
+        return bool(found)
 
     def on(self, event: str, route: str) -> str:
         route_id = uuid.uuid4().hex

@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Protocol
 
 from tandem_brain.errors import CommandError
@@ -241,7 +241,7 @@ class WhoopConnector:
         out: list[dict[str, Any]] = []
         token = None
         for _ in range(MAX_PAGES):
-            args: dict[str, Any] = {"start": start.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"), "limit": 25}
+            args: dict[str, Any] = {"start": start.astimezone(UTC).isoformat().replace("+00:00", "Z"), "limit": 25}
             if token:
                 args["nextToken"] = token
             result = await self.client.execute(WHOOP_SLUGS[kind], account, args)
@@ -435,7 +435,7 @@ class GarminConnectClient:
             begin = None
             if isinstance(gmt, str) and isinstance(local, str):
                 try:
-                    g = datetime.fromisoformat(gmt).replace(tzinfo=timezone.utc)
+                    g = datetime.fromisoformat(gmt).replace(tzinfo=UTC)
                     offset = datetime.fromisoformat(local) - datetime.fromisoformat(gmt)
                     begin = g.astimezone(timezone(offset)).isoformat(timespec="seconds")
                 except ValueError:

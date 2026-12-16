@@ -138,5 +138,13 @@
   "OUTLOOK_CREATE_MAIL_FOLDER": {
     "version": "20261211_00",
     "mode": "write"
+  },
+  "STRAVA_LIST_ATHLETE_ACTIVITIES": {
+    "version": "20260422_01",
+    "mode": "read"
+  },
+  "STRAVA_GET_ACTIVITY": {
+    "version": "20260422_01",
+    "mode": "read"
   }
 }

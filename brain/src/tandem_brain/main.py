@@ -16,7 +16,7 @@ from typing import Any
 import uvicorn
 
 from tandem_brain import config as config_mod
-from tandem_brain import harness, logs
+from tandem_brain import harness, logs, wearables
 from tandem_brain.connectors.composio import SensesComposioClient, connector_commands
 from tandem_brain.events import Hub
 from tandem_brain.folders import config_file
@@ -81,6 +81,9 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
                 title = "Some folders were not renamed" if folders_failed or left_alone else "Folders renamed, some notes not updated"
                 hub.publish("notify", {"kind": "warn", "title": title, "body": ", ".join(parts) + "."})
             return outcome
+        if wearables.is_reconnect_card(card):
+            # The owner reconnects in Settings → Connected Apps; approving only clears the card.
+            return {"status": "acknowledged"}
         return resume_from_card(harness_runner, card)
 
     cards = Cards(
@@ -314,6 +317,10 @@ def main() -> None:
         hub.publish("notify", {"kind": "ok", "title": "Mail actions now ask first", "body": "Added to config/approvals.md: " + ", ".join(added)})
     if senses:
         commands.update(connector_commands(store, senses))
+    wearable_commands, wearable_service = wearables.wearables_commands(store, senses, modules.scheduler, modules.cards)
+    commands.update(wearable_commands)
+    modules.scheduler.routes[wearables.ROUTE] = wearable_service.route
+    wearable_service.schedule_all()
     commands.update(detection_commands(config.home, senses, hub.publish))
     commands.update(workspace_commands(config.home, store))
     commands["memory.note"] = lambda args: {"id": modules.memory.note(args.get("text", ""), args.get("source", ""))}

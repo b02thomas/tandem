@@ -1,13 +1,19 @@
 """T20.2–T20.4: WHOOP and Strava through a fake Composio client, Garmin through a fake client (no network, no real
 account; every value below is synthetic)."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from tandem_brain.connectors.wearables import (
-    STRAVA_LIST, WHOOP_SLUGS, GarminConnectClient, GarminConnector, StravaConnector, WhoopConnector, upsert_workout,
+    STRAVA_LIST,
+    WHOOP_SLUGS,
+    GarminConnectClient,
+    GarminConnector,
+    StravaConnector,
+    WhoopConnector,
+    upsert_workout,
     workout_row,
 )
 from tandem_brain.errors import CommandError
@@ -114,7 +120,7 @@ async def test_whoop_missing_morning_recovery_is_no_error_and_no_zero(store):
 
 
 def strava_activity(id: int, start: datetime, minutes: int = 45, kind: str = "Run", km: float = 8.0) -> dict[str, Any]:
-    return {"id": id, "name": "Morning Run", "sport_type": kind, "start_date": start.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+    return {"id": id, "name": "Morning Run", "sport_type": kind, "start_date": start.astimezone(UTC).isoformat().replace("+00:00", "Z"),
             "utc_offset": start.utcoffset().total_seconds(), "moving_time": minutes * 60, "elapsed_time": minutes * 60 + 30,
             "distance": km * 1000, "average_heartrate": 151.2}
 
@@ -297,3 +303,14 @@ def test_garmin_client_maps_the_documented_garminconnect_shapes():
 
 async def _inline(fn, *args):
     return fn(*args)
+
+
+def test_strava_slug_is_pinned_and_whoop_slugs_are_not_yet():
+    """Strava's list slug is on senses' allowlist with the version Composio's docs give; WHOOP's are deliberately not
+    (no WHOOP toolkit in Composio's index, 16.12.2026), so senses refuses them instead of guessing."""
+    import json
+    from pathlib import Path
+
+    pinned = json.loads((Path(__file__).resolve().parents[2] / "senses" / "composio-slugs.json").read_text())
+    assert pinned[STRAVA_LIST] == {"version": "20260422_01", "mode": "read"}
+    assert not set(WHOOP_SLUGS.values()) & set(pinned)

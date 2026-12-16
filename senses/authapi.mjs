@@ -6,7 +6,12 @@ import { HttpError } from './server.mjs';
 
 // Keys that are not an AI provider's and go to the Keychain (secrets.mjs). A data list: an id that is neither a
 // provider's key nor on it is refused, never stored somewhere by guess.
-export const SECRET_KEY_IDS = ['composio'];
+export const SECRET_KEY_IDS = ['composio', 'garmin_tokens'];
+// Of those, the ones the brain reads back (POST /keys/get, never relayed to the UI): Garmin's session tokens, which
+// the brain needs for each sync (M20). Every other key stays write-only from outside.
+export const BRAIN_READABLE_KEY_IDS = ['garmin_tokens'];
+// Keychain names take no underscore (secrets.mjs), key ids may.
+const secretName = (id) => id.replaceAll('_', '-');
 
 const need = (body, field) => {
   const v = body?.[field];
@@ -44,7 +49,7 @@ export function authRoutes({ state, oauthProviders, login, cancel, code, logout,
       try {
         if (providerKey.owns(id)) {
           if (!(await providerKey.set(id, value))) throw new HttpError(400, 'key_refused', `${id} doesn't take a key this way`);
-        } else if (SECRET_KEY_IDS.includes(id)) await secrets.set(id, value);
+        } else if (SECRET_KEY_IDS.includes(id)) await secrets.set(secretName(id), value);
         else throw unknownKey(id);
       } catch (e) {
         if (e instanceof HttpError) throw e;
@@ -55,9 +60,15 @@ export function authRoutes({ state, oauthProviders, login, cancel, code, logout,
     'POST /keys/delete': async (_req, { body }) => {
       const id = need(body, 'id');
       if (providerKey.owns(id)) await providerKey.delete(id);
-      else if (SECRET_KEY_IDS.includes(id)) await secrets.delete(id);
+      else if (SECRET_KEY_IDS.includes(id)) await secrets.delete(secretName(id));
       else throw unknownKey(id);
       return { ok: true };
+    },
+    'POST /keys/get': async (_req, { body }) => {
+      const id = need(body, 'id');
+      if (!BRAIN_READABLE_KEY_IDS.includes(id)) throw new HttpError(403, 'not_readable', `${id} can't be read back`);
+      const value = await secrets.get(secretName(id));
+      return { id, value: typeof value === 'string' && value ? value : null };
     },
     'GET /keys/list': async () => {
       const rows = [...(await providerKey.list())];
