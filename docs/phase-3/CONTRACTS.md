@@ -108,7 +108,7 @@ scope:
 
 ## §19 · Wearables (M20)
 
-**Store-Migration `005_wearables.sql`** (nur hinzufügend, STRICT, jede neue Spalte auch in `store_column`)
+**Store-Migration `006_wearables.sql`** (nur hinzufügend, STRICT, jede neue Spalte auch in `store_column`)
 
 ```sql
 CREATE TABLE "health_daily" (
@@ -224,7 +224,7 @@ Design: `Steve/design/phase-3.html`, Screens 11 (Updates) und 12 (Karten-Katalog
 
 **Speicher: die bestehende Entität `notification` wird erweitert, keine neue Tabelle.**
 - `notification` (`001_init.sql:67`) hat schon `kind, title, body, time, go, thread, read` und speist die Glocke (`ui/core.js:422`, `J.notify`). Eine zweite Tabelle für fast dieselben Felder würde zwei Quellen für „was ist passiert“ erzeugen.
-- Migration `006_updates.sql` (nur hinzufügend, STRICT, jede Spalte auch in `store_column`):
+- Migration `007_updates.sql` (nur hinzufügend, STRICT, jede Spalte auch in `store_column`):
   - `area TEXT` (`fitness|health|finance|agents|system`, NULL = alte Benachrichtigung ohne Bereich);
   - `action TEXT CHECK (json_valid("action"))`: `{label, kind:"card"|"go", card_kind?, payload?, go?}`;
   - `created_at TEXT` (ISO-Zeit; `time` bleibt für die Anzeige HH:MM).
@@ -276,6 +276,9 @@ Owner-Entscheidung 15.12.2026: vollständig in Phase 3. Design: `Steve/design/st
   - bestehende Zeilen: `category = 'mail'` bei `tk = 'mail'`, sonst `system`; `model` NULL heißt „Standard wie vor Phase 3“;
 - `automation_suggestion`: `project TEXT`, `category TEXT`;
 - `card`: `project TEXT` (§22).
+
+**Migration `005_automation_run_link.sql`** (nur hinzufügend, STRICT, jede Spalte auch in `store_column`):
+- `automation_run`: `automation TEXT` (Automation-ID), `run TEXT` (Harness-Run-ID für wartende Läufe nach Neustart oder Umbenennung).
 
 **Felder**
 - `category ∈ mail | fitness | health | finance | projects | system`. Standard aus dem Trigger, vom Nutzer änderbar.

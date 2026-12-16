@@ -9,21 +9,21 @@ Branch: `feat/m18-automations` · Contracts: §23 · Design: `Steve/design/stage
 
 ## Tickets
 
-- [ ] **T18.1 Karte „Your automations“ reparieren**
+- [x] **T18.1 Karte „Your automations“ reparieren**
   - Do: Das Padding bleibt an `.auto`-Zeilen, aber die Karte bekommt unten Abstand. Bei `J.auto.list.length === 0` erscheint ein Leerzustand mit Icon, „Noch keine Automation“, einem Satz („Lege eine an oder nimm einen Vorschlag von Tandem an.“) und dem Button `+ Automation` (`data-dlg="automation"`).
   - Done when: Playwright bei leerem Store: Die Überschrift ist voll sichtbar (die Bounding-Box der `h3` liegt innerhalb der Karte, mit mindestens 12 px unterem Abstand), und der Button öffnet den Dialog.
 
-- [ ] **T18.2 Run-Log und Vorschläge leer**
+- [x] **T18.2 Run-Log und Vorschläge leer**
   - Do:
     - Run-Log ohne Läufe: Statt der Tabelle steht eine Zeile „Noch keine Läufe – jeder Lauf erscheint hier mit Ergebnis und Dauer.“
     - Vorschläge leer: Der bestehende Text bleibt, aber der Abstand wird an die Karten darunter angeglichen.
   - Done when: Screenshot `docs/phase-3/shots/automations-empty.png`; `design-beweis`-Probe (Kontrast in Ruhe, Hover und Fokus des Buttons, Zielgröße ≥ 24 px) ohne Befund.
 
-- [ ] **T18.3 Gleiche Prüfung für alle Seiten**
+- [x] **T18.3 Gleiche Prüfung für alle Seiten**
   - Do: Ein Playwright-Spec rendert jede Seite (`ui/pages/*.js`) mit leerem Store und prüft, dass kein `.card` eine `h3` abschneidet (gleiche Bounding-Box-Regel). Gefundene Stellen werden im selben Meilenstein repariert.
   - Done when: Der Spec ist grün und Teil von `ui npm test`.
 
-- [ ] **T18.4 Store-Migration `004_automations_v2.sql` (MIGRATION GATE)**
+- [x] **T18.4 Store-Migration `004_automations_v2.sql` (MIGRATION GATE)** + `005_automation_run_link.sql`
   - Do: nur hinzufügend, STRICT, jede Spalte auch in `store_column`:
     - `automation.project TEXT` (Projekt-ID, NULL = kein Ordner);
     - `automation.category TEXT` (`mail|fitness|health|finance|projects|system`, Standard aus dem Trigger, änderbar);
@@ -33,7 +33,7 @@ Branch: `feat/m18-automations` · Contracts: §23 · Design: `Steve/design/stage
     - Bestehende Zeilen: `category` aus `tk` ableiten, `project` NULL, `model` = bisheriger Standard. `ap` (Freigabestufe) bleibt.
   - Done when: pytest: Migration auf einer Kopie mit Phase-2-Daten läuft durch, ist idempotent, und alte Automationen behalten `on`, `ap`, `last`.
 
-- [ ] **T18.5 Brain: Automations v2 nach §23**
+- [x] **T18.5 Brain: Automations v2 nach §23**
   - Do:
     - `create_automation` (`tools/registry.py:196`) und der Dialog nehmen `project`, `category`, `model` an; `model` wird gegen `models.list` geprüft (`model_unavailable`).
     - Der Ordner ist der Sandbox-Scope: Ein Lauf liest das Projekt und schreibt nur nach `<Projekt>/research/`. `box` wird aus `project` abgeleitet statt frei gewählt; `sources/` bleibt immer `deny`.
@@ -42,7 +42,7 @@ Branch: `feat/m18-automations` · Contracts: §23 · Design: `Steve/design/stage
     - `automation_suggestion.accept {id, project?}`: übernimmt den Vorschlag mit dem gewählten Ordner; `dismiss` merkt sich das Muster.
   - Done when: pytest: Lauf mit Projekt schreibt nach `research/`, Schreiben nach `context/` und `sources/` abgelehnt; gespeichertes Modell kommt im Executor an; fehlendes Modell → sichtbarer Fehler; Accept mit anderem Ordner speichert diesen Ordner.
 
-- [ ] **T18.6 UI: Automations-Seite wie im Design**
+- [x] **T18.6 UI: Automations-Seite wie im Design**
   - Do: `ui/pages/automations.js` nach `stage-mode.html#auto`:
     - Kategorie-Tabs mit Anzahl; Ordner-Filter („Alle Ordner“, „Ohne Ordner“, Projekte); Suche.
     - „Suggested by Tandem“: Karten mit Beleg-Chips, When → then, Select „Runs in folder“, Accept · Dismiss.

@@ -45,3 +45,10 @@ Ein Eintrag je erledigtem oder blockiertem Ticket: Datum · Ticket · Ergebnis �
 - Battery: senses 0 · brain 0 (339 passed) · ui 0 · desktop 0 (43 passed) · build 0 (`battery-m17.txt`).
 - BLOCKED: Owner — die echte Migration von `~/Tandem` und `~/Desktop/Benedikt OS` startet nur der Owner per Klick auf die Karte „Rename folders without the underscore“.
 - BLOCKED: Owner-Entscheidung — die CLI-Harnesses (Claude Code, Codex) schreiben über ihr eigenes Dateisystem-Werkzeug; der `sources/`-Schutz greift dort erst mit der Scope-Erzwingung T19.3 (in M18 vorgezogen).
+
+## 2026-12-16 · M18 Automations v2 (Branch `feat/m18-automations-v2`)
+
+- Umgesetzt: T18.1–T18.6 und T19.3 (Scope-Erzwingung, vorgezogen). Kategorien, Ordner und Modell je Automation (`004_automations_v2.sql`), Lauf-Log mit Verweis auf Automation und Harness-Lauf (`005_automation_run_link.sql`). Ein Lauf ohne Ordner bekommt einen leeren Scope, mit Ordner liest er das Projekt und schreibt nur nach `research/`. Zeitpläne nehmen nur `HH:MM`, `every day HH:MM`, `<Wochentag> HH:MM` und `every N min|h` an; alles andere wird abgelehnt statt als täglicher Lauf geraten. Ein Lauf auf einmal je Automation, ein zweiter fälliger Lauf wird als `skipped` protokolliert.
+- Kalt-Review: 3 Runden. Runde 3: Änderungen über `store.apply` planen sofort neu (`Automations.on_store_change`, Regressionstest), Migrationsnummern in den Docs folgen der Ausführungsreihenfolge (005 Run-Link, 006 Wearables, 007 Updates).
+- Battery: senses 0 · brain 0 (402 passed) · ui 0 (17 passed) · desktop 0 (43 passed) · build 0.
+- Screenshots: `docs/phase-3/shots/automations.png`, `automations-empty.png`.
