@@ -42,7 +42,7 @@ def test_migrations_run_on_an_empty_database(store):
     assert store.version == LATEST
     tables = {r[0] for r in store.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"thread", "card", "agent", "run", "outcome", "memory_index", "setting", "store_column", "search"} <= tables
-    assert len(store.columns) == 29  # the 27 entities the UI reads, plus outcome and memory_index
+    assert len(store.columns) == 31  # the 29 entities the UI reads (M20: health_daily, wearable_source), plus outcome and memory_index
 
 
 def test_migrations_run_on_a_database_at_the_previous_version(tmp_path):

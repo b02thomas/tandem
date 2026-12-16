@@ -5,6 +5,16 @@
 const T = (o) => ({ unread: true, ...o, score: o.why.reduce((a, [, w]) => a + w, 0) });
 const E = (o) => ({ att: 0, src: 'gcal', hopTo: [], wk: 0, ...o });
 const W = (o) => ({ done: false, ...o });
+// Wearable rows (M20, CONTRACTS §19) are dated relative to today, so Health and Fitness always show the current week.
+const ISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const AGO = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return ISO(d); };
+const MON = (n) => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + n); return ISO(d); };
+// One night of a file import: [nights ago, sleep, deep, REM, awake (min), bedtime, wake time, HRV, resting HR, steps].
+const HD = ([n, sleep, deep, rem, awake, bed, wake, hrv, rhr, steps]) => ({
+  id: `import:${AGO(n)}`, date: AGO(n), source: 'import', sleep_min: sleep, deep_min: deep, rem_min: rem,
+  light_min: sleep - deep - rem, awake_min: awake, bed_at: `${AGO(n + (bed < '12' ? 0 : 1))}T${bed}:00+01:00`,
+  wake_at: `${AGO(n)}T${wake}:00+01:00`, hrv_ms: hrv, rhr_bpm: rhr, steps, synced_at: `${AGO(0)}T06:55:00+01:00`,
+});
 
 // Project folders (entity `project_file`): one row per folder (path ends in /) or file, path relative to the project.
 const PROJECTS = [
@@ -154,7 +164,7 @@ export const DATA = {
   ],
   workout: [
     W({ id: 'w1', day: 0, sport: 'strength', title: 'Upper Strength', dur: 52, done: true, ex: [['Bench Press', 4, 8, 80, 8, 77.5], ['Pull-ups', 4, 10, 0, 8, 0], ['Overhead Press', 3, 8, 50, 7, 47.5], ['Barbell Row', 3, 10, 70, 7, 70]] }),
-    W({ id: 'w2', day: 1, sport: 'run', title: 'Zone 2 Run', dur: 49, done: true, km: 8.2, hr: 142, zone: 2 }),
+    W({ id: 'w2', day: 1, sport: 'run', title: 'Zone 2 Run', dur: 49, done: true, km: 8.2, hr: 142, zone: 2, date: MON(1), source: 'strava', external_id: '13021998', start_at: `${MON(1)}T07:12:00+01:00` }),
     W({ id: 'w3', day: 2, sport: 'mobility', title: 'Mobility & Core', dur: 25, done: true }),
     W({ id: 'w4', day: 3, sport: 'strength', title: 'Lower Strength', dur: 50, ex: [['Back Squat', 5, 5, 100, 0, 97.5], ['Romanian Deadlift', 3, 8, 90, 0, 90], ['Bulgarian Split Squat', 3, 10, 24, 0, 22], ['Calf Raise', 3, 15, 60, 0, 60]] }),
     W({ id: 'w5', day: 4, sport: 'cycling', title: 'Indoor Cycling', dur: 45, km: 22 }),
@@ -274,6 +284,16 @@ export const DATA = {
     { id: 'gcal', access: 'actions', accts: [{ n: 'Work', d: 'Google Calendar', on: true }] },
     { id: 'acal', access: 'actions', accts: [{ n: 'iCloud', d: 'Uni + family', on: true }] },
     { id: 'health', access: 'read', accts: [{ n: 'Apple Watch', d: 'HealthKit', on: true }] },
+  ],
+  // M20: the last seven nights from a file import (oldest first) and one connected Strava account.
+  health_daily: [
+    [6, 426, 88, 104, 21, '23:41', '07:08', 61, 53, 9120], [5, 384, 70, 92, 26, '00:36', '07:00', 55, 55, 6480],
+    [4, 492, 112, 126, 14, '23:08', '07:34', 70, 50, 11240], [3, 474, 98, 118, 17, '23:24', '07:35', 66, 51, 7810],
+    [2, 372, 66, 84, 30, '23:02', '06:44', 52, 56, 12650], [1, 438, 94, 108, 19, '23:12', '06:49', 64, 52, 8930],
+    [0, 462, 101, 120, 18, '23:18', '07:18', 68, 51, 8412],
+  ].map(HD),
+  wearable_source: [
+    { id: 'strava:ca_strava_demo', kind: 'strava', label: 'Strava', interval_min: 60, last_sync: `${AGO(0)}T06:55:00+01:00`, watermark: `${MON(1)}T07:12:00+01:00`, on: true },
   ],
 };
 
