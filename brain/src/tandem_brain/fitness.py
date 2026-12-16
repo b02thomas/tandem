@@ -202,8 +202,15 @@ class Fitness:
             return self._calendar(card)
         return None
 
-    def _week(self) -> list[date]:
+    def _week(self, start: Any = None) -> list[date]:
+        """This week, or a later week whose Monday the card names (`fields.week`, from the Sunday review §22)."""
         monday = self.today() - timedelta(days=self.today().weekday())
+        try:
+            given = date.fromisoformat(start) if isinstance(start, str) else None
+        except ValueError:
+            given = None
+        if given and given.weekday() == 0 and given > monday:
+            monday = given
         return [monday + timedelta(days=i) for i in range(7)]
 
     def _accept(self, card: dict[str, Any]) -> dict[str, Any]:
@@ -211,7 +218,7 @@ class Fitness:
             plan = validate_plan(card.get("fields") or {})
         except ValueError as error:
             raise CommandError("bad_card", f"The week plan is not valid: {error}") from None
-        week = self._week()
+        week = self._week((card.get("fields") or {}).get("week"))
         self.store.apply({"entity": "workout_template", "op": "insert", "data": {
             "id": "tpl_" + uuid.uuid4().hex[:10], "name": "Week plan",
             "d": " · ".join(f"{('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[e['day']]} {e['title']}" for e in plan),

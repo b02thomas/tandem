@@ -63,3 +63,13 @@ def weekly_goals(goal: str, sports: list[str], days: list[int], minutes: int, le
         "vol": vol if "strength" in chosen else 0,
         "protein": macro_targets(calories=calories, weight_kg=weight_kg)["protein_g"],
     }
+
+
+def goals_reached(stats: dict[str, Any], goals: dict[str, Any] | None) -> list[str]:
+    """Which weekly goals the week's completed workouts meet (§22 `goal_reached`): sessions, minutes, km. A goal of
+    0 counts as not set."""
+    if not goals:
+        return []
+    pairs = (("sessions", stats.get("sessions", 0)), ("min", stats.get("total_min", 0)), ("km", stats.get("total_km", 0)))
+    return [name for name, done in pairs if (goals.get(name) or 0) > 0 and done >= goals[name]]
+

@@ -63,6 +63,7 @@ class Wearables:
         self.garmin = garmin
         self.scheduler = scheduler
         self.cards = cards
+        self.updates: Any = None  # §22 producers (main sets it): day_synced, recovery, sync_failed
         self.poll_every = poll_every
         self.poll_for = poll_for
         self.clock = clock or (lambda: datetime.now().astimezone())
@@ -253,6 +254,8 @@ class Wearables:
             self._set_failures(source["id"], failures)
             if failures == FAILURES_TO_CARD:
                 self._reconnect_card(source, message)
+                if self.updates is not None:
+                    self.updates.sync_failed(source, message)
             return message
         if not self.store.read({"entity": "wearable_source", "id": source["id"]}):
             return None  # disconnected meanwhile; the synced rows stay, like after any sync
@@ -260,6 +263,11 @@ class Wearables:
             "last_sync": now.isoformat(timespec="seconds"), "watermark": result.watermark, "error": None,
         }}, by="agent")
         self._set_failures(source["id"], 0)
+        if self.updates is not None:
+            try:
+                self.updates.synced(source)
+            except Exception:  # an update is information; it never fails the sync that produced it
+                log.exception("updates after %s sync failed", source["id"])
         if result.changed or not scheduled:
             self._log(now, source, "ok", started, f"{result.days} days · {result.workouts} workouts")
         return None
