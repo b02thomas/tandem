@@ -6,6 +6,7 @@ import { modelsHandlers } from './fake-models.js';
 import { automationHandlers } from './fake-automations.js';
 import { wearablesHandlers } from './fake-wearables.js';
 import { fitnessHandlers } from './fake-fitness.js';
+import { updatesHandlers } from './fake-updates.js';
 
 const SETTINGS_KEY = 'tandem_fake_settings';
 const clone = (v) => (v === undefined ? v : structuredClone(v));
@@ -300,6 +301,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       defaultModel: async () => { const chat = (await handlers['models.roles']())?.chat; return (await handlers['models.list']()).includes(chat) ? chat : null; } }),
     ...wearablesHandlers({ table, insert, changed, fail, uid }),
     ...fitness.handlers,
+    ...updatesHandlers({ table, insert: (...a) => insert(...a), changed, fail }),
   };
 
   const pending = new Map(); // card id -> undo timer

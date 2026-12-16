@@ -226,7 +226,9 @@ J.watchRuns = () => {
   on('notify', (n) => J.banner(n));
   let shown = '';
   watch((entity) => {
-    if (entity !== 'run') { if (entity === 'notification') renderTop(); else J.refresh(); return; }
+    // A bell entry redraws only the top bar; updates (§22) also count in the sidebar, on Updates and on Mission Control.
+    if (entity === 'notification') { renderTop(); if (['updates', 'home'].includes(J.S.page)) J.refresh(); else renderSide(); return; }
+    if (entity !== 'run') { J.refresh(); return; }
     // Progress ticks move the bars in place; the pane is redrawn only when a run starts or ends.
     const now = J.lanes.map((l) => l.id + l.status).join();
     if (now !== shown) { shown = now; renderRight(); if (J.S.page === 'chat') J.renderStage(true); return; }
@@ -280,6 +282,7 @@ function renderSide() {
   let h = `<div class="side-h"><button class="ws" data-act="ws-menu" title="Workspace menu"><span class="ws-t">${esc(prof.workspaceInitial || 'T')}</span>${esc(prof.workspaceTitle || 'Tandem')} ${J.ic('chevd', 13)}</button><button class="ib sm" data-act="palette" title="Search (⌘K)">${J.ic('search', 14)}</button></div><div class="side-b">`;
   h += it('home', 'Mission Control', 'home', badge('home'));
   h += it('ready', 'Prepared for you', 'sparkles', badge('ready'));
+  h += it('updates', 'Updates', 'bell', badge('updates')); // §22: part of the work list, so not in NAV_CATS
   h += `<div class="sec"><span class="lbl">Agents</span><button class="ib sm" data-dlg="agent" ${J.canCreateAgents ? '' : 'disabled'} title="${J.canCreateAgents ? 'New agent' : 'Agent files are managed under Agents/ until M8'}">${J.ic('plus', 14)}</button></div>`;
   const order = (a) => (a.pinned ? 0 : a.status === 'running' ? 1 : 2);
   h += [...J.agents].sort((a, b) => order(a) - order(b) || (a.pinned || b.pinned ? 0 : a.name.localeCompare(b.name))).map((a) => J.agentRow(a, pg === 'chat' && S.agent === a.id)).join('');

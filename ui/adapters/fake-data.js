@@ -79,6 +79,14 @@ export const DATA = {
   { id: 'n1', kind: 'priority', title: 'Priority · Verein', body: 'Markus Weber: Frage zum Mitgliedsbeitrag 2027. Draft ready.', time: '08:41', go: 'inbox', thread: 't1' },
   { id: 'n2', kind: 'renewal', title: 'Renewal in 3 days', body: 'Claude Pro renews Dec 12 · 18,00 €', time: '09:00', go: 'finance', read: false },
   { id: 'n3', kind: 'guardrail', title: 'Recovery guardrail', body: 'Readiness 84%. No change needed for Thursday’s Lower Strength.', time: '07:05', go: 'health', read: true },
+  // §22 updates: notification rows with an area and an optional follow-up (`action`).
+  { id: 'upd_recovery', kind: 'recovery', area: 'health', title: 'Readiness 41 %', body: 'Under your threshold. A lighter session is ready to prepare.', time: '07:02', go: 'health', read: false, created_at: '2026-12-09T07:02:00+01:00',
+    action: { label: 'Make today lighter', kind: 'card', card_kind: 'plan_adjust', payload: { title: 'Lighter session today?', agent: 'fitness-coach', cta: 'Make it lighter', tool: 'fitness.adjust', why: 'Readiness is 41 %, under your 50 % threshold.', fields: { workout: 'w4', from: 'Lower Strength · 50 min', to: 'Easy strength · 25 min', dur: 25, reason: 'Readiness 41 %' } } } },
+  { id: 'upd_syncfail', kind: 'sync_failed', area: 'system', title: 'WHOOP stopped syncing', body: 'The last syncs failed: 401 unauthorized', time: '06:30', go: 'apps', read: false, created_at: '2026-12-09T06:30:00+01:00', action: { label: 'Reconnect', kind: 'go', go: 'apps' } },
+  { id: 'upd_run', kind: 'run_done', area: 'agents', title: 'Research Scout finished', body: '3 sources summarised in research/', time: '08:10', go: 'chat', read: false, created_at: '2026-12-09T08:10:00+01:00', action: { label: 'Open chat', kind: 'go', go: 'chat' } },
+  { id: 'upd_renew', kind: 'renewal', area: 'finance', title: 'Claude Pro renews 12 Dec', body: '18 € · monthly', time: '09:00', go: 'finance', read: false, created_at: '2026-12-09T09:00:00+01:00',
+    action: { label: 'Remind me to cancel', kind: 'card', card_kind: 'shift', payload: { title: 'Reminder: cancel Claude Pro?', cta: 'Add reminder', tool: 'updates.reminder', why: 'Claude Pro renews on 2026-12-12. A calendar reminder the day before.', fields: { events: [{ date: '2026-12-11', title: 'Cancel Claude Pro?', dur: 15 }] } } } },
+  { id: 'upd_goal', kind: 'goal_reached', area: 'fitness', title: 'Weekly goal reached', body: '4 sessions this week.', time: '18:40', go: 'fitness', read: true, created_at: '2026-12-08T18:40:00+01:00' },
 ],
   triage_rule: [
     { id: 'r1', kw: 'Beitrag', where: 'subject or body', w: 40, route: 'Verein' },

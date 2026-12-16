@@ -95,6 +95,7 @@ function cardHtml(c, cls = '') {
 
 /* ---------- page ---------- */
 J.page('ready', {
+  onGo: (o) => { if (!o.card) return; R.filter = 'all'; const i = live().findIndex((c) => c.id === o.card); if (i >= 0) R.i = i; }, // §22: open a card an update prepared
   title: 'Prepared for you', icon: 'sparkles',
   sub: () => `${J.cards.filter((c) => c.status === 'open').length} ready · Tandem prepared these, nothing leaves the Mac until you press the button`,
   badge: () => { const n = J.cards.filter((c) => c.status === 'open').length; return n ? { v: n, hot: true } : null; },

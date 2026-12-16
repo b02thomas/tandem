@@ -14,6 +14,7 @@ import './pages/automations.js';
 import './pages/apps.js';
 import './pages/settings.js';
 import './pages/ready.js';
+import './pages/updates.js';
 import './pages/models.js';
 import './motion/index.js';
 

@@ -21,6 +21,7 @@ J.page('home', {
     const reviewInvoices = (J.fin?.invoices || []).filter((i) => i.status === 'review');
     const subs = J.fin ? J.fin.subsSoon() : [];
     const sug = J.auto ? J.auto.sugg.filter((s) => !s.gone) : [];
+    const top = J.topUpdates ? J.topUpdates() : []; // §22: the three most important unread updates
     return `
     <div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:14px">
       ${J.avatar(J.agents[0], 46)}
@@ -28,6 +29,7 @@ J.page('home', {
       <div class="small sub">${openCards.length} prepared actions · ${pri.length} priority messages · ${activeRuns.length} active runs</div></div>
       <button class="btn" data-go="ready">${ic('sparkles', 14)}Review ${openCards.length} prepared</button><button class="btn a" data-go="chat" data-agent="${esc(J.agents.find((a) => a.pinned)?.id || J.agents[0]?.id || '')}">${ic('chat', 14)}Talk it through</button>
     </div>
+    ${top.length ? `<div class="card" data-top-updates style="margin-bottom:14px"><div class="card-h"><h3>${ic('bell', 15)}Top updates</h3><button class="btn xs" data-go="updates">All updates ${ic('arrow', 11)}</button></div><div class="col" style="gap:6px">${top.map((n) => J.updateRow(n, true)).join('')}</div></div>` : ''}
     <div class="grid g3">
       <div class="card span2"><div class="card-h"><h3>${ic('calendar', 15)}Today</h3><button class="btn xs" data-go="calendar">Week view ${ic('arrow', 11)}</button></div>
         <div class="col" style="gap:6px">${evs.map((e) => `<div class="row" style="padding:8px 10px;border-radius:9px;background:var(--surface);box-shadow:0 0 0 1px var(--line)">
