@@ -18,7 +18,7 @@ Branch: `feat/m20-wearables` · Contracts: §19 · Entscheidungen: E1, E3, A4.
 
 ## Tickets
 
-- [x] **T20.1 Store-Migration `005_wearables.sql` (MIGRATION GATE)**
+- [x] **T20.1 Store-Migration `006_wearables.sql` (MIGRATION GATE)** *(16.12.: von 005 auf 006 umbenannt, M18 braucht 005)*
   - Do: Migration nach §19 in `brain/src/tandem_brain/store/migrations/`, mit Einträgen in `store_column` für alle neuen Tabellen und Spalten. `workout.date` für bestehende Zeilen aus `day` und der laufenden Woche ableiten (einmaliger, begrenzter Backfill, Zeilenzahl im Gate nennen). Fake-Daten in `ui/adapters/fake-data.js` und `store/seed.py` ergänzen.
   - Done when: Schema-Vollbild-Block mit `VERDICT: APPROVED`; pytest prüft:
     - frische Migration;

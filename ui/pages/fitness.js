@@ -6,7 +6,7 @@ import { DAYS } from './week.js';
 const { ic, esc, $ } = J;
 
 // The real current ISO week (M20): its Monday–Sunday dates, today's index, its number and the next one. Workouts carry
-// their date since migration 005; a workout from another week is not part of this week's plan or goals.
+// their date since migration 006; a workout from another week is not part of this week's plan or goals.
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dm = (d) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 function isoWeek(monday) {

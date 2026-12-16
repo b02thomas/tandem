@@ -108,7 +108,7 @@ scope:
 
 ## §19 · Wearables (M20)
 
-**Store-Migration `005_wearables.sql`** (nur hinzufügend, STRICT, jede neue Spalte auch in `store_column`)
+**Store-Migration `006_wearables.sql`** (umbenannt von `005_wearables.sql` am 16.12., weil M18 `005_automation_run_link.sql` davor braucht; nur hinzufügend, STRICT, jede neue Spalte auch in `store_column`)
 
 ```sql
 CREATE TABLE "health_daily" (

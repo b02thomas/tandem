@@ -1,4 +1,4 @@
-"""T20.1 Migration 005_wearables: health_daily, wearable_source and the workout columns (CONTRACTS §19)."""
+"""T20.1 Migration 006_wearables: health_daily, wearable_source and the workout columns (CONTRACTS §19)."""
 
 import shutil
 import sqlite3
