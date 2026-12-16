@@ -1,6 +1,6 @@
 // Projects / Second Brain: real project folders (entities `project`, `project_file`, `recent_file`).
 import { J } from '../core.js';
-import { apply, read } from '../brain.js';
+import { apply, read, refresh, request } from '../brain.js';
 
 const { ic, esc } = J;
 
@@ -29,6 +29,8 @@ J.projects = {
   mono: (p, i, s = 22) => { const c = COLORS[i % COLORS.length]; return `<span style="width:${s}px;height:${s}px;border-radius:${Math.round(s * .28)}px;display:inline-flex;align-items:center;justify-content:center;font-size:${Math.round(s * .42)}px;font-weight:700;background:${c[0]}40;color:${c[1]};flex-shrink:0">${esc(p.mono)}</span>`; },
   addRaw(name) { const path = `sources/2026-12/${name}`; if (!read('project_file').some((x) => x.id === `fin:${path}`)) return addFile('fin', path, { k: 'pdf', lock: true, t: 'Filed by Tandem after your approval.' }); },
 };
+// The project's agent (§18): a spawned agent whose project is this one, else the name the project row carries.
+const projectAgent = (p) => J.agents.find((a) => a.project === p.id) || (p.agent ? J.agents.find((a) => a.name === p.agent) : null);
 const EXT = { md: 'MD', skill: 'SKILL', code: 'CODE', pdf: 'PDF' };
 const LOCK = `<span style="color:var(--amber)">${ic('lock', 11)}</span>`;
 function treeHtml(items, pre) {
@@ -60,7 +62,7 @@ J.page('projects', {
     if (o.file) { if (o.line != null) PS.hl = { file: o.file, line: +o.line, scrolled: false, tag: (J.recent.find((r) => r.p === PS.proj && r.file === o.file) || {}).why }; PS.file = o.file; PS.view = 'file'; const parts = o.file.split('/'); let acc = ''; parts.slice(0, -1).forEach((x) => { acc += x + '/'; PS.open[acc] = true; }); }
     else if (proj() && !find(tree(), PS.file)) { PS.file = firstFile(tree()); }
   },
-  actions: () => !proj() ? `<button class="btn sm p" data-dlg="project">${ic('plus', 13)}New project</button>` : `<div class="seg sm"><button class="${PS.view === 'file' ? 'on' : ''}" data-act="p-view" data-v="file">${ic('doc', 12)}Note</button><button class="${PS.view === 'graph' ? 'on' : ''}" data-act="p-view" data-v="graph">${ic('share', 12)}Graph</button></div><button class="btn sm" data-dlg="agent">${ic('bot', 13)}Spawn agent</button><button class="btn sm p" data-dlg="note">${ic('plus', 13)}New</button>`,
+  actions: () => !proj() ? `<button class="btn sm p" data-dlg="project">${ic('plus', 13)}New project</button>` : `<div class="seg sm"><button class="${PS.view === 'file' ? 'on' : ''}" data-act="p-view" data-v="file">${ic('doc', 12)}Note</button><button class="${PS.view === 'graph' ? 'on' : ''}" data-act="p-view" data-v="graph">${ic('share', 12)}Graph</button></div><button class="btn sm" data-dlg="agent" data-project="${esc(PS.proj)}">${ic('bot', 13)}Spawn agent</button><button class="btn sm p" data-dlg="note">${ic('plus', 13)}New</button>`,
   askPh: 'Ask about this folder… e.g. “what’s still open for the Vereinsfest?”',
   render() {
     if (!proj()) {
@@ -71,7 +73,7 @@ J.page('projects', {
     const f = find(items, PS.file), parts = (PS.file || '').split('/').filter(Boolean), i = PL().findIndex((p) => p.id === PS.proj);
     J.setCtx({ activeView: 'projects', selection: { type: 'file', project: proj().name, path: PS.file, label: PS.file } });
     return `<div class="ptree"><div class="ptree-h"><span class="row" style="gap:9px">${J.projects.mono(proj(), i, 22)}<b style="font-size:13.5px">${esc(proj().name)}</b></span><span class="row" style="gap:2px"><button class="ib sm" data-dlg="folder" title="New folder">${ic('folder', 14)}</button><button class="ib sm" data-dlg="note" title="New note, skill or code file">${ic('plus', 14)}</button></span></div><div class="ptree-b" data-keep="pt">${treeHtml(tree(), '')}</div></div>
-      <div class="pdoc"><div class="pdoc-h"><div class="crumb"><span>${esc(proj().name)}</span>${parts.map((x, k) => `<span class="muted">/</span>${k === parts.length - 1 ? `<b>${esc(x)}</b>` : `<span>${esc(x)}</span>`}`).join('')}</div><span class="pill ${f?.lock ? 'y' : 'g'}">${f?.lock ? `${ic('lock', 10)}Read-only` : `<span class="dot g"></span>Synced to disk`}</span></div>
+      <div class="pdoc"><div class="pdoc-h"><div class="crumb"><span>${esc(proj().name)}</span>${parts.map((x, k) => `<span class="muted">/</span>${k === parts.length - 1 ? `<b>${esc(x)}</b>` : `<span>${esc(x)}</span>`}`).join('')}</div><span class="row" style="gap:6px">${f && f.k === 'md' && !f.lock ? `<button class="btn xs" data-act="p-ctx" title="Pin this file as the context a project agent reads first in every run">${ic('pin', 11)}Use as agent context</button>` : ''}<span class="pill ${f?.lock ? 'y' : 'g'}">${f?.lock ? `${ic('lock', 10)}Read-only` : `<span class="dot g"></span>Synced to disk`}</span></span></div>
       <div class="pane" data-keep="pp">${PS.view === 'graph' ? graphSvg() : docPane(f)}</div></div>`;
   },
   after(st) {
@@ -89,7 +91,7 @@ J.page('projects', {
     ta.addEventListener('blur', () => { if (PS.edit === +ta.dataset.i) { commit(); PS.edit = -1; save().then(() => J.renderStage(true)); } });
   },
   context: () => { const p = proj(); if (!p) return ''; return `<div class="card"><div class="card-h" style="margin-bottom:6px"><span class="lbl">Triage keywords</span><button class="btn xs" data-dlg="kw">${ic('plus', 10)}Add</button></div><div class="chips">${p.kw.map((k) => `<span class="chip">${esc(k)}</span>`).join('')}</div><div class="tiny muted" style="margin-top:7px;line-height:1.5">Scanned by code before any AI. A match routes the message here and drafts use this folder only.</div></div>
-    <div class="card"><div class="lbl" style="margin-bottom:6px">Project agent</div>${p.agent ? `<div class="row">${J.avatar(J.agents.find((a) => a.name === p.agent) || J.agents[0], 22)}<b style="font-size:12.5px" class="sp">${esc(p.agent)}</b><span class="pill g">sandboxed</span></div><div class="tiny muted" style="margin-top:6px;line-height:1.5">Reads this folder, writes only to <span class="mono">research/</span>. Network: default deny.</div>` : `<button class="btn sm a" data-dlg="agent" style="width:100%">${ic('bot', 13)}Spawn project agent</button>`}</div>
+    <div class="card"><div class="lbl" style="margin-bottom:6px">Project agent</div>${projectAgent(p) ? `<div class="row">${J.avatar(projectAgent(p), 22)}<b style="font-size:12.5px" class="sp">${esc(projectAgent(p).name)}</b><span class="pill g">sandboxed</span></div><div class="tiny muted" style="margin-top:6px;line-height:1.5">Reads this folder, writes only to <span class="mono">research/</span>. Network: default deny.</div>` : `<button class="btn sm a" data-dlg="agent" data-project="${esc(p.id)}" style="width:100%">${ic('bot', 13)}Spawn project agent</button>`}</div>
     ${p.id === 'verein' ? `<div class="card"><div class="lbl" style="margin-bottom:6px">Recent inbox matches</div><button class="row" style="width:100%" data-go="inbox" data-thread="t1"><span class="sp small">Beitrag 2027 · Markus</span><span class="score hi">82</span></button><div class="tiny muted" style="margin-top:3px">Draft ready · waiting for your approval</div></div>` : ''}
     <div class="card"><div class="lbl" style="margin-bottom:6px">Folder rules</div><div class="col tiny sub" style="gap:4px"><span><b>context/</b> summarized knowledge, agents read first</span><span><b>research/</b> agent output lands here</span><span><b>sources/</b> evidence, read-only for everyone</span><span><b>skills/</b> SKILL.md how-tos, loaded on demand</span><span><b>code/</b> scripts or a linked repo</span></div></div>`; },
   ask: () => ({ html: 'Open for the Vereinsfest 2027: <b>Zelt, Musik, Genehmigung</b>. Budget 1.800 €. Want me to put it on tonight’s Vorstand agenda?', steps: ['Read research/vereinsfest-2027.md', 'Checked Calendar · Wed 19:00'] }),
@@ -115,3 +117,21 @@ J.dlg('note', { page: 'projects', title: 'New note, skill or code file', tool: '
   else { await addFile(PS.proj, path + name, { k: v.type, t: v.type === 'code' ? '# new file\n' : `# ${name.replace(/\.md$/, '')}\n\n` }); PS.open[path] = true; PS.file = path + name; }
   PS.view = 'file'; J.refresh(); J.toast({ kind: 'ok', title: 'File created', body: `${proj().name}/${PS.file}` }); } });
 J.dlg('kw', { page: 'projects', title: 'Add triage keyword', tool: 'add_keyword(project, keyword, weight)', fields: [{ k: 'k', label: 'Keyword', ph: 'e.g. Mahnung' }, { k: 'w', label: 'Weight', type: 'seg', opts: [['40', '+40 priority'], ['20', '+20 relevant'], ['-40', '−40 noise']], val: '20' }], async ok(v) { if (!v.k) return false; const p = proj(); await apply({ entity: 'project', op: 'update', id: p.id, data: { kw: [...p.kw, v.k] } }); await apply({ entity: 'triage_rule', op: 'insert', data: { kw: v.k, where: 'subject or body', w: +v.w, route: p.name } }); J.refresh(); J.toast({ kind: 'ok', title: 'Keyword added', body: `“${v.k}” ${+v.w > 0 ? '+' : ''}${v.w} → ${proj().name}` }); } });
+// T19.8: pin the open file as an agent's context (agents.set_context), or spawn a project agent that starts with it.
+J.act['p-ctx'] = () => {
+  const agents = J.agents.filter((a) => a.project === PS.proj && a.harness);
+  if (!agents.length) return J.dialog('agent', { project: PS.proj, context: PS.file });
+  J.dialog('agent-context', { path: PS.file });
+};
+J.dlg('agent-context', {
+  page: 'projects', title: 'Use as agent context', tool: 'agents.set_context(id, path)', ok_label: 'Pin as context',
+  sub: (d) => `The agent reads <span class="mono">${esc(d.path)}</span> first in every run. It stays read-only for the agent.`,
+  fields: () => [{ k: 'agent', label: 'Agent', type: 'select', opts: [...J.agents.filter((a) => a.project === PS.proj && a.harness).map((a) => [a.id, a.name]), ['__new', 'Spawn a new project agent…']] }],
+  async ok(v, d) {
+    if (v.agent === '__new') { setTimeout(() => J.dialog('agent', { project: PS.proj, context: d.path }), 0); return; }
+    let r;
+    try { r = await request('agents.set_context', { id: v.agent, path: d.path }); } catch (error) { J.toast({ kind: 'warn', title: 'Could not pin the file', body: error?.message || String(error) }); return false; }
+    await refresh('agent', 'card');
+    J.toast({ kind: 'ok', title: r.card ? 'Approval needed' : 'Context pinned', body: r.card ? 'The file is outside the project: approve access in Prepared for you.' : `${d.path} opens every run of ${(J.agents.find((a) => a.id === v.agent) || {}).name || v.agent}.` });
+  },
+});
