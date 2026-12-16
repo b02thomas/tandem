@@ -13,6 +13,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from tandem_brain.automations import CATEGORIES, default_category
 from tandem_brain.errors import CommandError
 from tandem_brain.screen import FreefallScreenEngine
 from tandem_brain.store import Store
@@ -193,7 +194,20 @@ def _invoke(name: str, store: Store, args: dict[str, Any]) -> Any:
     if name == "add_keyword":
         return _insert(store, "triage_rule", {"id": _id(), "kw": args["keyword"], "where": "subject or body", "w": _int(args["weight"]), "route": args["project"]})
     if name == "create_automation":
-        return _insert(store, "automation", {"id": _id(), "n": args["name"], "tk": args["trigger"], "tl": "", "act": args["action"], "ap": args["approval"], "box": args["sandbox_policy"], "last": "Never", "on": True})
+        # §23: an agent may name category, folder and model too. The folder sets the box; the model is checked at run
+        # time, where a missing one fails visibly (tandem_brain.automations), since this tool has no model list.
+        category = args.get("category") or default_category(args["trigger"])
+        if category not in CATEGORIES:
+            raise CommandError("bad_args", f"category must be one of {', '.join(CATEGORIES)}")
+        box = args["sandbox_policy"]
+        project = args.get("project") or None
+        if project:
+            found = store.read({"entity": "project", "id": project})
+            if not found:
+                raise CommandError("unknown_project", f"No project {project}")
+            box = f"read: {found[0]['name']}/ · write: {found[0]['name']}/research/"
+        return _insert(store, "automation", {"id": _id(), "n": args["name"], "tk": args["trigger"], "tl": args.get("detail") or "", "act": args["action"], "ap": args["approval"], "box": box, "last": "Never", "on": True,
+                                             "category": category, "project": project, "model": args.get("model") or None})
     if name == "screen.find":
         return _SCREEN_ENGINE.find(args.get("query", ""), target=args.get("target", "front"), limit=int(args.get("limit", 8)))
     if name == "screen.check":

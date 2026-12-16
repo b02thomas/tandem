@@ -78,9 +78,9 @@ class Scheduler:
         self._schedule_heartbeat()
         self._schedule_dream()
 
-    def at(self, time: datetime | str, route: str) -> str:
+    def at(self, time: datetime | str, route: str, payload: dict[str, Any] | None = None) -> str:
         due = _datetime(time)
-        task = _Task(uuid.uuid4().hex, due, route)
+        task = _Task(uuid.uuid4().hex, due, route, payload=payload)
         self.tasks.append(task)
         self._arm()
         return task.id

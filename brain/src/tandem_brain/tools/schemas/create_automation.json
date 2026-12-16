@@ -19,6 +19,22 @@
       },
       "sandbox_policy": {
         "type": "string"
+      },
+      "detail": {
+        "type": "string",
+        "description": "When it fires, e.g. Mon 08:00, Every 30 min, or the message rule"
+      },
+      "category": {
+        "type": "string",
+        "enum": ["mail", "fitness", "health", "finance", "projects", "system"]
+      },
+      "project": {
+        "type": "string",
+        "description": "Project id; the run reads this project and writes only to its research/ folder"
+      },
+      "model": {
+        "type": "string",
+        "description": "provider:model, or code for a run without a model"
       }
     },
     "required": [

@@ -17,6 +17,7 @@ import uvicorn
 
 from tandem_brain import config as config_mod
 from tandem_brain import harness, logs
+from tandem_brain.automations import Automations
 from tandem_brain.connectors.composio import SensesComposioClient, connector_commands
 from tandem_brain.events import Hub
 from tandem_brain.folders import config_file
@@ -51,6 +52,7 @@ class BrainModules:
     run_tokens: RunTokens
     chat: Any
     voice: VoiceBridge
+    automations: Automations
 
 
 def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: Senses | None = None) -> BrainModules:
@@ -159,7 +161,22 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
             "agent": "main", "who": "assistant", "t": datetime.now().astimezone().strftime("%H:%M"), "text": answer,
         }}, by="agent")
 
-    scheduler = Scheduler(config.home, LoopClock(), cards=cards, routes={"job": dispatch_job}, heartbeat=heartbeat, post=post_heartbeat, dream=memory.dream)
+    async def automation_default_model() -> str | None:
+        offered = await available_models(config.home, senses)
+        roles, _notes = settings.resolve(offered, has_gemini=any(m.startswith("gemini:") for m in offered))
+        chat_model = roles.get("chat")
+        return chat_model if isinstance(chat_model, str) and chat_model in offered else None
+
+    automations = Automations(
+        config.home, store,
+        start_run=harness_runner.start,
+        models=lambda: available_models(config.home, senses),
+        default_model=automation_default_model,
+        publish=hub.publish,
+    )
+    scheduler = Scheduler(config.home, LoopClock(), cards=cards, routes={"job": dispatch_job, "automation": automations.on_schedule}, heartbeat=heartbeat, post=post_heartbeat, dream=memory.dream)
+    automations.schedule = lambda due, payload: scheduler.at(due, "automation", payload)
+    automations.arm_all()
     voice = VoiceBridge(
         config.home,
         store=store,
@@ -170,7 +187,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         tool_functions=functions,
         publish_event=hub.publish,
     )
-    return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat, voice)
+    return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat, voice, automations)
 
 
 async def _drain_run(run: Any) -> None:
@@ -178,21 +195,26 @@ async def _drain_run(run: Any) -> None:
         pass
 
 
+async def available_models(home: Path, senses: Senses | None) -> list[str]:
+    """`models.list`: the models senses offers plus the installed CLI harnesses (they bring their own model)."""
+    model_ids: list[str] = []
+    if senses is not None:
+        data = await senses.call("GET", "/v1/models", {})
+        if isinstance(data, dict):
+            model_ids = [item["id"] for item in data.get("data", []) if isinstance(item, dict) and isinstance(item.get("id"), str)]
+    harnesses = load_workspace(home).harnesses
+    cli_harnesses = [
+        entry["id"] for entry in harnesses
+        if not entry.get("error") and entry.get("adapter") != "deepagents" and entry.get("protocol") != "in-process"
+    ]
+    return list(dict.fromkeys([*model_ids, *cli_harnesses]))
+
+
 def _model_commands(home: Path, senses: Senses | None) -> dict[str, Any]:
     settings = ModelSettings(home)
 
     async def available() -> list[str]:
-        model_ids: list[str] = []
-        if senses is not None:
-            data = await senses.call("GET", "/v1/models", {})
-            if isinstance(data, dict):
-                model_ids = [item["id"] for item in data.get("data", []) if isinstance(item, dict) and isinstance(item.get("id"), str)]
-        harnesses = load_workspace(home).harnesses
-        cli_harnesses = [
-            entry["id"] for entry in harnesses
-            if not entry.get("error") and entry.get("adapter") != "deepagents" and entry.get("protocol") != "in-process"
-        ]
-        return list(dict.fromkeys([*model_ids, *cli_harnesses]))
+        return await available_models(home, senses)
 
     async def set_role(args: dict[str, Any]) -> dict[str, str]:
         updated = settings.set_role(args.get("role"), args.get("model"), await available())
@@ -327,6 +349,7 @@ def main() -> None:
     except Exception:  # the brain still starts; the card comes on the next start
         log.exception("folder migration plan failed")
     commands.update(_run_commands(modules.harness))
+    commands.update(modules.automations.commands())
     app = create_app(
         config,
         commands=commands,
