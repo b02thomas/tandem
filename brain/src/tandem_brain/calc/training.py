@@ -31,3 +31,35 @@ def weekly_training_stats(workouts: list[dict[str, Any]]) -> dict[str, Any]:
         "avg_rpe": avg_rpe,
         "by_sport": by_sport,
     }
+
+
+GOALS = ("build", "endurance", "lose", "health")
+LEVELS = ("beginner", "intermediate", "advanced")
+# Weekly distance (km) and strength volume (kg) per goal and level (CONTRACTS §20). Data, pinned in
+# tests/test_phase3_m21_fitness.py; counted only for the sports that need it.
+WEEKLY_TABLE = {
+    ("build", "beginner"): (5, 6000), ("build", "intermediate"): (8, 10000), ("build", "advanced"): (10, 15000),
+    ("endurance", "beginner"): (15, 2000), ("endurance", "intermediate"): (30, 3000), ("endurance", "advanced"): (50, 4000),
+    ("lose", "beginner"): (10, 3000), ("lose", "intermediate"): (20, 5000), ("lose", "advanced"): (30, 7000),
+    ("health", "beginner"): (8, 2000), ("health", "intermediate"): (15, 3000), ("health", "advanced"): (25, 4000),
+}
+DISTANCE_SPORTS = frozenset({"run", "cycling", "swim"})
+
+
+def weekly_goals(goal: str, sports: list[str], days: list[int], minutes: int, level: str, *, weight_kg: float,
+                 calories: float) -> dict[str, int]:
+    """The week's goals from the first-run answers: sessions and minutes from the chosen days, km and strength volume
+    from WEEKLY_TABLE (only for chosen distance sports / strength), protein from macro_targets."""
+    from tandem_brain.calc.nutrition import macro_targets
+
+    if (goal, level) not in WEEKLY_TABLE:
+        raise ValueError(f"unknown goal or level: {goal}, {level}")
+    km, vol = WEEKLY_TABLE[(goal, level)]
+    chosen = set(sports) if days else set()
+    return {
+        "sessions": len(days),
+        "min": len(days) * int(minutes),
+        "km": km if chosen & DISTANCE_SPORTS else 0,
+        "vol": vol if "strength" in chosen else 0,
+        "protein": macro_targets(calories=calories, weight_kg=weight_kg)["protein_g"],
+    }

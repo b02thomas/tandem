@@ -1,0 +1,30 @@
+{
+  "build": [
+    {"sport": "strength", "title": "Upper body strength"},
+    {"sport": "strength", "title": "Lower body strength"},
+    {"sport": "run", "title": "Easy run"},
+    {"sport": "strength", "title": "Full body strength"},
+    {"sport": "mobility", "title": "Mobility"}
+  ],
+  "endurance": [
+    {"sport": "run", "title": "Easy run"},
+    {"sport": "cycling", "title": "Endurance ride"},
+    {"sport": "run", "title": "Intervals"},
+    {"sport": "swim", "title": "Technique swim"},
+    {"sport": "run", "title": "Long run"}
+  ],
+  "lose": [
+    {"sport": "run", "title": "Easy run"},
+    {"sport": "strength", "title": "Full body strength"},
+    {"sport": "cycling", "title": "Steady ride"},
+    {"sport": "strength", "title": "Circuit"},
+    {"sport": "mobility", "title": "Mobility"}
+  ],
+  "health": [
+    {"sport": "mobility", "title": "Mobility"},
+    {"sport": "run", "title": "Easy run"},
+    {"sport": "strength", "title": "Full body strength"},
+    {"sport": "cycling", "title": "Easy ride"},
+    {"sport": "swim", "title": "Easy swim"}
+  ]
+}

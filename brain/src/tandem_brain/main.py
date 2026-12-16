@@ -18,6 +18,7 @@ import uvicorn
 from tandem_brain import config as config_mod
 from tandem_brain import harness, logs, wearables
 from tandem_brain.automations import Automations
+from tandem_brain.fitness import Fitness
 from tandem_brain.connectors.composio import SensesComposioClient, connector_commands
 from tandem_brain.events import Hub
 from tandem_brain.folders import config_file
@@ -55,6 +56,7 @@ class BrainModules:
     chat: Any
     voice: VoiceBridge
     automations: Automations
+    fitness: Fitness
 
 
 def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: Senses | None = None) -> BrainModules:
@@ -87,16 +89,21 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
             return outcome
         if card.get("kind") == "scope_grant":  # §22: an agent may read one more file from now on
             return agents_mod.grant_from_card(config.home, card, store)
+        fitness_result = fitness.on_card(card)  # §20: the week plan and its calendar card
+        if fitness_result is not None:
+            return fitness_result
         if wearables.is_reconnect_card(card):
             # The owner reconnects in Settings → Connected Apps; approving only clears the card.
             return {"status": "acknowledged"}
         return resume_from_card(harness_runner, card)
 
+    fitness = Fitness(config.home, store, None, start_run=lambda *args, **kwargs: harness_runner.start(*args, **kwargs))
     cards = Cards(
         config.home, store,
         resume_run=resume_card,
         reject_run=lambda card: reject_from_card(harness_runner, card),
     )
+    fitness.cards = cards
     settings = ModelSettings(config.home)
 
     def resolve_dream_model() -> tuple[str | None, str | None]:
@@ -200,7 +207,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         tool_functions=functions,
         publish_event=hub.publish,
     )
-    return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat, voice, automations)
+    return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat, voice, automations, fitness)
 
 
 async def _drain_run(run: Any) -> None:
@@ -369,6 +376,7 @@ def main() -> None:
         log.exception("folder migration plan failed")
     commands.update(_run_commands(modules.harness))
     commands.update(modules.automations.commands())
+    commands.update(modules.fitness.commands())
     app = create_app(
         config,
         commands=commands,
