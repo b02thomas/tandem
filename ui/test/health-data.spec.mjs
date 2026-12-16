@@ -29,6 +29,7 @@ test('Health shows the stored night and lets the better source win', async ({ pa
 test('Health without any day shows the empty state', async ({ page }) => {
   const errs = watchErrors(page);
   await page.goto('/?page=health');
+  await expect(page.locator(`[data-kpis="${today()}"]`)).toBeVisible(); // the data is loaded before it is deleted
   await page.evaluate(async () => {
     const { apply, read } = await import('/brain.js');
     for (const entity of ['health_daily', 'health']) for (const row of [...read(entity)]) await apply({ entity, op: 'delete', id: row.id });
