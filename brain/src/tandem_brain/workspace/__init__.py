@@ -92,11 +92,11 @@ def context_path(project: Path, value: Any) -> tuple[str, Path]:
     if not isinstance(value, str) or not value.strip() or "\0" in value:
         raise CommandError("bad_args", "Choose a context file")
     target = (project / Path(value.strip()).expanduser()).resolve()
+    if not target.is_file():  # first: a folder outside the project must never become a grant card
+        raise CommandError("bad_args", "The context file does not exist")
     rest = below(target, project.resolve())
     if not rest:
         raise CommandError("outside", "The context file is outside the project", path=str(target))
-    if not target.is_file():
-        raise CommandError("bad_args", "The context file does not exist")
     return "/".join(rest), target
 
 

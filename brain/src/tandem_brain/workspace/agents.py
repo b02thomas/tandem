@@ -21,6 +21,7 @@ from tandem_brain.harness.detection import models_for
 from tandem_brain.workspace import FRONTMATTER, MAX_FRONTMATTER_BYTES, Scope, context_path, create_agent, load
 
 STATUS = ("idle", "running", "waiting_approval", "error")
+GRANTS = "agents.grants"  # setting: {card id: {agent, path}} for the scope_grant cards the brain issued
 
 
 def set_frontmatter(file: Path, key: str, value: Any) -> None:
@@ -104,13 +105,18 @@ def agent_commands(
         if cards is None:
             raise CommandError("scope_denied", "The file is outside the agent's project")
         name = entry.get("name") or entry["id"]
-        return cards.prepare({
+        card_id = cards.prepare({
             "kind": "scope_grant", "agent": entry["id"], "app": "tandem", "cta": "Allow",
             "title": f"Let {name} read {Path(target).name}",
             "goal": f"{name} should start every run with {target}, which is outside its project.",
             "why": "A context file outside the agent's project folder needs your approval (A2).",
             "fields": {"path": target, "access": "read", "context": True},
         })
+        # Only a grant the brain issued can widen a scope: approving uses this record, never the card's own fields.
+        issued = dict(store.settings_get().get(GRANTS) or {})
+        issued[card_id] = {"agent": entry["id"], "path": target}
+        store.settings_set({GRANTS: issued}, by="system")
+        return card_id
 
     async def create(args: dict[str, Any]) -> dict[str, str]:
         if not isinstance(args, dict) or "harness" not in args:
@@ -173,6 +179,10 @@ def agent_commands(
             raise CommandError("bad_args", "Tandem itself cannot be archived")
         set_frontmatter(Path(entry["path"]), "archived", True)
         automations(entry["id"], paused=True)
+        # §18: an archived agent runs nothing, so a run in flight (or waiting for an approval) ends now.
+        for run in list(getattr(harness, "runs", {}).values()):
+            if run.agent.get("id") == entry["id"] and run.state not in {"done", "failed", "cancelled"}:
+                await run.cancel()
         return {"id": entry["id"], "archived": True}
 
     async def restore(args: dict[str, Any]) -> dict[str, Any]:
@@ -205,23 +215,22 @@ def agent_commands(
     }
 
 
-def grant_from_card(home: str | Path, card: dict[str, Any]) -> dict[str, Any]:
-    """An approved scope_grant card (§22): the agent may read that one file from now on, and it is its context."""
-    fields = card.get("fields") or {}
-    path, agent_id = fields.get("path"), card.get("agent")
+def grant_from_card(home: str | Path, card: dict[str, Any], store: Any) -> dict[str, Any]:
+    """An approved scope_grant card (§22): the agent may read that one file from now on, and it is its context. Only
+    a card `agents.set_context` issued counts, with the agent and file recorded then (an agent can prepare a card with
+    any kind and fields, so the card's own fields decide nothing)."""
+    issued = dict(store.settings_get().get(GRANTS) or {})
+    grant = issued.pop(str(card.get("id") or ""), None)
+    if grant is None:
+        raise CommandError("bad_card", "This access request was not issued by Tandem")
+    store.settings_set({GRANTS: issued}, by="system")
+    path, agent_id = grant["path"], grant["agent"]
     entry = next((item for item in load(home).agents if item["id"] == agent_id), None)
-    if entry is None or entry.get("error") or not isinstance(path, str) or not Path(path).is_absolute():
-        raise CommandError("bad_card", "The grant card names no agent or file")
+    if entry is None or entry.get("error") or not Path(path).is_file():
+        raise CommandError("bad_card", "The agent or the file of this access request is gone")
     file = Path(entry["path"])
-    match = FRONTMATTER.match(file.read_text(encoding="utf-8").removeprefix("﻿"))
-    data = yaml.safe_load(match.group(1)) or {}
-    scope = data.setdefault("scope", {})
-    read = scope.get("read") or []
+    read = (entry.get("scope") or {}).get("read") or []
     read = [read] if isinstance(read, str) else list(read)
-    if path not in read:
-        read.append(path)
-    scope["read"] = read
-    if fields.get("context"):
-        data["context"] = [path]
-    file.write_text(f"---\n{yaml.safe_dump(data, allow_unicode=True, sort_keys=False)}---\n{match.group(2)}", encoding="utf-8")
+    set_frontmatter(file, "scope", {**(entry.get("scope") or {}), "read": read if path in read else [*read, path]})
+    set_frontmatter(file, "context", [path])
     return {"status": "granted", "agent": agent_id, "path": path}

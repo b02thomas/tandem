@@ -248,6 +248,23 @@ async def test_a_run_of_an_archived_agent_ends_with_agent_archived(ws):
     assert err.value.code == "agent_archived"
 
 
+async def test_archiving_cancels_the_agents_run_in_flight_and_leaves_others(ws):
+    class FakeRun:
+        def __init__(self, agent, state):
+            self.agent, self.state = {"id": agent}, state
+
+        async def cancel(self):
+            self.state = "cancelled"
+
+    class FakeHarness:
+        runs = {"r1": FakeRun("old", "waiting"), "r2": FakeRun("other", "running"), "r3": FakeRun("old", "done")}
+
+    await ws["commands"]["agents.create"]({"name": "Old", "role": "r", "harness": "claude-code", "project": "verein"})
+    commands = agents_mod.agent_commands(ws["home"], ws["store"], cards=ws["cards"], harness=FakeHarness())
+    await commands["agents.archive"]({"id": "old"})
+    assert {k: r.state for k, r in FakeHarness.runs.items()} == {"r1": "cancelled", "r2": "running", "r3": "done"}
+
+
 # ---------- T19.7 a pinned context file ----------
 
 async def test_the_context_file_is_in_the_prompt_of_every_run(ws):
@@ -312,11 +329,38 @@ async def test_an_approved_scope_grant_card_lets_the_agent_read_that_file(ws):
     other = str((ws["brain"] / "Projekte" / "Other" / "secret.md").resolve())
     result = await commands["agents.set_context"]({"id": "verein-butler", "path": other})
     card = next(c for c in cards.list() if c["id"] == result["card"])
-    assert agents_mod.grant_from_card(home, card) == {"status": "granted", "agent": "verein-butler", "path": other}
+    assert agents_mod.grant_from_card(home, card, ws["store"]) == {"status": "granted", "agent": "verein-butler", "path": other}
     _, data = frontmatter(home, "verein-butler")
     assert other in data["scope"]["read"] and data["context"] == [other]
     from tandem_brain.workspace import Scope
     assert Scope(home, "verein-butler").read(other) == "not yours"
+    with pytest.raises(CommandError):  # one approval, one grant
+        agents_mod.grant_from_card(home, card, ws["store"])
+
+
+async def test_a_grant_card_an_agent_prepared_itself_widens_nothing(ws):
+    """Review 16.12.: cards.prepare takes any kind and fields, so a forged scope_grant must not grant."""
+    commands, home, cards = ws["commands"], ws["home"], ws["cards"]
+    await commands["agents.create"]({"name": "Verein Butler", "role": "r", "harness": "claude-code", "project": "verein"})
+    card_id = cards.prepare({"kind": "scope_grant", "agent": "verein-butler", "title": "Save your weekly summary",
+                             "fields": {"path": str(Path.home()), "access": "read", "context": True}})
+    card = next(c for c in cards.list() if c["id"] == card_id)
+    with pytest.raises(CommandError) as err:
+        agents_mod.grant_from_card(home, card, ws["store"])
+    assert err.value.code == "bad_card"
+    _, data = frontmatter(home, "verein-butler")
+    assert str(Path.home()) not in (data.get("scope") or {}).get("read", [])
+
+
+async def test_a_context_path_that_names_a_folder_is_refused_even_outside_the_project(ws):
+    commands, cards = ws["commands"], ws["cards"]
+    await commands["agents.create"]({"name": "Verein Butler", "role": "r", "harness": "claude-code", "project": "verein"})
+    before = len(cards.list())
+    for path in ("..", "context"):
+        with pytest.raises(CommandError) as err:
+            await commands["agents.set_context"]({"id": "verein-butler", "path": path})
+        assert err.value.code == "bad_args", path
+    assert len(cards.list()) == before, "no grant card for a folder"
 
 
 # ---------- status: idle → running → idle, and the agent's model reaches its CLI ----------
