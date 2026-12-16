@@ -88,6 +88,7 @@ async def drive(port: int, token: str, root: Path) -> None:
 
         projects = await call("store.read", {"entity": "project"})
         studium = next((p["id"] for p in projects if p.get("name") == "Studium"), None)
+        station("Studium project exists", bool(studium))
         agent, notes = {}, []
         for harness in ("claude-code", "codex", "gemini-cli", "deepagents"):  # a CLI harness needs no model (§18)
             try:
@@ -96,12 +97,16 @@ async def drive(port: int, token: str, root: Path) -> None:
                 break
             except RuntimeError as error:
                 notes.append(f"{harness}: {error}")
-        row = next(iter(await call("store.read", {"entity": "agent", "id": agent.get("id", "-")})), {})
-        if row:
-            station("project agent", row.get("project") == studium, f"{row.get('id')} harness={row.get('harness')} project={row.get('project')}")
+        listed = (await call("agents.list", {}))["agents"]  # agents are folders (Agents/<id>/AGENT.md), not store rows
+        row = next((a for a in listed if a["id"] == agent.get("id")), {})
+        if agent:
+            station("project agent", bool(studium) and row.get("id") == agent.get("id") and row.get("project") == studium, f"{row.get('id')} harness={row.get('harness')} project={row.get('project')}")
         else:  # no senses (CLI detection runs there) and no model key: the brain names what is missing
-            expected = all("harness_missing" in n or "needs a model" in n for n in notes)
-            station("project agent", expected, "SKIP: no CLI found without senses and no model key; " + "; ".join(n[:60] for n in notes))
+            expected = len(notes) == 4 and all("harness_missing" in n or "needs a model" in n for n in notes)
+            if expected:
+                print("SKIP project agent · no installed harness detected or model configured")
+            else:
+                station("project agent", False, "agent creation failed")
 
         updates = await call("updates.list", {})
         station("updates.list answers", isinstance(updates, list), f"{len(updates)} updates")

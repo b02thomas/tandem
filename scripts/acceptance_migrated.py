@@ -100,7 +100,7 @@ def main() -> int:
     finally:
         process.terminate()
         process.wait(timeout=10)
-    cli = subprocess.run([str(fresh.BRAIN.parent / "tandem"), "--home", str(home), "context", "--project", "studium", "--json"],
+    cli = subprocess.run([str(fresh.BRAIN.parent / "tandem"), "--home", str(home), "context", "--project", PROJECTS[0], "--json"],
                          env={**os.environ, "TANDEM_HOME": str(home)}, capture_output=True, text=True)
     fresh.station("agents read context/", cli.returncode == 0 and "Legacy brief for Studium" in cli.stdout, (cli.stderr or "")[-120:])
     try:
