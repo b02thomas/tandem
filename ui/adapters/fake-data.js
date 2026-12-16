@@ -245,12 +245,12 @@ export const DATA = {
     { id: 'rf3', p: 'steve', file: 'AGENTS.md', line: 3, label: 'Steve/AGENTS.md', why: 'edited by you', t: 'Yesterday' },
   ],
   automation: [
-    { id: 'a6', n: 'Daily brief', tk: 'schedule', tl: 'Every day 07:00', act: 'Write the brief for Mission Control and iPhone', ap: 'No external effect', box: 'read-only', last: 'Today 07:00', on: true },
-    { id: 'a1', n: 'Monday inbox digest', tk: 'schedule', tl: 'Mon 08:00', act: 'Summarize unread, post to Tandem DM', ap: 'No external effect', box: 'read-only', last: 'Mon 08:00', on: true },
-    { id: 'a2', n: 'Verein mail → draft reply', tk: 'mail', tl: 'New mail matches Verein keywords', act: 'Draft with skill antwort-mitglied', ap: 'Always ask', box: 'read: Verein/', last: 'Today 08:41', on: true },
-    { id: 'a3', n: 'Invoice capture', tk: 'mail', tl: 'Subject has Rechnung | Invoice | Beleg + PDF', act: 'Add to Finance as “Needs review”', ap: 'Filing needs approval', box: 'write: Finance queue', last: 'Today 07:02', on: true },
-    { id: 'a4', n: 'Renewal reminder', tk: 'calendar', tl: '7 days before a subscription renews', act: 'Notification + Calendar reminder', ap: 'No external effect', box: 'read-only', last: 'Today 09:00', on: true },
-    { id: 'a5', n: 'Weekly fitness review', tk: 'schedule', tl: 'Sun 20:00', act: 'Write week summary, propose next week', ap: 'Plan needs approval', box: 'write: context/fitness/', last: 'Sun 20:00', on: false },
+    { id: 'a6', n: 'Daily brief', tk: 'schedule', tl: 'Every day 07:00', act: 'Write the brief for Mission Control and iPhone', ap: 'No external effect', box: 'read-only', last: 'Today 07:00', on: true , category: 'system', project: null, model: 'anthropic:claude-sonnet-5-5', paused_by_archive: false },
+    { id: 'a1', n: 'Monday inbox digest', tk: 'schedule', tl: 'Mon 08:00', act: 'Summarize unread, post to Tandem DM', ap: 'No external effect', box: 'read-only', last: 'Mon 08:00', on: true , category: 'mail', project: null, model: 'anthropic:claude-haiku-5-5', paused_by_archive: false },
+    { id: 'a2', n: 'Verein mail → draft reply', tk: 'mail', tl: 'New mail matches Verein keywords', act: 'Draft with skill antwort-mitglied', ap: 'Always ask', box: 'read: Verein/', last: 'Today 08:41', on: true , category: 'mail', project: 'verein', model: 'anthropic:claude-sonnet-5-5', paused_by_archive: false },
+    { id: 'a3', n: 'Invoice capture', tk: 'mail', tl: 'Subject has Rechnung | Invoice | Beleg + PDF', act: 'Add to Finance as “Needs review”', ap: 'Filing needs approval', box: 'write: Finance queue', last: 'Today 07:02', on: true , category: 'finance', project: 'fin', model: 'anthropic:claude-haiku-5-5', paused_by_archive: false },
+    { id: 'a4', n: 'Renewal reminder', tk: 'calendar', tl: '7 days before a subscription renews', act: 'Notification + Calendar reminder', ap: 'No external effect', box: 'read-only', last: 'Today 09:00', on: true , category: 'finance', project: null, model: 'code', paused_by_archive: false },
+    { id: 'a5', n: 'Weekly fitness review', tk: 'schedule', tl: 'Sun 20:00', act: 'Write week summary, propose next week', ap: 'Plan needs approval', box: 'write: context/fitness/', last: 'Sun 20:00', on: false , category: 'fitness', project: null, model: 'anthropic:claude-sonnet-5-5', paused_by_archive: false },
   ],
   automation_suggestion: [
     { id: 's1', title: 'Move Tuesday runs after long meetings', why: 'You moved 3 of the last 4 Tuesday runs to the evening after the 10:00 sync ran past 11:15.', ev: ['Tue 17 Nov', 'Tue 24 Nov', 'Tue 1 Dec'], tl: 'Tue sync ends after 11:15', tk: 'calendar', act: 'Propose moving Zone 2 Run to 19:00' },

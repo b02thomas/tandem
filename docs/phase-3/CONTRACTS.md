@@ -272,6 +272,8 @@ Owner-Entscheidung 15.12.2026: vollständig in Phase 3. Design: `Steve/design/st
 
 **Migration `004_automations_v2.sql`** (nur hinzufügend, STRICT, jede Spalte auch in `store_column`):
 - `automation`: `project TEXT`, `category TEXT NOT NULL DEFAULT 'system'`, `model TEXT`;
+  - dazu für §18/T19.6 (16.12., weil 004 die einzige Migration vor M19 ist): `agent TEXT` (Agent-ID, der die Automation gehört; NULL = Tandem) und `paused_by_archive INTEGER NOT NULL DEFAULT 0` (vom Archivieren pausiert; Restore schaltet nur diese wieder an);
+  - bestehende Zeilen: `category = 'mail'` bei `tk = 'mail'`, sonst `system`; `model` NULL heißt „Standard wie vor Phase 3“;
 - `automation_suggestion`: `project TEXT`, `category TEXT`;
 - `card`: `project TEXT` (§22).
 
