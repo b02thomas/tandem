@@ -94,6 +94,8 @@ def build_context(
         candidates = [root / "Projekte" / slug]
         if sb_root:
             candidates.insert(0, sb_root / slug)
+        if profile.get("projectsRoot"):  # the Second Brain's project folder, e.g. <root>/Projekte (onboarding)
+            candidates.insert(0, Path(profile["projectsRoot"]).expanduser() / slug)
         for project_dir in candidates:
             ctx_dir = pick(project_dir, CONTEXT)
             if ctx_dir.is_dir():

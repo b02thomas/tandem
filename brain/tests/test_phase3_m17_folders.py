@@ -682,3 +682,20 @@ def test_odd_saved_locations_neither_crash_nor_lock_everything(tmp_path: Path, m
     scope = Scope(home, {"id": "x", "scope": {"read": [], "write": [str(tmp_path / "Code")]}}, second_brain=brain)
     (tmp_path / "Code").mkdir()
     assert scope._resolve(str(tmp_path / "Code" / "x.py"), scope.write_roots, writing=True) == (tmp_path / "Code" / "x.py").resolve()
+
+
+def test_project_context_is_read_from_the_configured_projects_root(tmp_path):
+    """M22 acceptance: a Second Brain keeps its projects in `Projekte/` under its root; the agent context reads
+    `context/` there (and `_context/` before the migration)."""
+    from tandem_brain.icm import build_context
+
+    home, brain = tmp_path / "Tandem", tmp_path / "Second Brain"
+    (brain / "Projekte" / "Studium" / "context").mkdir(parents=True)
+    (brain / "Projekte" / "Studium" / "context" / "brief.md").write_text("Seminar on Friday.\n", encoding="utf-8")
+    (brain / "Projekte" / "Verein" / "_context").mkdir(parents=True)
+    (brain / "Projekte" / "Verein" / "_context" / "brief.md").write_text("Board meeting.\n", encoding="utf-8")
+    (home / "Data").mkdir(parents=True)
+    (home / "Data" / "settings.json").write_text(json.dumps({"secondBrain": {
+        "root": str(brain), "projects": str(brain / "Projekte"), "raw": "", "context": "", "research": "", "agents": ""}}), encoding="utf-8")
+    assert "Seminar on Friday." in build_context(home, project="Studium")["text"]
+    assert "Board meeting." in build_context(home, project="Verein")["text"]
