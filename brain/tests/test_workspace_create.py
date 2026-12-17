@@ -25,10 +25,11 @@ def test_workspace_create_copies_template_and_creates_projects_idempotently(tmp_
     desktop = tmp_path / "Desktop"
     store = open_store(tmp_path)
     try:
-        command = workspace_commands(home, store, desktop_root=desktop, template_root=template)["workspace.create"]
+        command = workspace_commands(home, store, template_root=template)["workspace.create"]
         args = {"name": "Ada Lovelace", "projects": ["Studies", "Finance"]}
         result = command(args)
-        root = desktop / "Ada" / "Projekte"
+        root = home / "Projekte"
+        assert not desktop.exists()
         assert result == {"root": str(root), "projects": ["Studies", "Finance"]}
         for project in args["projects"]:
             project_root = root / project
@@ -81,7 +82,7 @@ def test_workspace_create_rejects_bad_inputs(tmp_path: Path, args: dict):
     store = open_store(tmp_path)
     try:
         with pytest.raises(CommandError):
-            create_workspace(tmp_path / "Tandem", store, args, desktop_root=tmp_path / "Desktop", template_root=tmp_path / "template")
+            create_workspace(tmp_path / "Tandem", store, args, template_root=tmp_path / "template")
     finally:
         store.close()
 

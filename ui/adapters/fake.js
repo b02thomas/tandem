@@ -136,7 +136,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
         [initials, wsInitial] = deriveInit(name);
         const firstWord = name.split(/\s+/).find(hasAlnum) || name.split(/\s+/)[0];
         wsTitle = explicitTitle || `${firstWord} OS`;
-        if (!sbProjects) sbProjects = `~/Desktop/${firstWord}/Projekte`;
+        if (!sbProjects) sbProjects = '~/Tandem/Projekte';
       } else if (explicitTitle && explicitTitle.endsWith(' OS') && hasAlnum(explicitTitle.slice(0, -3))) {
         name = explicitTitle.slice(0, -3).trim();
         [initials, wsInitial] = deriveInit(name);
@@ -158,7 +158,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       };
     },
     'workspace.create': ({ name, projects, existing }) => {
-      const root = existing || `~/Desktop/${name.trim().split(/\s+/)[0]}/Projekte`;
+      const root = existing || '~/Tandem/Projekte';
       saved = { ...saved, ownerName: name.trim(), secondBrain: { root, projects: root } };
       changed('profile', 'owner');
       return { root, projects };

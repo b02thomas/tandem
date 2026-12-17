@@ -6,7 +6,7 @@ test('ported onboarding keeps its 10-step flow and preview interactions', async 
   await page.goto('/onboarding/');
   await expect(page.locator('#next')).toBeDisabled();
   await page.fill('#in-name', 'Benedikt');
-  await expect(page.locator('#np')).toContainText('Benedikt');
+  await expect(page.locator('#np')).toHaveText('~/Tandem/Projekte');
   await page.click('#next');
   await page.click('[data-act="color"][data-v="blue"]');
   await page.click('[data-act="seg-size"][data-v="Small"]');
@@ -32,6 +32,8 @@ test('ported onboarding keeps its 10-step flow and preview interactions', async 
   await page.click('[data-act="proj"][data-v="Verein"]');
   await page.fill('#in-proj', 'Steve');
   await page.press('#in-proj', 'Enter');
+  await expect(page.locator('#tree')).toContainText('~/Tandem/');
+  await expect(page.locator('#tree')).toContainText('Projekte/');
   await expect(page.locator('#tree')).toContainText('Steve/');
   await page.click('#next');
   await page.click('[data-act="app"][data-v="gmail"]');

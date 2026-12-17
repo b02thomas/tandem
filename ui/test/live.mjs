@@ -14,7 +14,7 @@ import { serve } from './serve.mjs';
 const home = await mkdtemp(join(tmpdir(), 'tandem-live-'));
 const bundled = process.argv.includes('--bundled');
 const cli = bundled ? '../desktop/target/release/bundle/macos/Tandem.app/Contents/Resources/brain/bin/python3.13' : '../brain/.venv/bin/tandem-brain';
-const routes = ['home', 'chat', 'ready', 'fitness', 'health', 'finance', 'projects', 'automations', 'apps', 'settings', 'calendar', 'inbox'];
+const routes = ['home', 'chat', 'ready', 'updates', 'fitness', 'health', 'finance', 'projects', 'automations', 'apps', 'settings', 'calendar', 'inbox'];
 const errors = [];
 let brain, server, browser, senses;
 try {
@@ -94,7 +94,7 @@ try {
       await expect(page.locator('#stage')).not.toBeEmpty();
       assert.deepEqual(errors, [], route);
     }
-    console.log('PASS all 12 routes on an empty Store');
+    console.log(`PASS all ${routes.length} routes on an empty Store`);
     if (!bundled) {
       await page.goto(url + 'apps');
       await page.click('.page-h [data-dlg="connect"]');
@@ -122,9 +122,30 @@ try {
     await page.reload();
     await expect(page.locator('#stage')).toContainText('71');
     await page.goto(url + 'fitness');
+    const setup = page.locator('[data-setup="fitness"]');
+    const next = () => setup.locator('[data-act="su-next"]').last().click();
+    await setup.locator('[data-act="su-goal"][data-v="build"]').click();
+    await next();
+    await setup.locator('[data-act="su-sport"][data-v="strength"]').click();
+    await next();
+    for (const day of [0, 2]) await setup.locator(`[data-act="su-day"][data-v="${day}"]`).click();
+    await setup.locator('[data-act="su-min"][data-v="60"]').click();
+    await next();
+    await setup.locator('[data-act="su-level"][data-v="intermediate"]').click();
+    await next();
+    for (const [field, value] of Object.entries({ age: '30', h: '180', weight: '71' })) {
+      await setup.locator(`[data-f="${field}"]`).fill(value);
+    }
+    await next();
+    await setup.locator('[data-act="su-finish"]').click();
+    await expect(setup).toHaveCount(0);
+    await page.click('[data-act="fit-tab"][data-v="nutrition"]');
+    await expect(page.locator('#stage')).toContainText('Saved meals');
+    await page.click('[data-act="fit-tab"][data-v="plans"]');
     await page.click('#stage [data-dlg="goals"]');
     await page.fill('#dlg [data-k="sessions"]', '3');
     await page.click('[data-act="dlg-ok"]');
+    await page.click('[data-act="fit-tab"][data-v="week"]');
     await expect(page.locator('#stage')).toContainText('3 left this week');
     await page.reload();
     await expect(page.locator('#stage')).toContainText('3 left this week');
@@ -140,10 +161,11 @@ try {
     await page.click('#next');
     await expect(page.locator('#tree')).toBeVisible();
     await page.reload();
+    await expect(page.locator('#tree')).toContainText('~/Tandem/');
     await expect(page.locator('#tree')).toContainText('Studium', { timeout: 12000 });
     await page.click('#next');
     await expect(page.locator('#body')).toContainText('Google Drive');
-    await readFile(join(home, 'Desktop/Ada/Projekte/Studium/AGENTS.md'));
+    await readFile(join(home, 'Projekte/Studium/AGENTS.md'));
     await readFile(join(home, 'Agents/main/AGENT.md'));
     await page.click('#skip');
     await expect(page.locator('[data-act="perm"]').first()).toBeVisible();
@@ -161,7 +183,8 @@ try {
     await expect(page.locator('.side-f .me .av')).toContainText('AP');
     await expect(page.locator('#side')).not.toContainText('Alex');
     await page.click('[data-act="ws-menu"]');
-    await expect(page.locator('#pop')).toContainText('3 projects · 1 agent');
+    await expect(page.locator('#pop')).toContainText('3 projects · 2 agents');
+    await readFile(join(home, 'Agents/fitness-coach/AGENT.md'));
     await page.keyboard.press('Escape');
     assert.match(await readFile(join(home, 'config/owner.md'), 'utf8'), /Name: Ada Proof/);
     console.log('PASS onboarding step 5 reload, project files, memory note, owner, live profile and workspace');

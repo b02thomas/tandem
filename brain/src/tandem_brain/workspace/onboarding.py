@@ -20,7 +20,6 @@ def workspace_commands(
     home: str | Path,
     store: Store,
     *,
-    desktop_root: str | Path | None = None,
     template_root: str | Path = TEMPLATE_ROOT,
 ) -> dict[str, Any]:
     def finish(args):
@@ -36,7 +35,7 @@ def workspace_commands(
         return {"completed": True}
 
     return {
-        "workspace.create": lambda args: create_workspace(home, store, args, desktop_root=desktop_root, template_root=template_root),
+        "workspace.create": lambda args: create_workspace(home, store, args, template_root=template_root),
         "workspace.profile": lambda _args: load_profile(home, store),
         "onboarding.finish": finish,
     }
@@ -162,10 +161,7 @@ def load_profile(home: str | Path, store: Store | None = None) -> dict[str, Any]
         first_word = next((w for w in owner_name.split() if _has_alnum(w)), owner_name.split()[0])
         ws_title = explicit_ws_title or f"{first_word} OS"
         if not display_projects:
-            try:
-                display_projects = f"~/Desktop/{_folder_name(owner_name)}/Projekte"
-            except CommandError:
-                display_projects = ""
+            display_projects = _display_path(str(home_path / "Projekte"))
     elif explicit_ws_title and explicit_ws_title.endswith(" OS") and _has_alnum(explicit_ws_title[:-3]):
         derived_name = explicit_ws_title[:-3].strip()
         owner_name = derived_name
@@ -199,7 +195,6 @@ def create_workspace(
     store: Store,
     args: dict[str, Any],
     *,
-    desktop_root: str | Path | None = None,
     template_root: str | Path = TEMPLATE_ROOT,
 ) -> dict[str, Any]:
     if not isinstance(args, dict):
@@ -218,9 +213,9 @@ def create_workspace(
         if not root.is_dir():
             raise CommandError("not_found", "The selected folder does not exist")
     else:
-        folder_name = _folder_name(name)
-        desktop = Path(desktop_root).expanduser().resolve() if desktop_root else Path.home() / "Desktop"
-        root = (desktop / folder_name / "Projekte").resolve()
+        root = home_path / "Projekte"
+        if root.is_symlink():
+            raise CommandError("bad_args", "Select the linked projects folder explicitly")
         copy_missing_templates(Path(template_root).expanduser().resolve(), home_path)
         root.mkdir(parents=True, exist_ok=True)
         for project in projects:
@@ -358,13 +353,6 @@ def _projects(value: Any) -> list[str]:
             seen.add(project.casefold())
             out.append(project)
     return out
-
-
-def _folder_name(name: str) -> str:
-    first = name.strip().split()[0]
-    if first in {".", ".."} or first.endswith((".", " ")) or any(char in first for char in "/\\<>:\"|?*") or any(ord(char) < 32 for char in first):
-        raise CommandError("bad_args", "Choose a valid name for the Desktop folder")
-    return first
 
 
 def _existing_legacy(destination: Path, relative: Path) -> Path:

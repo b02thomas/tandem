@@ -25,6 +25,7 @@ from tandem_brain.workspace.onboarding import _save_settings, sync_second_brain_
 
 CARD_KIND = "folder_migration"
 SETTING_KEY = "folderMigration"
+MOVE_KEY = "tandemWorkspaceMove"
 LOCATION_SLOTS = {"raw": folders.SOURCES, "context": folders.CONTEXT, "research": folders.RESEARCH}
 _SKIP_PROJECTS = {".git", "node_modules", "skills", "code"} | set(folders.SLOT_NAMES)
 _NEW_BY_LEGACY = {legacy: new for new, legacy in folders.LEGACY.items()}
@@ -203,11 +204,73 @@ def prepare(home: str | os.PathLike[str], store: Any, cards: Any) -> dict[str, A
     return {"card": card_id, **result}
 
 
+def _desktop_move(home: Path, locations: dict[str, Any] | None) -> dict[str, str] | None:
+    """Only offer the configured Desktop workspace, never the Desktop itself or a linked directory."""
+    # A cleared Settings link overrides any stale workspace in the Store.
+    if not locations or not isinstance(locations.get("root"), str):
+        return None
+    source = _brain_root(locations)
+    desktop = home.parent / "Desktop"
+    if not source or not source.is_absolute() or source.resolve() != source or source == desktop:
+        return None
+    if not source.is_relative_to(desktop) or home.is_relative_to(source):
+        return None
+    projects = Path(locations.get("projects") or source).expanduser()
+    if not projects.is_dir() or not projects.resolve().is_relative_to(source):
+        return None
+    # Keep a parent vault intact when it contains shared context, sources and a projects subdirectory.
+    target = home / ("Projekte" if projects == source else "Second Brain")
+    if os.path.lexists(target) or source.stat().st_dev != home.stat().st_dev:
+        return None
+    return {"from": str(source), "to": str(target), "kind": "workspace"}
+
+
+def _offer_move(home: Path, store: Any, cards: Any) -> str | None:
+    move = _desktop_move(home, _file_locations(home))
+    if not move or store.settings_get().get(MOVE_KEY):
+        return None
+    card_id = cards.prepare({
+        "kind": CARD_KIND, "app": "tandem", "tool": "workspace.move",
+        "title": "Move your Desktop workspace into Tandem?",
+        "why": "Moves this entire folder and its contents. Close other editors first. External links to the old path "
+               "will need updating. Restart Tandem after the move. Dismiss to keep your current location.",
+        "cta": "Move folder", "fields": {"renames": [move]},
+    })
+    store.settings_set({MOVE_KEY: {"card": card_id, "move": move}}, by="system")
+    return card_id
+
+
+def _move_workspace(home: Path, store: Any, card: dict[str, Any]) -> dict[str, Any]:
+    issued = store.settings_get().get(MOVE_KEY)
+    saved = _file_locations(home)
+    move = _desktop_move(home, saved)
+    if (not move or not isinstance(issued, dict) or issued.get("card") != card.get("id")
+            or issued.get("move") != move or card["fields"].get("renames") != [move]):
+        raise CommandError("bad_card", "Workspace or destination changed. No folder was moved.")
+    stored = _store_locations(store)
+    paths = {move["from"]: move["to"]}
+    settings = _moved(saved, paths)
+    updated_store = _moved(stored, paths) if stored else None
+    if not settings:
+        raise CommandError("bad_card", "The workspace location changed")
+    source, target = Path(move["from"]), Path(move["to"])
+    source.rename(target)
+    try:
+        _save_settings(home / "Data" / "settings.json", settings)
+        if updated_store is not None:
+            store.settings_set({"secondBrain": updated_store}, by="system")
+    except Exception:
+        target.rename(source)
+        _save_settings(home / "Data" / "settings.json", saved)
+        raise
+    return {"status": "done", "renamed": [move], "rewritten": [], "skipped": [], "failed": [], "conflicts": []}
+
+
 def prepare_on_start(home: str | os.PathLike[str], store: Any, cards: Any) -> str | None:
     """Once per distinct plan: a new card only when the list changed since the last one."""
     result = plan(home, store)
     if is_empty(result):
-        return None
+        return _offer_move(Path(home).expanduser().resolve(), store, cards)
     seen = store.settings_get().get(SETTING_KEY)
     if isinstance(seen, dict) and seen.get("hash") == result["hash"]:
         return None
@@ -243,6 +306,8 @@ def execute(home: str | os.PathLike[str], store: Any, card: dict[str, Any]) -> d
         raise CommandError("bad_card", "Not a folder migration card")
     home = Path(home).expanduser().resolve()
     fields = card.get("fields") or {}
+    if card.get("tool") == "workspace.move" or any(item.get("kind") == "workspace" for item in fields.get("renames", [])):
+        return _move_workspace(home, store, card)
     card_renames = [item for item in fields.get("renames") or [] if item.get("from") and item.get("to")]
     approved = {(item["from"], item["to"]) for item in card_renames}
     current = plan(home, store)

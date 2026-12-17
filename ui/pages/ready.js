@@ -69,6 +69,12 @@ const shortPath = (p) => String(p || '').split('/').slice(-3).join('/');
 function migrationBlock(c) {
   if (c.kind !== 'folder_migration' || !c.fields) return '';
   const f = c.fields, renames = f.renames || [], conflicts = f.conflicts || [], rewrites = f.rewrites || [];
+  if (c.tool === 'workspace.move' && renames.length === 1) {
+    const move = renames[0];
+    return `<div class="ac-blk" data-mig="${esc(c.id)}" style="overflow-wrap:anywhere">
+      <div class="tiny muted">Current folder</div><code>${esc(move.from)}</code>
+      <div class="tiny muted" style="margin-top:8px">Move to</div><code>${esc(move.to)}</code></div>`;
+  }
   const row = (x) => `<li class="mono" style="font-size:11.5px">${esc(shortPath(x.from))} → <b>${esc(String(x.to || '').split('/').pop())}</b></li>`;
   return `<div class="ac-blk" data-mig="${esc(c.id)}"><div class="ac-bh">${ic('folder', 14)}<b>${renames.length} folder${renames.length === 1 ? '' : 's'}</b><span class="tiny muted">renamed when you send</span></div>
     <ul class="col" style="gap:2px;margin:6px 0 0 16px">${renames.map(row).join('')}</ul>

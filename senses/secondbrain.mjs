@@ -343,9 +343,9 @@ export function desktopDir(home, { platform = process.platform, env = process.en
   } catch { dir = ''; }
   return dir && !dir.includes('%') && p.isAbsolute(dir) ? p.normalize(dir) : plain;
 }
-/** Where the setup guide's default one goes: <Desktop>/<name> (desktopDir, brainName). */
-export const desktopBrainDir = (home, name = 'Second Brain', opts) => pathOf(opts?.platform).join(desktopDir(home, opts), name);
-/** Makes (or fills in) <Desktop>/<name>: when it's already there, the locations found in it by name are kept
+/** The legacy setup choice keeps its wire name, but uses the Tandem folder. */
+export const desktopBrainDir = (home, name = 'Second Brain', opts) => pathOf(opts?.platform).join(home, 'Tandem', name);
+/** Makes (or fills in) ~/Tandem/<name>: when it's already there, the locations found in it by name are kept
  *  and only the missing folders and starter files are added, never over a file. → createBrain's result. */
 export function makeDesktopBrain(home, name, opts) {
   const root = desktopBrainDir(home, name, opts), found = detectLocations(root), l = { root };

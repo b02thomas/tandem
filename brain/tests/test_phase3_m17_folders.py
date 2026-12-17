@@ -31,10 +31,10 @@ def test_template_has_no_underscore_folders():
 
 
 def test_new_workspace_scaffolds_context_research_sources(tmp_path: Path):
-    home, desktop = tmp_path / "Tandem", tmp_path / "Desktop"
+    home = tmp_path / "Tandem"
     store = open_store(home)
     try:
-        result = create_workspace(home, store, {"name": "Ada", "projects": ["Verein"]}, desktop_root=desktop)
+        result = create_workspace(home, store, {"name": "Ada", "projects": ["Verein"]})
         project = Path(result["root"]) / "Verein"
         assert sorted(p.name for p in project.iterdir() if p.is_dir()) == ["context", "research", "sources"]
         rules = (project / "AGENTS.md").read_text(encoding="utf-8")
@@ -348,13 +348,13 @@ def test_a_new_config_file_goes_into_the_legacy_folder_until_it_is_renamed(tmp_p
 
 
 def test_workspace_create_keeps_the_legacy_slots_of_an_existing_project(tmp_path: Path):
-    home, desktop = tmp_path / "Tandem", tmp_path / "Desktop"
-    project = desktop / "Ada" / "Projekte" / "Verein"
+    home = tmp_path / "Tandem"
+    project = home / "Projekte" / "Verein"
     (project / "_context").mkdir(parents=True)
     (project / "_context" / "wichtig.md").write_text("x", encoding="utf-8")
     store = open_store(home)
     try:
-        create_workspace(home, store, {"name": "Ada", "projects": ["Verein"]}, desktop_root=desktop)
+        create_workspace(home, store, {"name": "Ada", "projects": ["Verein"]})
         assert sorted(p.name for p in project.iterdir() if p.is_dir()) == ["_context", "research", "sources"]
         assert folders.pick(project, folders.CONTEXT) == project / "_context"
     finally:
@@ -699,3 +699,65 @@ def test_project_context_is_read_from_the_configured_projects_root(tmp_path):
         "root": str(brain), "projects": str(brain / "Projekte"), "raw": "", "context": "", "research": "", "agents": ""}}), encoding="utf-8")
     assert "Seminar on Friday." in build_context(home, project="Studium")["text"]
     assert "Board meeting." in build_context(home, project="Verein")["text"]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_one_time_move_to_tandem_requires_own_approval(tmp_path, nested):
+    home = tmp_path / "Tandem"
+    source = tmp_path / "Desktop" / "Ada OS"
+    if not nested:
+        source /= "Projekte"
+    projects = source / "Projekte" if nested else source
+    (projects / "Study" / "sources").mkdir(parents=True)
+    (projects / "Study/sources/a.txt").write_text("original")
+    (source / "context").mkdir()
+    store = open_store(home)
+    try:
+        create_workspace(home, store, {"name": "Ada", "existing": str(source), "projects": []})
+        cards = Cards(home, store)
+        cid = mf.prepare_on_start(home, store, cards)
+        assert cid and source.is_dir()
+        assert mf.prepare_on_start(home, store, cards) is None
+        card = next(c for c in cards.list() if c["id"] == cid)
+        target = home / ("Second Brain" if nested else "Projekte")
+        with pytest.raises(CommandError):
+            mf.execute(home, store, {**card, "id": "unissued"})
+        target.mkdir()
+        with pytest.raises(CommandError):
+            mf.execute(home, store, card)
+        assert source.is_dir()
+        target.rmdir()
+        assert mf.execute(home, store, card)["status"] == "done"
+        saved = json.loads((home / "Data/settings.json").read_text())["secondBrain"]
+        assert saved == store.settings_get()["secondBrain"]
+        assert saved["root"] == str(target) and saved["context"] == str(target / "context")
+        assert (Path(saved["projects"]) / "Study/sources/a.txt").read_text() == "original"
+        assert not source.exists() and mf.prepare_on_start(home, store, cards) is None
+    finally:
+        store.close()
+
+
+def test_move_preserves_independent_store_and_honours_a_cleared_link(tmp_path):
+    home = tmp_path / "Tandem"
+    source = tmp_path / "Desktop/Ada/Projekte"
+    source.mkdir(parents=True)
+    store = open_store(home)
+    try:
+        create_workspace(home, store, {"name": "Ada", "existing": str(source), "projects": []})
+        cards = Cards(home, store)
+        cid = mf.prepare_on_start(home, store, cards)
+        card = next(c for c in cards.list() if c["id"] == cid)
+        path = home / "Data/settings.json"
+        original = path.read_text()
+        path.write_text(json.dumps({"secondBrain": None}))
+        with pytest.raises(CommandError):
+            mf.execute(home, store, card)
+        assert source.exists()
+        path.write_text(original)
+        independent = {"root": str(tmp_path / "Other"), "raw": str(tmp_path / "share")}
+        store.settings_set({"secondBrain": independent}, by="you")
+        mf.execute(home, store, card)
+        assert store.settings_get()["secondBrain"] == independent
+        assert json.loads(path.read_text())["secondBrain"]["root"] == str(home / "Projekte")
+    finally:
+        store.close()

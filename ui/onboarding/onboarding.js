@@ -128,14 +128,14 @@ async function loadIntegrationState() {
 /* ---------- steps ---------- */
 const wakeWord = () => (S.wakeWord && S.wakeWord.trim()) || `Hey ${S.app}`;
 const first = () => (S.name.trim().split(/\s+/)[0] || '').replace(/[\/\\:]/g, '');
-const brainPath = () => S.brainMode === 'existing' && S.existing ? S.existing : `~/Desktop/${first() || 'Name'}/Projekte`;
+const brainPath = () => S.brainMode === 'existing' && S.existing ? S.existing : `~/Tandem/Projekte`;
 const nAI = () => Object.keys(S.ai).filter((k) => S.ai[k] && S.signed[k]).length + Object.values(S.keys).filter(Boolean).length + Object.values(S.local).filter(Boolean).length;
 const STEPS = [
   { id: 'name', t: 'Welcome', ok: () => first().length > 0, quip: () => `Hi! I'm ${S.app}.`,
     h: () => `<div class="build"><div class="kicker">Setup · about 2 minutes</div><h1>Hi, I'm ${esc(S.app)}. What's your name?</h1><p class="lead">I work on your Mac, next to you: mail, calendar, notes and your projects. First, what should I call you?</p>
       <div class="blk"><label class="field"><input id="in-name" value="${esc(S.name)}" placeholder="Your first name" autocomplete="given-name" spellcheck="false" aria-label="Your first name" maxlength="40"></label>
-      <div class="path" id="name-path">${ic('folder', 15)}<span>Your files will live on your Desktop:</span><code id="np">~/Desktop/<b>${esc(first() || 'Name')}</b>/Projekte</code></div>
-      <p class="hint">Everything stays on this Mac. You can rename the folder later.</p></div></div>` },
+      <div class="path" id="name-path">${ic('folder', 15)}<span>Your projects will live in</span><code id="np">~/<b>Tandem</b>/Projekte</code></div>
+      <p class="hint">Everything stays on this Mac. You can choose an existing folder during setup.</p></div></div>` },
   { id: 'look', t: 'My look', ok: () => true, quip: () => 'Pick a colour for me.',
     h: () => `<div class="build"><div class="kicker">Look</div><h1>How should I look on your screen?</h1><p class="lead">I sit in the ask bar while the workspace is open and follow your cursor when it's closed.</p>
       <div class="blk"><span class="lbl">Colour</span><div class="sw" role="radiogroup" aria-label="Orb colour">${Object.keys(COL).map((k) => `<button type="button" role="radio" aria-checked="${S.color === k}" class="${S.color === k ? 'on' : ''}" data-act="color" data-v="${k}" style="--c0:${COL[k][0]};--c:${COL[k][1]};--c2:${COL[k][3]}"><i></i>${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div></div>
@@ -163,15 +163,15 @@ const STEPS = [
       <div class="blk rows"><div class="row"><div class="tx"><b>Auto-listen</b><span>The mic opens when I ask you something</span></div><button type="button" class="tog ${S.autolisten ? 'on' : ''}" role="switch" aria-checked="${S.autolisten}" aria-label="Auto-listen" data-act="autolisten"></button></div>
         <div class="row"><div class="tx"><b>Wake word</b><span>Say “${esc(wakeWord())}” to talk. Listening for it happens on this Mac only.</span></div><button type="button" class="tog ${S.wake ? 'on' : ''}" role="switch" aria-checked="${S.wake}" aria-label="Wake word" data-act="wake"></button></div>
         ${S.wake ? `<div class="row wake"><div class="tx"><b>Your wake word</b><span>Two or three syllables work best. Avoid words you say all the time.</span></div><label class="field sm" style="width:200px"><input id="in-wake" value="${esc(wakeWord())}" maxlength="30" aria-label="Custom wake word" spellcheck="false"></label><button type="button" class="btn s sm" data-act="waketry">${ic('mic', 13)}Try it</button></div>` : ''}</div></div>` },
-  { id: 'brain', t: 'Second brain', ok: () => S.brainMode === 'desktop' || !!S.existing, quip: () => `On your Desktop, ${first() || 'friend'}.`,
-    h: () => `<div class="build"><div class="kicker">Your files</div><h1>Your Second Brain</h1><p class="lead">One folder for your projects, on the Desktop so you find everything in Finder. I read each project's <code>context</code> and write only where you allow it.</p>
+  { id: 'brain', t: 'Second brain', ok: () => S.brainMode === 'desktop' || !!S.existing, quip: () => `Your projects, together in Tandem.`,
+    h: () => `<div class="build"><div class="kicker">Your files</div><h1>Your Second Brain</h1><p class="lead">Your projects, notes and agents share one Tandem folder in your home directory. I read each project's <code>context</code> and write only where you allow it.</p>
       <div class="blk"><div class="cards c2">
-        <button type="button" class="choice ${S.brainMode === 'desktop' ? 'on' : ''}" data-act="brainmode" data-v="desktop" aria-pressed="${S.brainMode === 'desktop'}"><span class="tick">${S.brainMode === 'desktop' ? drawChk(11) : ''}</span><b>${ic('folder', 15)}Create it on the Desktop</b><span class="mono" style="font-size:12px">~/Desktop/${esc(first() || 'Name')}/Projekte</span><span class="badge b" style="margin-top:6px;align-self:flex-start">Recommended</span></button>
+        <button type="button" class="choice ${S.brainMode === 'desktop' ? 'on' : ''}" data-act="brainmode" data-v="desktop" aria-pressed="${S.brainMode === 'desktop'}"><span class="tick">${S.brainMode === 'desktop' ? drawChk(11) : ''}</span><b>${ic('folder', 15)}Keep projects in Tandem</b><span class="mono" style="font-size:12px">~/Tandem/Projekte</span><span class="badge b" style="margin-top:6px;align-self:flex-start">Recommended</span></button>
         <button type="button" class="choice ${S.brainMode === 'existing' ? 'on' : ''}" data-act="brainmode" data-v="existing" aria-pressed="${S.brainMode === 'existing'}"><span class="tick">${S.brainMode === 'existing' ? drawChk(11) : ''}</span><b>${ic('folder', 15)}Use a folder I have</b><span>${S.existing ? `<span class="mono" style="font-size:12px">${esc(S.existing)}</span>` : 'Obsidian vault, iCloud folder…'}</span>${S.brainMode === 'existing' ? `<span class="btn s sm" style="margin-top:6px;align-self:flex-start" data-act="choose">Choose folder…</span>` : ''}</button></div></div>
       <div class="blk"><span class="lbl">Start with these projects</span><div class="chips">${PROJ.concat(S.projects.filter((p) => !PROJ.includes(p))).map((p) => `<button type="button" class="chip ${S.projects.includes(p) ? 'on' : ''}" data-act="proj" data-v="${esc(p)}" aria-pressed="${S.projects.includes(p)}">${S.projects.includes(p) ? ic('check', 12, 2.6) : ic('plus', 12)}${esc(p)}</button>`).join('')}
         <label class="field sm" style="width:170px;height:32px;border-radius:16px"><input id="in-proj" placeholder="+ Add your own" aria-label="Add a project" maxlength="30"></label></div>
       <div class="tree" id="tree">${treeHtml()}</div>
-      <p class="hint">${ic('brain', 12)} My own notes, rules and prepared cards live separately in <code>~/${esc(S.app)}/</code>.</p></div></div>` },
+      <p class="hint">${ic('brain', 12)} Tandem keeps notes, agents and approval cards in <code>~/Tandem/</code>.</p></div></div>` },
   { id: 'apps', t: 'Your apps', opt: true, ok: () => true, quip: () => 'Connect what you use. Or later.',
     h: () => `<div class="build"><div class="kicker">Optional</div><h1>Connect your apps</h1><p class="lead">I read what comes in, sort it and prepare replies. Nothing is sent without your click.</p>
       <div class="blk rows">${APPS.map(([k, n, c, t, d]) => `<div class="row"><span class="tile" style="background:${c};width:32px;height:32px;border-radius:8px">${t}</span><div class="tx"><b>${n}</b><span>${d}</span></div>${S.apps[k] === 2 ? `<span class="ok">${drawChk(13)}Connected</span>` : S.apps[k] === 1 ? `<span class="ok" style="color:var(--muted)">Waiting for the browser…</span>` : `<button type="button" class="btn s sm" data-act="app" data-v="${k}">Connect</button>`}</div>`).join('')}</div></div>` },
@@ -202,7 +202,8 @@ function seg(act, opts, cur) { return `<div class="seg" role="radiogroup" data-s
 function placePills(anim) { $$('.seg').forEach((s) => { const on = $('button.on', s), p = $('.pill', s); if (!on) { p.style.display = 'none'; return; } if (!anim) p.style.transition = 'none'; p.style.width = on.offsetWidth + 'px'; p.style.transform = `translateX(${on.offsetLeft - 2}px)`; if (!anim) { void p.offsetWidth; p.style.transition = ''; } }); }
 function treeHtml(fresh) {
   const root = brainPath().replace(/\/$/, ''), parts = root.split('/');
-  return `<div class="d">${esc(parts.slice(0, -1).join('/'))}/</div><div class="d" style="padding-left:14px">${esc(parts[parts.length - 1])}/ <span class="n">your Second Brain</span></div>` +
+  if (S.brainMode === 'existing' && S.existing) return `<div class="d">${esc(root)}/</div><div class="n">Your existing files stay in place.</div>`;
+  return `<div class="d">${esc(parts.slice(0, -1).join('/'))}/</div><div class="n" style="padding-left:14px">Agents/ · Memory/ · Prepared/ · config/</div><div class="d" style="padding-left:14px">${esc(parts[parts.length - 1])}/ <span class="n">your Second Brain</span></div>` +
     S.projects.map((p) => `<div class="${fresh === p ? 'new' : ''}" style="padding-left:28px"><span class="d">${esc(p)}/</span><span class="n">context/ · research/ · sources/</span></div>`).join('');
 }
 
@@ -348,7 +349,7 @@ let saveTimer;
 const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => saveProgress().catch((error) => showError(error.message || String(error))), 250); };
 document.addEventListener('input', (e) => {
   if (e.target.id === 'in-wake') { S.wakeWord = e.target.value; const sp = e.target.closest('.rows').querySelector('.row:nth-child(2) .tx span'); if (sp) sp.textContent = `Say “${wakeWord()}” to talk. Listening for it happens on this Mac only.`; saveSoon(); return; }
-  if (e.target.id === 'in-name') { S.name = e.target.value; mode = 'listen'; clearTimeout(window._lt); window._lt = setTimeout(() => { mode = 'idle'; }, 700); $('#np').textContent = `~/Desktop/${first() || 'Name'}/Projekte`; $('#next').disabled = !STEPS[0].ok(); $$('#steps li')[0].classList.toggle('done', false); saveSoon(); }
+  if (e.target.id === 'in-name') { S.name = e.target.value; mode = 'listen'; clearTimeout(window._lt); window._lt = setTimeout(() => { mode = 'idle'; }, 700); $('#next').disabled = !STEPS[0].ok(); $$('#steps li')[0].classList.toggle('done', false); saveSoon(); }
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'in-proj') { const v = e.target.value.trim().replace(/[\/\\:]/g, ''); if (v && !S.projects.includes(v)) { A.proj(v); saveProgress().catch((error) => showError(error.message || String(error))); setTimeout(() => $('#in-proj')?.focus(), 0); } return; }

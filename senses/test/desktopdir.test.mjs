@@ -1,6 +1,4 @@
-// Where the default second brain goes: the user's real Desktop folder, not always ~/Desktop. Windows with OneDrive
-// backup moves it (the registry's User Shell Folders says where), and Linux names it per language (XDG_DESKTOP_DIR in
-// ~/.config/user-dirs.dirs). No system calls: the registry query and the file read are stand-ins. Run: npm test
+// Desktop discovery remains independent of the workspace under Tandem.
 import assert from 'node:assert/strict';
 import { desktopBrainDir, desktopDir } from '../secondbrain.mjs';
 
@@ -12,7 +10,7 @@ reg.calls = [];
 const kim = 'C:\\Users\\kim';
 assert.equal(desktopDir(kim, { platform: 'win32', env: {}, run: reg(REG('%USERPROFILE%\\OneDrive\\Desktop')) }), 'C:\\Users\\kim\\OneDrive\\Desktop', 'OneDrive Desktop');
 assert.ok(reg.calls.some((c) => c.startsWith('reg query') && c.includes('User Shell Folders') && c.includes('Desktop')), 'asks the registry');
-assert.equal(desktopBrainDir(kim, 'Kim OS', { platform: 'win32', env: {}, run: reg(REG('%USERPROFILE%\\OneDrive\\Desktop')) }), 'C:\\Users\\kim\\OneDrive\\Desktop\\Kim OS', 'the brain goes on that Desktop');
+assert.equal(desktopBrainDir(kim, 'Kim OS', { platform: 'win32', env: {}, run: reg(REG('%USERPROFILE%\\OneDrive\\Desktop')) }), 'C:\\Users\\kim\\Tandem\\Kim OS', 'the workspace stays inside Tandem even with a redirected Desktop');
 // Other variables come from the environment; an absolute path is used as it is.
 assert.equal(desktopDir(kim, { platform: 'win32', env: { OneDrive: 'D:\\OneDrive - Work' }, run: reg(REG('%OneDrive%\\Desktop')) }), 'D:\\OneDrive - Work\\Desktop');
 assert.equal(desktopDir(kim, { platform: 'win32', env: {}, run: reg(REG('E:\\Desk')) }), 'E:\\Desk');
@@ -34,5 +32,5 @@ for (const read of [dirs(''), () => { throw Object.assign(new Error('nope'), { c
 
 // macOS: always ~/Desktop.
 assert.equal(desktopDir('/Users/kim', { platform: 'darwin', env: {} }), '/Users/kim/Desktop');
-assert.equal(desktopBrainDir('/Users/kim', 'Kim OS', { platform: 'darwin', env: {} }), '/Users/kim/Desktop/Kim OS');
+assert.equal(desktopBrainDir('/Users/kim', 'Kim OS', { platform: 'darwin', env: {} }), '/Users/kim/Tandem/Kim OS');
 console.log('desktopdir: the real Desktop on Windows, Linux and macOS ok');
