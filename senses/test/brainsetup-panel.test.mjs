@@ -1,7 +1,7 @@
 // The Second brain page's "Create a New One": the real panel/index.html + panel.js run in a linkedom DOM inside
 // node:vm, in its browser preview (sample data), with the state's home folder set. Picking Create a New One fills
-// the parent folder with ~/Desktop and the name with the sidecar's default ("Sam OS"), so the root it checks (and
-// would make) is ~/Desktop/Sam OS. No browser, no app. Run: npm test
+// the parent folder with ~/Tandem and the name with the sidecar's default ("Sam OS"), so the root it checks (and
+// would make) is ~/Tandem/Sam OS. No browser, no app. Run: npm test
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -46,10 +46,10 @@ await tick(20);
 assert.equal($('#sb-name').value, 'Sam OS', 'Create a New One: the name is the default one, "Sam OS"');
 const parentRow = [...w.document.querySelectorAll('.setting')].find((n) => n.textContent.startsWith('Parent folder'));
 assert.ok(parentRow, 'the parent folder row shows');
-assert.match(parentRow.textContent, /\/Users\/sam\/Desktop/, 'Create a New One: the parent folder is ~/Desktop');
+assert.match(parentRow.textContent, /\/Users\/sam\/Tandem/, 'Create a New One: the parent folder is ~/Tandem');
 const check = sent.filter((m) => m.type === 'secondbrain' && m.op === 'check' && m.mode === 'create').at(-1);
 assert.ok(check, 'the new root is checked straight away');
-assert.equal(check.form.root, `${HOME}/Desktop/Sam OS`, 'so the root is ~/Desktop/Sam OS');
-assert.equal(check.form.context, `${HOME}/Desktop/Sam OS/context`, 'with the usual folders in it');
-console.log('brainsetup-panel: Create a New One starts at ~/Desktop/<First> OS ok');
+assert.equal(check.form.root, `${HOME}/Tandem/Sam OS`, 'so the root is ~/Tandem/Sam OS');
+assert.equal(check.form.context, `${HOME}/Tandem/Sam OS/context`, 'with the usual folders in it');
+console.log('brainsetup-panel: Create a New One starts at ~/Tandem/<First> OS ok');
 process.exit(0); // the page's own timers (the Home page's clock) would keep it running
