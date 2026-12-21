@@ -3641,7 +3641,7 @@ name = "tandem"
 version = "0.2.15"
 dependencies = [
  "futures-core",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "global-hotkey",
  "gtk",
  "objc2",
