@@ -31,6 +31,9 @@ __pycache__/
 .env.*
 !.env.example
 
+# Local planning docs (kept on disk, not pushed to public GitHub)
+docs/phase-*/
+
 # Any other build output
 dist/
 target/
