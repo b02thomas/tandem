@@ -243,12 +243,14 @@ def _invoke(
         import subprocess
         target = str(args["target"]).strip()
         app_name = str(args.get("app") or "").strip()
-        if not target or "\0" in target:
-            raise CommandError("bad_args", "target is required")
+        if not target or "\0" in target or target.startswith("-"):
+            raise CommandError("bad_args", "target is required and must not start with '-'")
+        if app_name.startswith("-"):
+            raise CommandError("bad_args", "app name must not start with '-'")
         if re.match(r"^(file|javascript|data|ssh|ftp|telnet):", target, re.IGNORECASE):
             raise CommandError("blocked", "Dangerous URL scheme blocked")
         if re.match(r"^https?://", target, re.IGNORECASE):
-            cmd = ["open", *(["-a", app_name] if app_name else []), target]
+            cmd = ["open", *(["-a", app_name] if app_name else []), "--", target]
         else:
             if any(ch in target for ch in ("/", "\\", ":", ";", "|", "&", "`", "$")):
                 raise CommandError("blocked", "Provide a plain app name or http/https URL")

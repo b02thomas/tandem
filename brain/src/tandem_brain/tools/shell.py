@@ -41,8 +41,16 @@ def _check_command(command: str) -> None:
             raise CommandError("blocked", "Command blocked by Tandem safety policy")
 
 
+_SECRET_ENV_PREFIXES = ("TANDEM_", "AWS_", "GH_", "GITHUB_", "OPENAI_", "ANTHROPIC_", "GEMINI_", "GOOGLE_", "COMPOSIO_")
+_SECRET_ENV_SUFFIXES = ("_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_CREDENTIALS")
+
+
 def _clean_env() -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("TANDEM_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.upper().startswith(_SECRET_ENV_PREFIXES) and not k.upper().endswith(_SECRET_ENV_SUFFIXES)
+    }
     env.update(GIT_SAFE)
     return env
 

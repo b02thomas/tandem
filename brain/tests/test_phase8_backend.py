@@ -143,3 +143,35 @@ def test_m36_project_onboard_tool_always_creates_approval_card(tmp_path: Path):
     cards = store.read({"entity": "card", "id": res["card_id"]})
     assert cards and cards[0]["kind"] == CARD_KIND and cards[0]["status"] == "open"
     store.close()
+
+
+def test_security_hardening_shell_env_app_open_and_onboarding(tmp_path: Path, monkeypatch):
+    import pytest
+    from tandem_brain.errors import CommandError
+    from tandem_brain.tools.shell import _clean_env
+    from tandem_brain.workspace.project_onboarding import apply_onboarding
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret")
+    monkeypatch.setenv("MY_CUSTOM_TOKEN", "tok-test-secret")
+    monkeypatch.setenv("TANDEM_TOKEN", "tandem-secret")
+    env = _clean_env()
+    assert "OPENAI_API_KEY" not in env
+    assert "MY_CUSTOM_TOKEN" not in env
+    assert "TANDEM_TOKEN" not in env
+
+    store = Store(":memory:")
+    app_open = _handlers(store)["app.open"]
+    with pytest.raises(CommandError):
+        app_open(target="--reveal")
+    with pytest.raises(CommandError):
+        app_open(target="https://example.com", app="-evil")
+    store.close()
+
+    home = tmp_path / "Tandem"
+    home.mkdir()
+    plan = plan_project(home, "Demo\n## Injected", goal="Line1\nLine2")
+    assert "\n## Injected" not in plan["files"]["AGENTS.md"]
+    assert "Line1 Line2" in plan["files"]["AGENTS.md"]
+
+    with pytest.raises(CommandError):
+        apply_onboarding(home, None, {**plan, "path": str(tmp_path / "escape")})

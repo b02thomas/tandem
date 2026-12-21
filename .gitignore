@@ -31,7 +31,8 @@ __pycache__/
 .env.*
 !.env.example
 
-# Local planning docs (kept on disk, not pushed to public GitHub)
+# Local planning docs & design scratch (kept on disk, not pushed to public GitHub)
+design/
 docs/phase-*/
 docs/art/jarvis-*.gif
 docs/jarvis-*.html

@@ -28,14 +28,19 @@ def slugify_project(name: str) -> str:
     return slug
 
 
+def _one_line(value: str) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
 def _agents_md(slug: str, name: str, project_type: str, goal: str, dirs: list[str]) -> str:
-    goal_line = goal.strip() or "Describe the main outcome of this project."
+    safe_name = _one_line(name)
+    goal_line = _one_line(goal) or "Describe the main outcome of this project."
     dir_lines = [
         f"- `{d}/` — read-only source material; never edit or delete" if d == "sources" else f"- `{d}/`"
         for d in dirs
     ]
     return "\n".join([
-        f"# {name} — AGENTS.md",
+        f"# {safe_name} — AGENTS.md",
         "",
         f"> Type: `{project_type}` · Project folder: `projects/{slug}/`",
         "",
@@ -65,9 +70,10 @@ def _claude_md() -> str:
 
 
 def _context_md(slug: str, name: str, project_type: str, goal: str) -> str:
-    goal_line = goal.strip() or "Pending initial brief."
+    safe_name = _one_line(name)
+    goal_line = _one_line(goal) or "Pending initial brief."
     return "\n".join([
-        f"# {name} — CONTEXT.md",
+        f"# {safe_name} — CONTEXT.md",
         "",
         f"- Slug: `{slug}`",
         f"- Type: `{project_type}`",
@@ -97,7 +103,10 @@ def plan_project(
     # Deduplicate preserving order
     chosen_dirs = list(dict.fromkeys(chosen_dirs))
 
-    target_dir = root / "projects" / slug
+    projects_root = (root / "projects").resolve()
+    target_dir = (projects_root / slug).resolve()
+    if not target_dir.is_relative_to(projects_root):
+        raise CommandError("blocked", "Project path escapes projects/ directory")
     files: dict[str, str] = {
         "AGENTS.md": _agents_md(slug, clean_name, ptype, goal, chosen_dirs),
         "CONTEXT.md": _context_md(slug, clean_name, ptype, goal),
@@ -150,7 +159,10 @@ def apply_onboarding(
     force: bool = False,
 ) -> dict[str, Any]:
     """Write planned directories and files safely (skips existing files unless force=True)."""
-    target_dir = Path(plan["path"]) if plan.get("path") else Path(home).expanduser().resolve() / "projects" / plan["slug"]
+    projects_root = (Path(home).expanduser().resolve() / "projects").resolve()
+    target_dir = (Path(plan["path"]) if plan.get("path") else projects_root / plan["slug"]).resolve()
+    if not target_dir.is_relative_to(projects_root):
+        raise CommandError("blocked", "Project path escapes projects/ directory")
     target_dir.mkdir(parents=True, exist_ok=True)
     created_dirs: list[str] = []
     for rel_dir in plan["dirs"]:
