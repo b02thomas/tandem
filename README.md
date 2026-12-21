@@ -33,20 +33,20 @@ Tandem is built from [EricTechPro/jarvis](https://github.com/EricTechPro/jarvis)
 macOS and Linux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/EricTechPro/jarvis/main/get.sh | bash
+curl -fsSL https://raw.githubusercontent.com/b02thomas/tandem/main/get.sh | bash
 ```
 
 Windows (PowerShell):
 
 ```powershell
-curl.exe -fsSL https://raw.githubusercontent.com/EricTechPro/jarvis/main/get.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
+curl.exe -fsSL https://raw.githubusercontent.com/b02thomas/tandem/main/get.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
 ```
 
 Build from source instead:
 
 ```bash
-git clone https://github.com/EricTechPro/jarvis.git
-cd jarvis
+git clone https://github.com/b02thomas/tandem.git
+cd tandem
 (cd senses && npm ci && npm test)
 ./scripts/build.sh
 ```

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tandem one-line installer for macOS and Linux.
 #
-#   curl -fsSL https://raw.githubusercontent.com/EricTechPro/jarvis/main/get.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/b02thomas/tandem/main/get.sh | bash
 #
 # macOS: downloads the latest release's DMG for this Mac's chip, puts Tandem.app in /Applications (or
 # ~/Applications when /Applications isn't writable) and opens it. Files curl downloads carry no Gatekeeper
@@ -15,7 +15,7 @@
 #
 # Environment:
 #   TANDEM_VERSION    same as --version
-#   TANDEM_REPO       GitHub owner/repo to download from (default EricTechPro/jarvis)
+#   TANDEM_REPO       GitHub owner/repo to download from (default b02thomas/tandem)
 #   TANDEM_URL        exact file URL to install instead (file:// works; used for testing)
 #   TANDEM_APP_DIR    folder to install into (default /Applications on macOS, ~/Applications on Linux)
 #   Each also accepts its name from before the rename, JARVIS_<NAME>.
@@ -120,7 +120,7 @@ EOF
 
 main() {
   local version="${TANDEM_VERSION:-${JARVIS_VERSION:-}}" open=1
-  local repo="${TANDEM_REPO:-${JARVIS_REPO:-EricTechPro/jarvis}}"
+  local repo="${TANDEM_REPO:-${JARVIS_REPO:-b02thomas/tandem}}"
 
   while [ $# -gt 0 ]; do
     case "$1" in

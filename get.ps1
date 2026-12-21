@@ -1,13 +1,13 @@
 # Tandem one-line installer for Windows 10 and 11 (stock Windows PowerShell 5.1 and the built-in curl.exe).
 #
-#   curl.exe -fsSL https://raw.githubusercontent.com/EricTechPro/jarvis/main/get.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
+#   curl.exe -fsSL https://raw.githubusercontent.com/b02thomas/tandem/main/get.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
 #
 # Downloads the latest release's installer, runs it silently (per user, no admin prompt) and opens Tandem.
 # Use curl.exe, not curl: in Windows PowerShell 5.1, curl is an alias for Invoke-WebRequest.
 #
 # Environment:
 #   TANDEM_VERSION   install that release (for example v0.2.0) instead of the latest
-#   TANDEM_REPO      GitHub owner/repo to download from (default EricTechPro/jarvis)
+#   TANDEM_REPO      GitHub owner/repo to download from (default b02thomas/tandem)
 #   TANDEM_URL       exact installer URL to use instead
 #   TANDEM_NO_OPEN   set to 1 to install without starting Tandem
 #   Each also accepts its name from before the rename, JARVIS_<NAME>.
@@ -24,7 +24,7 @@
   $name = 'Tandem-windows-x64-setup.exe'
   # TANDEM_<NAME>, or JARVIS_<NAME> from before the rename.
   function AppEnv($n) { $v = [Environment]::GetEnvironmentVariable("TANDEM_$n"); if ($v) { $v } else { [Environment]::GetEnvironmentVariable("JARVIS_$n") } }
-  $repo = if (AppEnv 'REPO') { AppEnv 'REPO' } else { 'EricTechPro/jarvis' }
+  $repo = if (AppEnv 'REPO') { AppEnv 'REPO' } else { 'b02thomas/tandem' }
   $url = AppEnv 'URL'
   if (-not $url) {
     if (AppEnv 'VERSION') { $url = "https://github.com/$repo/releases/download/$(AppEnv 'VERSION')/$name" }
