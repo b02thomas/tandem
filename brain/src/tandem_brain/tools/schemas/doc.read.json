@@ -1,0 +1,12 @@
+{
+  "name": "doc.read",
+  "description": "Read and extract structured text, pages, slides or spreadsheet sheets from a PDF, DOCX, XLSX or PPTX file inside a project.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "path": { "type": "string", "description": "Relative path inside the project or workspace" },
+      "project": { "type": "string", "description": "Optional project ID or project name" }
+    },
+    "required": ["path"]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "app.open",
+  "title": "Open app or URL",
+  "description": "Open a local macOS application by name (e.g. 'Safari', 'Notes') or a public http/https URL in the user's browser.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "target": {
+        "type": "string",
+        "description": "App name or http/https URL to open."
+      },
+      "app": {
+        "type": "string",
+        "description": "Optional specific app name to open a URL in."
+      }
+    },
+    "required": ["target"],
+    "additionalProperties": false
+  }
+}

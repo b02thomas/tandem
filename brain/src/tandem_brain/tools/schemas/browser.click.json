@@ -1,0 +1,14 @@
+{
+  "name": "browser.click",
+  "description": "Click a link or button inside Tandem's integrated Stage Browser by visible text or CSS selector. High-risk clicks (send, pay, delete, checkout) require an Approval-Card.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "text": { "type": "string", "description": "Visible button or link text to click." },
+      "selector": { "type": "string", "description": "Optional CSS selector if clicking by selector." },
+      "approved": { "type": "boolean", "description": "True only after Approval-Card confirmation for risky clicks." }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}

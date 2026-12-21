@@ -29,10 +29,11 @@ const drawChk = (s = 13) => `<svg class="ic dchk" width="${s}" height="${s}" vie
 const M = { state: null, pending: null, pendingText: '', keyEdit: null, keyVal: '', showMoreKeys: false };
 async function load(refresh = false) {
   const [auth, clis, keys, local, roles, models] = await Promise.all([request('auth.state'), request('harness.list', { refresh }), request('keys.list'), request('models.local'), request('models.roles'), request('models.list')]);
+  if (refresh) J.resetHarnesses?.();
   M.state = { subs: auth.subs, clis, keys: (keys || []).filter((k) => k.id !== 'composio'), local, roles: roles?.roles ?? roles, models };
   for (const notice of roles?.notifications ?? []) J.toast({ kind: 'warn', title: 'Default model changed', body: notice });
 }
-const reload = () => load().then(() => J.refresh());
+const reload = () => load(true).then(() => J.refresh());
 const sub = (k) => M.state.subs.find((x) => x.k === k), cli = (k) => M.state.clis.find((x) => x.k === k);
 
 /* ---------- tab ---------- */
@@ -45,7 +46,7 @@ J.modelsTab = () => {
     const btn = s.on ? `<button class="btn sm" data-act="mdl-out" data-v="${s.k}">${ic('logout', 13)}Sign out</button>` : wait ? `<button class="btn sm ghost" data-act="mdl-cancel">Cancel</button>${s.paste ? `<button class="btn sm" data-act="mdl-code" data-v="${s.k}">Paste code</button>` : ''}` : `<button class="btn sm p" data-act="mdl-in" data-v="${s.k}">${ic('external', 13)}Sign in</button>`;
     return `<div class="mrow">${logo(s.logo)}<div class="sr-t"><b>${esc(s.n)}</b><span>${status}</span><span class="tiny muted">${esc(s.note)}${c ? ` · CLI: ${c.ver ? `<span style="color:var(--green)">${esc(c.n)} ${esc(c.ver)}</span>` : `<span style="color:var(--amber)">${esc(c.n)} not installed</span>`}` : ''}</span></div><div class="row" style="gap:6px">${btn}</div></div>`;
   };
-  const cliRow = (c) => `<div class="mrow">${c.logo ? logo(c.logo) : ic('terminal', 20)}<div class="sr-t"><b>${esc(c.n)}</b><span>${c.ver ? `<span class="ok-l">${drawChk(12)}Installed · ${esc(c.ver)}</span> <span class="mono tiny muted">${esc(c.path)}</span>` : c.installing ? `<span class="muted"><span class="m-spin" style="display:inline-block;vertical-align:-2px;margin-right:6px"></span>${esc(c.progress || 'Installing…')}</span>` : `<span style="color:var(--amber)">Not found on this Mac</span> <span class="mono tiny muted">${esc(c.inst)}</span>`}</span><span class="tiny muted">${esc(c.login)}</span></div>${c.ver || !c.inst ? `<button class="btn sm ghost" data-act="mdl-check" data-v="${esc(c.k)}">${ic('refresh', 13)}Check again</button>` : c.installing ? '' : `<button class="btn sm" data-act="mdl-install" data-v="${esc(c.k)}">${ic('download', 13)}Download</button>`}</div>`;
+  const cliRow = (c) => `<div class="mrow">${c.logo ? logo(c.logo) : ic('terminal', 20)}<div class="sr-t"><b>${esc(c.n)}</b><span>${c.ver ? `<span class="ok-l">${drawChk(12)}Installed · ${esc(c.ver)}</span> <span class="mono tiny muted">${esc(c.path)}</span>` : c.installing ? `<span class="muted"><span class="m-spin" style="display:inline-block;vertical-align:-2px;margin-right:6px"></span>${esc(c.progress || 'Installing…')}</span>` : `<span style="color:var(--amber)">Not found on this Mac</span> <span class="mono tiny muted">${esc(c.inst)}</span>`}</span><span class="tiny muted">${esc(c.login)}</span></div>${c.k === 'claude-code' ? '<button class="btn sm" data-act="mdl-profile">' + (c.systemProfile ? 'Use Tandem login' : 'Use system login') + '</button>' : ''}${c.ver || !c.inst ? `<button class="btn sm ghost" data-act="mdl-check" data-v="${esc(c.k)}">${ic('refresh', 13)}Check again</button>` : c.installing ? '' : `<button class="btn sm" data-act="mdl-install" data-v="${esc(c.k)}">${ic('download', 13)}Download</button>`}</div>`;
   const keys = M.showMoreKeys ? M.state.keys : M.state.keys.slice(0, 6);
   const keyRow = ({ id: k, name: n, logo: lg, last4 }) => { const val = last4 && `•••• ${last4}`; return `<div class="mrow">${lg ? logo(lg, 30, n) : logo('', 30, n)}<div class="sr-t"><b>${esc(n)}</b><span>${val ? `<span class="ok-l">${drawChk(12)}Key saved · ${esc(val)}</span>` : '<span class="muted">No key</span>'}</span></div>
     ${M.keyEdit === k ? `<input class="inp" style="width:220px" type="password" placeholder="Paste API key" data-in="mdl-key" data-v="${k}" autocomplete="off" spellcheck="false"><button class="btn sm p" data-act="mdl-key-save" data-v="${k}">Save</button><button class="btn sm ghost" data-act="mdl-key-x">Cancel</button>` : val ? `<button class="btn sm ghost" data-act="mdl-key-del" data-v="${k}">Remove</button>` : `<button class="btn sm" data-act="mdl-key-add" data-v="${k}">${ic('plus', 12)}Add key</button>`}</div>`; };
@@ -58,7 +59,12 @@ J.modelsTab = () => {
   };
   return `<div class="small sub" style="margin-bottom:14px;max-width:640px">Sign in with the subscriptions you already pay for (Claude, ChatGPT); everything else, Gemini included, uses an API key. ${esc(J.APPNAME || 'Tandem')} opens your browser, you approve there, and the browser sends you back here. Provider credentials are managed locally.</div>
     <div class="lbl" style="margin:4px 0 6px">Subscriptions</div><div class="mcard">${M.state.subs.map(subRow).join('')}</div>
-    <div class="lbl" style="margin:22px 0 6px">Command-line tools · used as agent harnesses</div><div class="mcard">${M.state.clis.map(cliRow).join('')}<div class="mrow"><span class="lg">${ic('terminal', 15)}</span><div class="sr-t"><b>Your own harness</b><span class="muted">Hermes, OpenCode, Aider… add a folder with <code>HARNESS.toml</code> to <code>~/Tandem/Harnesses/</code></span></div><button class="btn sm ghost" data-act="mdl-harness">${ic('folder', 13)}Open folder</button></div></div>
+    <div class="lbl" style="margin:22px 0 6px">Command-line tools · separate from chat subscriptions</div><div class="mcard">${M.state.clis.map(cliRow).join('')}<div class="mrow"><span class="lg">${ic('terminal', 15)}</span><div class="sr-t"><b>Your own harness</b><span class="muted">Hermes, OpenCode, Aider… add a folder with <code>HARNESS.toml</code> to <code>~/Tandem/Harnesses/</code></span></div><button class="btn sm ghost" data-act="mdl-harness">${ic('folder', 13)}Open folder</button></div></div>
+    <div class="lbl" style="margin:22px 0 6px">Voice assistant · ${esc(M.state.roles.voice)}</div>
+    <div class="mcard"><div class="mrow"><div class="sr-t"><b>Wake word</b><span>Enable the microphone for hands-free activation. Choose the Voice model below.</span></div>
+    ${['Tandem','Master','off'].map(n => '<button class="btn sm" data-act="mdl-voice" data-v="'+n+'">'+(n==='off'?'Off':'Hey '+n)+'</button>').join('')}</div>
+    <div class="mrow"><div class="sr-t"><b>Classic replies</b><span>In Gemini Live, use the menu bar to share one window for 60 seconds.</span></div>
+    <button class="btn sm" data-act="mdl-voice" data-v="tts">Speak (TTS)</button><button class="btn sm" data-act="mdl-voice" data-v="text">Text</button></div></div>
     <div class="lbl" style="margin:22px 0 6px">API keys</div><div class="mcard">${keys.map(keyRow).join('')}<button class="mmore" data-act="mdl-more">${M.showMoreKeys ? 'Show fewer' : `Show ${M.state.keys.length - 6} more providers`}</button></div>
     <div class="lbl" style="margin:22px 0 6px">Local models</div><div class="mcard">${M.state.local.map(localRow).join('')}<div class="mrow"><span class="lg">${ic('cpu', 15)}</span><div class="sr-t"><b>Custom server</b><span class="muted">Any OpenAI-compatible URL: llama.cpp, vLLM, oMLX (up to 8)</span></div><button class="btn sm" data-dlg="mdl-custom">${ic('plus', 12)}Add</button></div></div>
     <div class="lbl" style="margin:22px 0 6px">Default model per role · <span class="mono" style="text-transform:none;letter-spacing:0">config/models.toml</span></div><div class="mcard">${[
@@ -75,7 +81,9 @@ J.modelsTab = () => {
 
 /* ---------- sign-in: the brain opens the browser; progress comes back as `auth` events ---------- */
 on('auth', ({ provider, phase, text, error }) => {
-  if (phase === 'status' && text) {
+  if (phase === 'code') {
+    M.pendingText = 'Paste the code from the browser here.'; J.refresh();
+  } else if (phase === 'status' && text) {
     M.pendingText = text; J.refresh();
   } else if (phase === 'browser') {
     M.pendingText = 'Waiting for your browser…'; J.refresh();
@@ -96,7 +104,23 @@ on('harness', ({ name, installed, progress }) => {
 window.addEventListener('focus', () => {
   if (M.state && document.querySelector('[data-act="mdl-harness"]')) load(true).then(() => J.refresh());
 });
-J.act['mdl-in'] = async (el) => { M.pending = el.dataset.v; M.pendingText = 'Starting sign-in…'; J.refresh(); await request('auth.login', { provider: el.dataset.v }); };
+J.act['mdl-voice'] = async el => {
+  const name = el.dataset.v;
+  const state = await request('settings.assistant', { action: ['tts','text'].includes(name) ? name : 'wake', name });
+  J.toast({ title: 'Voice assistant', body: 'Wake word · ' + state.wake + ' / Classic · ' + state.replies });
+};
+J.act['mdl-profile'] = async () => {
+  await request('harness.claude_profile', { system: !cli('claude-code').systemProfile });
+  await reload();
+};
+J.act['mdl-in'] = async (el) => {
+  M.pending = el.dataset.v; M.pendingText = 'Starting sign-in…'; J.refresh();
+  try { await request('auth.login', { provider: el.dataset.v }); }
+  catch (error) {
+    M.pending = null; M.pendingText = ''; J.refresh();
+    J.toast({ kind: 'warn', title: 'Sign-in failed', body: error.message });
+  }
+};
 J.act['mdl-cancel'] = async () => { M.pending = null; M.pendingText = ''; await request('auth.cancel'); J.refresh(); };
 J.act['mdl-code'] = (el) => J.dialog('mdl-code', { prov: el.dataset.v });
 J.dlg('mdl-code', { page: 'settings', title: 'Paste the sign-in code', sub: 'If your browser could not hand the sign-in back to the app, the provider page shows a code instead.', tool: 'sign_in_with_code(provider, code)', ok_label: 'Sign in', fields: [{ k: 'code', label: 'Code from the browser', ph: 'e.g. 4F2A-91XC' }],
@@ -142,4 +166,20 @@ J.act['mdl-key-save'] = async (el) => {
 J.act['mdl-key-del'] = async (el) => { await request('keys.delete', { id: el.dataset.v }); await reload(); };
 J.act['mdl-more'] = () => { M.showMoreKeys = !M.showMoreKeys; J.refresh(); };
 J.act['mdl-local'] = async (el) => { await reload(); const l = M.state.local.find((x) => x.k === el.dataset.v); J.toast({ kind: l.state === 'running' ? 'ok' : 'warn', title: l.state === 'running' ? `${l.n}: ${l.models.length} models` : `${l.n} is not running`, body: l.models.join(', ') || 'Start its local server, then detect again.' }); };
-J.inp['mdl-role'] = async (el) => { await request('models.set_role', { role: el.dataset.v, model: el.value }); const roles = await request('models.roles'); M.state.roles = roles?.roles ?? roles; J.toast({ kind: 'ok', title: 'Default saved', body: `${el.dataset.v} = ${el.value} in config/models.toml` }); };
+J.inp['mdl-role'] = async (el, event) => {
+  if (event?.type === 'input' || el.disabled) return;
+  const role = el.dataset.v, model = el.value;
+  el.disabled = true;
+  try {
+    await request('models.set_role', { role, model });
+    M.state.roles[role] = model;
+    J.toast({ kind: 'ok', title: 'Default saved', body: `${role} = ${model} in config/models.toml` });
+  } catch (error) {
+    if (role === 'voice') {
+      try { M.state.roles.voice = (await request('models.roles')).roles.voice; }
+      catch { J.toast({ kind: 'warn', title: 'Voice mode could not be verified' }); }
+    }
+    el.value = M.state.roles[role];
+    J.toast({ kind: 'warn', title: 'Could not change model', body: error.message });
+  } finally { el.disabled = false; }
+};

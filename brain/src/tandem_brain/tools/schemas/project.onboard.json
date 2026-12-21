@@ -1,0 +1,32 @@
+{
+  "name": "project.onboard",
+  "title": "Onboard project",
+  "description": "Prepare a project_onboard approval card to create projects/<slug>/ with AGENTS.md, CLAUDE.md (@AGENTS.md), CONTEXT.md, and standard folders (sources/, research/, notes/). Never writes files before approval.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "project_type": {
+        "type": "string"
+      },
+      "goal": {
+        "type": "string"
+      },
+      "dirs": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "include_claude_import": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  }
+}

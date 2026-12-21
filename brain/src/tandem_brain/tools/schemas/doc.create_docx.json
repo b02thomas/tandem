@@ -1,0 +1,19 @@
+{
+  "name": "doc.create_docx",
+  "description": "Create a formatted Microsoft Word (.docx) document inside a project folder (default deliverables/YYYY-MM-DD-<slug>.docx). Never writes into sources/.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "project": { "type": "string", "description": "Target project ID or project name" },
+      "title": { "type": "string", "description": "Document title" },
+      "subtitle": { "type": "string", "description": "Optional subtitle" },
+      "sections": {
+        "type": "array",
+        "description": "Ordered sections, each with heading, optional body, optional bullets[], optional table[][]",
+        "items": { "type": "object" }
+      },
+      "path": { "type": "string", "description": "Optional relative path inside the project" }
+    },
+    "required": ["project", "title"]
+  }
+}

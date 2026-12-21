@@ -1,0 +1,18 @@
+{
+  "name": "doc.create_xlsx",
+  "description": "Create a Microsoft Excel (.xlsx) workbook with multiple sheets and optional Excel formulas (=SUM(...)) inside a project folder.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "project": { "type": "string", "description": "Target project ID or project name" },
+      "title": { "type": "string", "description": "Workbook title (used for filename)" },
+      "sheets": {
+        "type": "array",
+        "description": "List of sheets: [{name, columns[], rows[][]}]",
+        "items": { "type": "object" }
+      },
+      "path": { "type": "string", "description": "Optional relative path inside the project" }
+    },
+    "required": ["project", "title", "sheets"]
+  }
+}

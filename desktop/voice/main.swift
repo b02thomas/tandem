@@ -1110,6 +1110,17 @@ final class Voice {
         showListening("handsfree", uptime())
     }
 
+    // The workspace button has no key-up event. A second click submits the utterance.
+    func toggleListening() {
+        guard !liveMode else { return }
+        if phase == .handsFree {
+            end("workspace toggle")
+            finish()
+        } else {
+            listenNow()
+        }
+    }
+
     func externalCancel() {
         if phase == .armed || phase == .holding || phase == .handsFree { cancel() }
         blocked = true
@@ -1745,6 +1756,7 @@ Thread.detachNewThread {
         guard let data = line.data(using: .utf8), let msg = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
         switch msg["cmd"] as? String {
         case "cancel": DispatchQueue.main.async { voice.externalCancel() }
+        case "toggle": DispatchQueue.main.async { voice.toggleListening() }
         case "listen": let wait = msg["wait"] as? Double; DispatchQueue.main.async { voice.listenNow(wait: wait) }
         // The sidekick is answering (it appears where the cursor is): the listening pill can go.
         case "handoff": DispatchQueue.main.async { voice.wave.handoff() }

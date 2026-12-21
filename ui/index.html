@@ -2,12 +2,18 @@
 <html lang="en" data-theme="dark" data-accent="blue">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
 <title>Tandem</title>
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="startup.css">
 </head>
 <body>
+<script src="startup.js"></script>
 <!-- macOS desktop: visible when the workspace window is closed -->
 <div class="desktop" id="desktop">
   <div class="menubar"><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span>
@@ -22,6 +28,7 @@
 <div class="win" id="win">
   <header class="top" id="top"></header>
   <div class="app shell" id="app">
+    <div class="m-backdrop" id="m-backdrop"></div>
     <nav class="rail" id="rail"></nav>
     <aside class="side" id="side"></aside>
     <main class="main">
@@ -41,6 +48,12 @@
     </main>
     <aside class="right" id="right"></aside>
   </div>
+  <nav class="m-tabbar" id="m-tabbar" aria-label="Mobile navigation">
+    <button data-go="home" data-mtab="home"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4"/></svg><span>Heute</span></button>
+    <button data-go="chat" data-mtab="chat"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Chat</span></button>
+    <button data-go="inbox" data-mtab="inbox"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v12l-3 4H7l-3-4z"/><path d="M4 14h5l2 2h2l2-2h5"/></svg><span>Inbox</span></button>
+    <button data-go="ready" data-mtab="ready"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg><span>Karten</span></button>
+  </nav>
 </div>
 
 <!-- floating orb (docked in the ask bar while the window is open) -->

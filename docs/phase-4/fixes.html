@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tandem · Live-Fixes und Agentenbetrieb</title>
+<link rel="stylesheet" href="../../ui/tokens.css">
+<link rel="stylesheet" href="style.css">
+<style>
+figure{margin:16px 0}
+.preview{display:grid;place-items:center;min-height:180px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:24px}
+.target{position:relative;padding:8px 18px;border:1px solid var(--line);border-radius:8px}
+.preview[data-mark=point] .target::after{content:"↖";position:absolute;color:var(--amber);font-size:30px;right:-20px;bottom:-29px}
+.preview[data-mark=draw] .target{outline:2px solid var(--amber);outline-offset:6px;border-radius:20px}
+.preview[data-mark=draw] .target::after{content:"Hier öffnen";position:absolute;top:calc(100% + 13px);left:0;white-space:nowrap;color:var(--amber)}
+figcaption{margin-bottom:12px;color:var(--muted)}
+</style>
+<script>window.Jarvis = {};</script>
+<script defer src="../../ui/overlay/jarvis.js"></script>
+<script defer src="demo.js"></script>
+</head>
+<body>
+<header><strong><canvas class="mini" width="72" height="72" aria-hidden="true"></canvas> Tandem</strong><nav aria-label="Abschnitte"><a href="#fixes">Fixes</a><a href="#zeigen">Zeigen und Zeichnen</a><a href="#betrieb">Dauerbetrieb</a><a href="index.html">Phase 4</a></nav></header>
+<main>
+<h1>Live-Fixes und <em>Agentenbetrieb</em></h1>
+<p class="intro">Stand 0.2.15. Die CLI-Anmeldung funktioniert laut deinem Test. Die Live-Fixes, App-Auflösung, Voice-Sitzungskarten, Dauerbetrieb-Wiederanlauf (P4.02) und Mail-to-Prepared (P4.04) sind umgesetzt; Animations- und Bedienungs-Feinschliff für den Guide-Modus folgt separat.</p>
+<section id="fixes">
+<h2>Was gerade schiefläuft</h2>
+<article>
+<h3>Deep Agent bricht mit HTTP 400 ab</h3>
+<p>Der Modellaufruf bekommt die Toolnamen <code style="display:inline;padding:0">memory.note</code> und <code style="display:inline;padding:0">memory.recall</code> mit Punkt. Die lokale Serialisierung erzeugt dieses Format. Der Screenshot zeigt, dass der Provider es ablehnt.</p>
+<p><b>Änderung.</b> Dem Modell gültige, eindeutige Namen wie memory_note und memory_recall geben. Interne Namen und MCP-Verträge beibehalten. Toolauswahl, Freigaben und Ausführung müssen dieselbe Zuordnung verwenden.</p>
+<p><b>Abnahme.</b> Das Schema der vollständigen Anfrage validieren und „hello“ über denselben Provider wie im Fehlerfall senden. Speichern und Abrufen mit einem Testeintrag gegenprüfen.</p>
+</article>
+<article>
+<h3>Stündliche Meldungen erscheinen als „assistant“</h3>
+<p>Der stündliche Hintergrundcheck speichert Nachrichten mit der technischen Rolle „assistant“ als Absender. Die Chatansicht zeigt die Rolle an, weil sie dazu keinen Agenten findet.</p>
+<p><b>Änderung.</b> Neue Meldungen mit der tatsächlichen Agenten-ID speichern. Ältere Einträge bei der Anzeige dem Agenten des jeweiligen Chats zuordnen. In allen Modulen dieselbe Zuordnung für Name und Avatar verwenden.</p>
+<p><b>Abnahme.</b> Alte und neue Meldungen des Hauptagenten erscheinen als Tandem. Nachrichten von First und weiteren Agenten behalten ihren eigenen Absender. Den stündlichen HTTP-400-Fehler deckt der Toolnamen-Fix oben ab.</p>
+</article>
+<article>
+<h3>Die Sphäre verschwindet nach einer Antwort</h3>
+<p>Beim Turn-Wechsel schließt das Overlay die Höranzeige. Der nächste Listening-Zustand bleibt unter Umständen unsichtbar.</p>
+<p><b>Änderung.</b> Die bestehende LED-Sphäre an den Zustand der gesamten Live-Sitzung binden. Hören, Denken und Sprechen ändern nur ihre Anzeige. Bei einem Verbindungsfehler bleibt ein sichtbarer Status mit Neustartoption.</p>
+<p><b>Abnahme.</b> Drei Gesprächsrunden hintereinander mit echtem Mikrofon. Die Sphäre bleibt sichtbar, der zweite und dritte Beitrag kommen an, „Auflegen“ beendet Mikrofon und Fensterfreigabe.</p>
+</article>
+<article>
+<h3>„Aside öffnen“ findet die App nicht</h3>
+<p>Aside ist installiert. Das Sprachtranskript lieferte „Assay“ oder „A-Side“. Die App-Suche arbeitet derzeit mit dem übergebenen Namen.</p>
+<p><b>Änderung.</b> Installierte und laufende Apps lokal auflösen. Bei eindeutiger Zuordnung über die Bundle-ID öffnen und den Treffer anzeigen. Bei Mehrdeutigkeit eine Auswahl einblenden.</p>
+<p><b>Abnahme.</b> „Öffne Aside“, „Öffne A-Side“ und ein unklarer Name. Prüfen, dass der bestätigte Treffer tatsächlich startet und bei Mehrdeutigkeit keine App auf Verdacht geöffnet wird.</p>
+</article>
+<article>
+<h3>Der Sprachverlauf füllt den Chat</h3>
+<p>Jede Live-Runde erzeugt heute reguläre Chatnachrichten. „Neuer Chat mit Kontext“ soll erst archivieren, dann eine neue Unterhaltung mit einer überprüfbaren Kurzfassung eröffnen.</p>
+<p><b>Änderung.</b> Live-Untertitel an der Sphäre anzeigen. Nach dem Auflegen eine aufklappbare Karte mit Ergebnis, Aufgaben und Transkript ablegen. Ältere Karten bei Bedarf laden. Die neue Unterhaltung erhält die Kurzfassung und bewusst angeheftete Fakten.</p>
+<p><b>Abnahme.</b> Eine längere Sitzung archivieren, neu starten und eine offene Aufgabe aus der Kurzfassung wiederfinden. Archiv und vollständiges Transkript bleiben auffindbar.</p>
+</article>
+</section>
+<section id="zeigen">
+<h2>Zeigen, zeichnen und bedienen</h2>
+<p>Freefall hat einen Guide-Modus mit Zeiger, Kreis, Pfeil und Hervorhebung. Im Guide-Modus werden keine Klicks ausgeführt. Tandem hat bereits ein Zeichen-Overlay und eine native Fenstersuche. Wir ergänzen die Verbindung zwischen erkanntem Ziel, Fensterkoordinaten, Live-Sprache und sichtbarer Markierung.</p>
+<div class="grid">
+<article>
+<h3>Vorschau der Bedienung</h3>
+<figure>
+<figcaption>Beispielfenster. Die Demo zeigt nur Markierungen.</figcaption>
+<div id="preview" class="preview"><span class="target">Aside öffnen</span></div>
+</figure>
+<div class="row"><button type="button" data-mark="point" aria-pressed="false">Zeigen</button><button type="button" data-mark="draw" aria-pressed="false">Markieren</button><button type="button" data-mark="">Löschen</button></div>
+<output id="feedback" aria-live="polite">Noch keine Markierung.</output>
+</article>
+<article>
+<h3>Ablauf in Tandem</h3>
+<ol>
+<li>„Zeig mir, wo ich klicken muss.“ Tandem sucht zuerst das Bedienelement über macOS Accessibility. Bei Bedarf wertet es ein freigegebenes Fensterbild aus.</li>
+<li>Die Sphäre zeigt einen eigenen Zeiger, Pfeil oder Rahmen. Tandem erklärt das Ziel gleichzeitig per Sprache.</li>
+<li>Bei „Klick darauf“ prüft Tandem das Fenster und das Ziel erneut. Die Aktion läuft über die bestehende Steuerung und deren Freigaben.</li>
+<li>Fensterwechsel, Stopp oder Ende der Freigabe entfernen die Markierung. Die Abnahme prüft auch skalierte und mehrere Displays.</li>
+</ol>
+</article>
+</div>
+<p><a href="https://github.com/walidboulanouar/freefall">Freefall · Guide und Zeichenbefehle</a> · <a href="https://github.com/ThinkFlowLab/openSkydive">Open Skydive · Referenz</a></p>
+</section>
+<section id="betrieb">
+<h2>Was für einen persistenten Agenten noch fehlt</h2>
+<p>Tandem hat einen lokalen Companion-Dienst, Checkpoints, einen Scheduler und dateibasiertes Memory. Der Produktnachweis ist ein Auftrag, der die Desktop-App überlebt und nach einer Störung mit nachvollziehbarem Ergebnis weiterläuft.</p>
+<div class="grid">
+<article><h3>P4.01 · Live-Abnahme</h3><p>CLI-Anmeldung bestätigt. Offen sind der betroffene Provider-Aufruf mit vollständigem Toolkatalog und der echte Mehr-Runden-Test für Gemini Live. Agentenstart aus der Sidebar mit einem angemeldeten CLI im tatsächlichen Workspace prüfen.</p></article>
+<article><h3>P4.02 · Unabhängiger Dienst</h3><p>Einen betreuten Dienst mit genau einer Instanz pro Workspace einrichten. Desktop und Web verbinden sich mit demselben Dienst. Jobstatus, Zeitpläne, laufende Freigaben und Checkpoints bleiben bei App-Aus und Host-Neustart erhalten.</p><p>Unterbrochene Jobs wieder aufnehmen. Unklare externe Aktionen abgleichen, bevor sie erneut ausgeführt werden. Neustart mit offenem Job und ausstehender Freigabe nachstellen.</p></article>
+<article><h3>P4.03 · Voice und Computer Use</h3><p>Wake Word mit dem lokalen Desktop-Client prüfen. Live-Sphäre, Fensterstream, Zeigegesten, Markierungen und Stopp abnehmen. CLI-Aufträge mit Status und Ergebnis in der Sidebar anzeigen. Mikrofon und Fenster kommen vom angemeldeten Client.</p></article>
+<article><h3>P4.04 · Mail und Ereignisse</h3><p>Gmail und Outlook real anbinden und den Import nach einer Unterbrechung fortsetzen. Nachrichten anhand ihrer Anbieter-ID deduplizieren. Klassifikation, Ablage und Freigabe für mögliche Antworten getrennt prüfen.</p></article>
+<article><h3>P4.05 · Fernzugriff und Betrieb</h3><p>Privaten Webzugriff über Tailscale mit Autorisierung auf einem zweiten Gerät prüfen. Dauerhaft laufenden Host, automatischen Wiederanlauf, externe Erreichbarkeitsprüfung, Alarmweg sowie Backup und tatsächlichen Restore abnehmen.</p></article>
+</div>
+<details>
+<summary>Warum Wiederanlauf vor Alarmierung kommt</summary>
+<p>Der Companion beendet sich heute, wenn ein Worker ausfällt. Ein Statussignal macht den Ausfall sichtbar. Der dauerhafte Dienst braucht zuerst einen Supervisor und einen gespeicherten Jobzustand, damit der Auftrag wieder aufgenommen werden kann. Die Invariante im Abnahmetest ist ein weitergeführter oder eindeutig als blockiert markierter Job ohne doppelte externe Aktion. Erreichbarkeit von Host, Netz und Providern bleibt von externen Systemen abhängig. Dafür ist Monitoring sinnvoll.</p>
+</details>
+</section>
+</main>
+<footer><a href="live.html">Zur Live-Ansicht</a><a href="guide-options.html">Guide-Modus Optionen (4 Varianten)</a></footer>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const preview = document.querySelector('#preview');
+  const feedback = document.querySelector('#feedback');
+  const controls = [...document.querySelectorAll('button[data-mark]')];
+  const labels = { point: 'Zeiger auf Aside öffnen.', draw: 'Aside öffnen ist markiert.', '': 'Markierung entfernt.' };
+  for (const control of controls) {
+    control.addEventListener('click', () => {
+      preview.dataset.mark = control.dataset.mark;
+      for (const toggle of controls.filter(button => button.hasAttribute('aria-pressed'))) {
+        toggle.setAttribute('aria-pressed', String(toggle === control));
+      }
+      feedback.textContent = labels[control.dataset.mark];
+    });
+  }
+});
+</script>
+</body>
+</html>

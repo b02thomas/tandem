@@ -69,12 +69,13 @@ export function resolveCodex(env = process.env) {
 }
 
 /** Whether Codex can run here: { ok: true, version } or { ok: false, reason } (shown on the disabled option). */
-export async function probeCodex({ bin, args = [] } = resolveCodex()) {
+export async function probeCodex({ bin, args = [] } = resolveCodex(), { catalog: includeCatalog = true } = {}) {
   const v = await run(bin, [...args, '--version']);
   if (v.error?.code === 'ENOENT' || (v.error && !v.stdout)) return { ok: false, reason: NOT_FOUND };
   const s = await run(bin, [...args, 'login', 'status']);
   const version = v.stdout.match(/\d+\.\d+\.\d+\S*/)?.[0] ?? v.stdout.trim();
   if (s.error) return { ok: false, reason: SIGNED_OUT, version };
+  if (!includeCatalog) return { ok: true, version };
   const models = catalog(await run(bin, [...args, 'debug', 'models'], 20_000));
   return { ok: true, version, ...(models.length ? { models } : {}) };
 }

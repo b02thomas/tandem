@@ -1,12 +1,15 @@
 {
   "name": "log_workout",
   "title": "Add workout",
-  "description": "Add workout. Prototype dialog: workout. log_workout(day, sport, title, duration_min, exercises[] | distance_km, rpe?, done?)",
+  "description": "Add or update a workout idempotently (deduplicates by date/day + sport + title). Do not log rest days. log_workout(day, sport, title, duration_min, date?, exercises[] | distance_km, rpe?, done?)",
   "inputSchema": {
     "type": "object",
     "properties": {
       "day": {
         "type": "integer"
+      },
+      "date": {
+        "type": "string"
       },
       "sport": {
         "type": "string"
@@ -19,9 +22,14 @@
       },
       "exercises": {
         "type": "array",
+        "description": "Strength exercises as [name, sets, reps, weight_kg, rpe?, prev_kg?] tuples (object rows are normalized to tuples in code).",
         "items": {
-          "type": "object",
-          "additionalProperties": true
+          "type": "array",
+          "items": {
+            "type": ["string", "number"]
+          },
+          "minItems": 4,
+          "maxItems": 6
         }
       },
       "distance_km": {

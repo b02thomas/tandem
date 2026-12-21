@@ -15,6 +15,11 @@ _RISKY_RE = re.compile(
     re.IGNORECASE,
 )
 
+_BLOCKED_APPS_RE = re.compile(
+    r"\b(1password|keychain\s*access|schlüsselbundverwaltung|passwords|passwörter|bitwarden|keepassxc|dashlane|lastpass)\b",
+    re.IGNORECASE,
+)
+
 
 @dataclass
 class SafetyDecision:
@@ -46,6 +51,8 @@ class SafetyGate:
 
     def normalize_mode(self, mode: str | None) -> str:
         m = str(mode or "dry_run").strip().lower().replace("-", "_")
+        if m == "live":
+            return "drive"
         return m if m in VALID_MODES else "dry_run"
 
     def record_escape(self, now: float | None = None) -> bool:
@@ -75,6 +82,7 @@ class SafetyGate:
         self,
         *,
         action: str,
+        target: str = "",
         target_label: str = "",
         text: str = "",
         mode: str = "dry_run",
@@ -86,6 +94,8 @@ class SafetyGate:
             return SafetyDecision(False, norm, "blocked", False, norm == "dry_run", "Aborted by Esc×2 emergency stop.")
         if self.paused:
             return SafetyDecision(False, norm, "paused", False, norm == "dry_run", "Paused because user touched mouse/keyboard.")
+        if _BLOCKED_APPS_RE.search(f"{target} {target_label}"):
+            return SafetyDecision(False, norm, "blocked", False, norm == "dry_run", "Blocked: password managers and Keychain Access are strictly off-limits.")
         if secure_field and action in {"read", "inspect", "copy"}:
             return SafetyDecision(False, norm, "high", False, norm == "dry_run", "Password/secure fields are never read.")
 

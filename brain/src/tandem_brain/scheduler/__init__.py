@@ -125,6 +125,14 @@ class Scheduler:
                     await self._run_dream()
                     task.due += task.interval or timedelta(days=1)
                     self.tasks.append(task)
+                elif task.route == "connectors.poll_mail":
+                    # Silent mail sync keeps running during quiet hours so new mail is ready on restart and in-app.
+                    if task.interval:
+                        missed = max(1, int((now - task.due) // task.interval) + 1)
+                        task.due += task.interval * missed
+                    else:
+                        self.tasks.remove(task)
+                    await self._call_route(task.route, task.payload)
                 elif task.route == "automation" and not task.interval:
                     # An automation runs at the time the user set, night included; quiet hours hold back the brain's
                     # own heartbeat and notices, not the user's schedule.
@@ -159,7 +167,9 @@ class Scheduler:
                     await self._call_route(task.route, task.payload)
             except Exception as error:
                 if task.route != "job":
-                    raise
+                    import logging
+                    logging.getLogger("tandem_brain.scheduler").warning("Scheduled task %s failed: %s", task.route, error)
+                    continue
                 if task.payload is not None:
                     task.payload["lastError"] = str(error)[:200]
                 task.due = now + timedelta(minutes=5)
@@ -388,7 +398,7 @@ class Scheduler:
         if not self._running or not self.tasks:
             return
         now = self._now()
-        eligible = [task.due for task in self.tasks if not self._quiet(now) or task.route in ("dream", "automation")]
+        eligible = [task.due for task in self.tasks if not self._quiet(now) or task.route in ("dream", "automation", "connectors.poll_mail")]
         if (self.data / "jobs-imported.json").exists():
             eligible.append(now + timedelta(seconds=30))
         next_card = self.cards.next_reopen_due() if self.cards and hasattr(self.cards, "next_reopen_due") else None

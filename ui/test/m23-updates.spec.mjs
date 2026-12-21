@@ -46,6 +46,34 @@ test('filters, a page follow-up, read and read all', async ({ page }) => {
   expect(errs).toEqual([]);
 });
 
+test('Stage Mode updates design, Top 3 preview pane, and Open chat agent routing', async ({ page }) => {
+  const errs = watchErrors(page);
+  await page.goto('/?page=updates');
+  const feed = page.locator('.ufeed[data-updates]');
+  await expect(feed).toBeVisible();
+  await expect(feed).toHaveCSS('max-width', '780px');
+
+  // Stage Mode area colors match the design spec
+  expect(await page.locator('[data-upd="upd_goal"]').evaluate((el) => el.style.getPropertyValue('--upd-c').trim())).toBe('#6366F1');
+  expect(await page.locator('[data-upd="upd_recovery"]').evaluate((el) => el.style.getPropertyValue('--upd-c').trim())).toBe('#EC4899');
+  expect(await page.locator('[data-upd="upd_renew"]').evaluate((el) => el.style.getPropertyValue('--upd-c').trim())).toBe('#10B981');
+  expect(await page.locator('[data-upd="upd_run"]').evaluate((el) => el.style.getPropertyValue('--upd-c').trim())).toBe('#0EA5E9');
+  expect(await page.locator('[data-upd="upd_syncfail"]').evaluate((el) => el.style.getPropertyValue('--upd-c').trim())).toBe('#F59E0B');
+
+  // Right context pane shows Mission Control Top 3 preview without breaking feed counts
+  await expect(page.locator('[data-updates-top3] [data-upd-preview]')).toHaveCount(3);
+  await expect(page.locator('[data-upd]')).toHaveCount(5);
+
+  // Follow-up card shows green done state once prepared
+  await page.locator('[data-upd="upd_recovery"] [data-act="upd-act"]').click();
+  await expect(page.locator('[data-upd="upd_recovery"] [data-upd-card]')).toHaveClass(/\bdone\b/);
+
+  // Open chat on a role-agent update routes straight to that agent's chat thread
+  await page.locator('[data-upd="upd_run"] [data-act="upd-act"]').click();
+  await expect(page.locator('#page-h h1')).toHaveText('Verein-Assistent');
+  expect(errs).toEqual([]);
+});
+
 test('Mission Control shows the top three unread updates: system, then health, then finance', async ({ page }) => {
   const errs = watchErrors(page);
   await page.goto('/?page=home');

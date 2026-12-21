@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import re
 import subprocess
@@ -22,12 +23,14 @@ from tandem_brain.server.run_tokens import RunTokens
 
 
 class Run:
-    def __init__(self, manager: Harness, run_id: str, folder: Path, agent: dict[str, Any], task: str, adapter: Any, *, state: str = "running", ask: dict[str, Any] | None = None):
+    def __init__(self, manager: Harness, run_id: str, folder: Path, agent: dict[str, Any], task: str, adapter: Any, *, state: str = "running", ask: dict[str, Any] | None = None, max_steps: int = 30):
         self.manager, self.id, self.folder = manager, run_id, folder
         self.agent, self.task, self.adapter = agent, task, adapter
         self.state, self.ask = state, ask
+        self.max_steps = max(1, int(max_steps or 30))
+        self.steps_count = 0
         self.last_result: dict[str, Any] | None = None
-        self.overrides: dict[str, Any] = {}  # model/scope given to start() for this run only; kept across a restart
+        self.overrides: dict[str, Any] = {}  # model/scope/thread_id given to start() for this run only; kept across a restart
         self._queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         self._task: asyncio.Task[None] | None = None
 
@@ -48,6 +51,10 @@ class Run:
         try:
             async for event in self.adapter.events(self.task, self.id, resume=resume):
                 kind = event.get("kind")
+                if kind == "step":
+                    self.steps_count += 1
+                    if self.steps_count > self.max_steps:
+                        raise RuntimeError(f"Stopped after reaching the safety limit of {self.max_steps} tool steps.")
                 if kind == "ask":
                     self.ask = event["data"]
                     self.state = "waiting"
@@ -126,12 +133,17 @@ class Run:
 class Harness:
     """The brain's harness factory. `adapter_factories` is injectable for tests and future CLI adapters."""
 
-    def __init__(self, root: str | Path, *, models: Any, tools: Sequence[Callable[..., Any]] = (), allowed_tools: Iterable[str] | None = None, default_model: str | Callable[[dict[str, Any]], str | None] | None = None, adapter_factories: Mapping[str, Callable[..., Any]] | None = None, on_event: Callable[[dict[str, Any]], Any] | None = None, run_tokens: RunTokens | None = None, mcp_url: str | None = None, probes: Mapping[str, Any] | None = None):
+    def __init__(self, root: str | Path, *, models: Any, tools: Sequence[Callable[..., Any]] = (), allowed_tools: Iterable[str] | None = None, default_model: str | Callable[[dict[str, Any]], str | None] | None = None, adapter_factories: Mapping[str, Callable[..., Any]] | None = None, on_event: Callable[[dict[str, Any]], Any] | None = None, run_tokens: RunTokens | None = None, mcp_url: str | None = None, probes: Mapping[str, Any] | None = None, probe_cli=None, store: Any = None, memory: Any = None, cli_approval_enabled: bool = False, max_steps: int = 30):
         self.root = Path(root).expanduser().resolve()
         self.state_path = self.root / "Data" / "agent-state.db"
         self.models, self.tools, self.allowed_tools, self.default_model = models, tuple(tools), None if allowed_tools is None else frozenset(allowed_tools), default_model
         self.adapter_factories = dict(adapter_factories or {})
         self.on_event = on_event or (lambda _event: None)
+        self.probe_cli = probe_cli
+        self.store = store
+        self.memory = memory
+        self.max_steps = max(1, int(max_steps or 30))
+        self.cli_approval_enabled = bool(cli_approval_enabled)
         self.run_tokens, self.mcp_url, self.probes = run_tokens or RunTokens(), mcp_url, dict(probes or {})
         self.checkpointer: AsyncSqliteSaver | None = None
         self._saver_context = None
@@ -167,7 +179,7 @@ class Harness:
             raise CommandError("model_required", f"Agent {agent['id']} needs a configured provider:model")
         return model
 
-    async def _configured_agent(self, agent: dict[str, Any], snapshot: workspace.Snapshot) -> dict[str, Any]:
+    async def _configured_agent(self, agent: dict[str, Any], snapshot: workspace.Snapshot, *, task: str = "") -> dict[str, Any]:
         configured = self.default_model(agent) if callable(self.default_model) else self.default_model
         profile = configured if isinstance(configured, dict) else {"model": configured}
         selected = dict(agent)
@@ -201,11 +213,36 @@ class Harness:
             selected["model"] = model_id
         else:
             selected.pop("model", None)
-        selected["instructions"] = self._instructions(selected)
+        selected.pop("_cli_probe", None)
+        if self.probe_cli and selected_harness in ("claude-code", "codex"):
+            probe = await self.probe_cli(selected_harness)
+            if not probe.get("installed"):
+                raise CommandError("cli_missing", f"{selected_harness} is not installed")
+            if probe.get("signedIn") is not True:
+                raise CommandError("cli_login", f"Check {selected_harness} sign-in under Settings → Models")
+            selected["_cli_probe"] = probe
+        selected["instructions"] = self._instructions(selected, task=task)
         pinned = self._pinned_context(selected, snapshot)
         if pinned:
             selected["instructions"] = "\n\n".join(part for part in (pinned, selected["instructions"]) if part)
         return selected
+
+    def _effective_second_brain(self, snapshot: workspace.Snapshot) -> dict[str, str] | None:
+        """Prefer the Store's saved `secondBrain` setting over stale settings.json (T24.1)."""
+        saved = self.store.settings_get().get("secondBrain") if self.store is not None else None
+        if isinstance(saved, str) and saved.strip():
+            root = str(Path(saved.strip()).expanduser().resolve())
+            if Path(root).is_dir():
+                return {"root": root, "projects": root}
+        if isinstance(saved, dict) and isinstance(saved.get("root"), str) and saved["root"].strip():
+            resolved: dict[str, str] = {}
+            for key in ("root", "raw", "context", "research", "projects", "agents"):
+                val = saved.get(key)
+                if isinstance(val, str) and val.strip():
+                    resolved[key] = str(Path(val.strip()).expanduser().resolve())
+            if resolved.get("root") and Path(resolved["root"]).is_dir():
+                return resolved
+        return snapshot.second_brain
 
     def _pinned_context(self, agent: dict[str, Any], snapshot: workspace.Snapshot) -> str:
         """The agent's context file (§18, T19.7), read first in every run and only through its scope: a file the
@@ -215,7 +252,7 @@ class Harness:
         if not isinstance(context, list) or not context or not isinstance(context[0], str):
             return ""
         try:
-            scoped = workspace.scope(self.root, agent, snapshot.second_brain.get("root") if snapshot.second_brain else None)
+            scoped = workspace.scope(self.root, agent, self._effective_second_brain(snapshot))
             if scoped.base is None:
                 return ""
             content = scoped.read(scoped.base / context[0]).strip()
@@ -223,7 +260,7 @@ class Harness:
             return ""
         return f"## Pinned context: {context[0]}\n\n{content[:262_144]}" if content else ""
 
-    def _instructions(self, agent: dict[str, Any]) -> str:
+    def _instructions(self, agent: dict[str, Any], *, task: str = "") -> str:
         sections = []
         total = 0
 
@@ -244,6 +281,22 @@ class Harness:
 
         append("Workspace rules", self.root / "AGENTS.md")
         append("Workspace context", self.root / "CONTEXT.md")
+        # T30.2 MemoryMiddleware: inject compact owner profile, active goals, style rules & relevant memory for main
+        # (and any agent explicitly granted Memory read access), keeping confined project agents strictly isolated.
+        scope_read = (agent.get("scope") or {}).get("read") if isinstance(agent.get("scope"), dict) else ()
+        has_memory_scope = agent.get("id") == "main" and not agent.get("sandboxed")
+        if not has_memory_scope and isinstance(scope_read, list):
+            has_memory_scope = any(str(p).strip().rstrip("/") in {".", "Memory"} for p in scope_read)
+        if has_memory_scope and self.memory is not None and hasattr(self.memory, "recall_for_prompt"):
+            try:
+                mem_block = self.memory.recall_for_prompt(task, max_bytes=6144)
+                if mem_block:
+                    mem_size = len(mem_block.encode("utf-8"))
+                    if total + mem_size <= 262_144:
+                        total += mem_size
+                        sections.append(f"## Persistent Memory (auto-loaded)\n\n{mem_block}")
+            except Exception:
+                pass
         skills = self.root / "Skills"
         if skills.is_dir():
             skills_path = skills.resolve()
@@ -254,7 +307,7 @@ class Harness:
             sections.append(f"## Agent instructions\n\n{body.strip()}")
         return "\n\n".join(sections)
 
-    def _adapter(self, agent: dict[str, Any], harness: dict[str, Any], run_id: str, folder: Path, second_brain: dict[str, str] | None) -> Any:
+    def _adapter(self, agent: dict[str, Any], harness: dict[str, Any], run_id: str, folder: Path, second_brain: dict[str, str] | None, *, checkpoint_thread_id: str | None = None) -> Any:
         if self.checkpointer is None:
             raise RuntimeError("Harness.open() must be called before starting runs")
         name = harness.get("adapter") or harness["id"]
@@ -270,7 +323,7 @@ class Harness:
             factory = CliAdapter
         if factory is None:
             raise CommandError("unknown_harness", f"No adapter is installed for {name}")
-        scoped = workspace.scope(self.root, agent, second_brain.get("root") if second_brain else None)
+        scoped = workspace.scope(self.root, agent, second_brain)
         model = self.models.chat_model(self._model_id(agent)) if name == "deepagents" else None
         available = {getattr(tool, "name", getattr(tool, "__name__", "")): tool for tool in self.tools}
         confined = agent["id"] != "main" or agent.get("sandboxed") is True
@@ -289,9 +342,8 @@ class Harness:
         approvals = set(approval_tools(self.root))
         if not confined and "mcp_call" in names:
             approvals.add("mcp_call")
-        if is_cli:
-            # CLI adapters can call MCP tools without the brain's approval interrupt.
-            # Keep those tools out of the run token until CLI approval transport exists.
+        if is_cli and not self.cli_approval_enabled:
+            # CLI adapters without an approval transport must not receive approval-gated tools.
             names = names - approvals
         if self.allowed_tools is not None:
             names = names & self.allowed_tools
@@ -302,15 +354,28 @@ class Harness:
         if cli and harness.get("mcp", True):
             if not self.mcp_url:
                 raise CommandError("harness_unavailable", f"{name} needs a brain MCP URL")
-            run_token = self.run_tokens.mint(tool_names, scope=scoped)
+            run_token = self.run_tokens.mint(
+                tool_names,
+                scope=scoped,
+                run_id=run_id,
+                agent_id=agent["id"],
+                approval_tools=(approvals & names) if self.cli_approval_enabled else (),
+            )
             self._run_tokens[run_id] = run_token
         try:
             options = {
                 "agent": agent, "run_id": run_id, "run_dir": folder, "model": model, "tools": tools,
                 "checkpointer": self.checkpointer, "scope": scoped, "approved_tools": approvals,
             }
+            if checkpoint_thread_id:
+                try:
+                    sig = inspect.signature(factory)
+                    if "checkpoint_thread_id" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+                        options["checkpoint_thread_id"] = checkpoint_thread_id
+                except (TypeError, ValueError):
+                    pass
             if cli:
-                options.update(harness=harness, tool_names=tool_names, mcp_url=self.mcp_url, run_token=run_token, probe=self.probes.get(agent.get("harness")))
+                options.update(harness=harness, tool_names=tool_names, mcp_url=self.mcp_url, run_token=run_token, probe=agent.get("_cli_probe") or self.probes.get(agent.get("harness")))
             adapter = factory(**options)
         except Exception:
             self._revoke_token(run_id)
@@ -329,27 +394,35 @@ class Harness:
         if token:
             self.run_tokens.revoke(token)
 
-    def _prepare_worktree(self, agent: dict[str, Any], run_dir: Path) -> Path:
+    def _prepare_worktree(self, agent: dict[str, Any], run_dir: Path) -> tuple[Path, str | None, str | None]:
         spec = agent.get("scope") or {}
         repo = spec.get("repo") if isinstance(spec, dict) else None
         work = run_dir / "work"
         if not repo:
-            work.mkdir()
-            return work
+            work.mkdir(exist_ok=True)
+            return work, None, None
         repo_path = Path(str(repo)).expanduser()
         if not repo_path.is_absolute():
             repo_path = (self.root / repo_path).resolve()
         else:
             repo_path = repo_path.resolve()
+        if not workspace.git_available():
+            raise CommandError("git_missing", "Git is not installed on this Mac — disable worktree isolation on this agent to run directly in the folder")
         check = subprocess.run(["git", "-C", str(repo_path), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
         if check.returncode:
             raise CommandError("invalid_repo", f"scope.repo is not a Git repository: {repo}")
-        worktree = subprocess.run(["git", "-C", str(repo_path), "worktree", "add", "--detach", str(work), "HEAD"], capture_output=True, text=True)
+        top = check.stdout.strip() or str(repo_path)
+        branch = f"tandem/{agent.get('id', 'agent')}/{run_dir.name[-8:]}"
+        worktree = subprocess.run(["git", "-C", top, "worktree", "add", "-b", branch, str(work), "HEAD"], capture_output=True, text=True)
+        if worktree.returncode:
+            # Fallback to detached if branch name already exists
+            worktree = subprocess.run(["git", "-C", top, "worktree", "add", "--detach", str(work), "HEAD"], capture_output=True, text=True)
+            branch = None
         if worktree.returncode:
             raise CommandError("worktree_failed", worktree.stderr.strip() or "Could not create the run worktree")
-        return work
+        return work, top, branch
 
-    async def start(self, agent: str, task: str, inputs: Sequence[str] | None = None, *, model: str | None = None, scope: dict[str, Any] | None = None) -> Run:
+    async def start(self, agent: str, task: str, inputs: Sequence[str] | None = None, *, model: str | None = None, scope: dict[str, Any] | None = None, thread_id: str | None = None, max_steps: int | None = None) -> Run:
         if not isinstance(task, str) or not task.strip():
             raise CommandError("bad_args", "A run needs a task")
         snapshot = workspace.load(self.root)
@@ -358,13 +431,15 @@ class Harness:
             raise CommandError("invalid_agent", f"Agent {agent} is missing or invalid")
         if entry.get("archived") is True:
             raise CommandError("agent_archived", f"Agent {agent} is archived; restore it to start a run")
-        entry = await self._configured_agent(entry, snapshot)
+        entry = await self._configured_agent(entry, snapshot, task=task.strip())
         overrides: dict[str, Any] = {}
         if isinstance(model, str) and model.strip():
             overrides["model"] = model.strip()
         if scope is not None:
             # An automation's folder replaces the agent's own scope for this run only (CONTRACTS §23).
             overrides["scope"] = scope
+        if isinstance(thread_id, str) and thread_id.strip():
+            overrides["thread_id"] = thread_id.strip()
         # A run with its own scope (an automation) is confined even as main: its sandbox holds (CONTRACTS §23), and
         # an agent cannot reach main's mail, screen or network by writing an automation's "Do:" text.
         entry = {**entry, **overrides, "sandboxed": "scope" in overrides}
@@ -376,17 +451,29 @@ class Harness:
         run_dir = self.root / "Agents" / agent / "runs" / run_id
         (run_dir / "inputs").mkdir(parents=True, exist_ok=False)
         (run_dir / "files").mkdir()
-        self._prepare_worktree(entry, run_dir)
+        work_dir, repo_top, wt_branch = self._prepare_worktree(entry, run_dir)
+        # M25 T25.1: when a run has an isolated Git worktree, point the run's scope to the worktree directory
+        # so edits happen safely on the worktree branch instead of mutating the live repo checkout.
+        if repo_top is not None:
+            cur_scope = dict(entry.get("scope") or {})
+            cur_scope["read"] = [str(work_dir)]
+            cur_scope["write"] = [str(work_dir)]
+            cur_scope["repo"] = repo_top
+            if wt_branch:
+                cur_scope["branch"] = wt_branch
+            overrides["scope"] = cur_scope
+            entry = {**entry, "scope": cur_scope}
         (run_dir / "inputs" / "task.md").write_text(task.strip() + "\n", encoding="utf-8")
+        effective_sb = self._effective_second_brain(snapshot)
         for source in inputs or ():
-            value = workspace.scope(self.root, entry, snapshot.second_brain.get("root") if snapshot.second_brain else None).read(source)
+            value = workspace.scope(self.root, entry, effective_sb).read(source)
             name = Path(source).name or "input.txt"
             target = run_dir / "inputs" / name
             if target.exists():
                 raise CommandError("bad_args", f"Duplicate input name {name}")
             target.write_text(value, encoding="utf-8")
-        adapter = self._adapter(entry, harness_entry, run_id, run_dir, snapshot.second_brain)
-        run = Run(self, run_id, run_dir, entry, task.strip(), adapter)
+        adapter = self._adapter(entry, harness_entry, run_id, run_dir, effective_sb, checkpoint_thread_id=overrides.get("thread_id"))
+        run = Run(self, run_id, run_dir, entry, task.strip(), adapter, max_steps=max_steps or self.max_steps)
         run.overrides = overrides
         run._save()
         self.runs[run_id] = run
@@ -415,12 +502,84 @@ class Harness:
             harness_entry = next((item for item in snapshot.harnesses if item["id"] == agent.get("harness")), None)
             if harness_entry is None:
                 raise CommandError("unknown_harness", f"Agent {agent['id']} references an invalid harness")
-            adapter = self._adapter(agent, harness_entry, run_id, descriptor.parent, snapshot.second_brain)
-            run = Run(self, run_id, descriptor.parent, agent, saved["task"], adapter, state="waiting", ask=saved.get("ask"))
-            run.overrides = {key: overrides[key] for key in ("model", "scope") if key in overrides}
+            adapter = self._adapter(agent, harness_entry, run_id, descriptor.parent, self._effective_second_brain(snapshot), checkpoint_thread_id=overrides.get("thread_id"))
+            run = Run(self, run_id, descriptor.parent, agent, saved["task"], adapter, state="waiting", ask=saved.get("ask"), max_steps=self.max_steps)
+            run.overrides = {key: overrides[key] for key in ("model", "scope", "thread_id") if key in overrides}
             self.runs[run_id] = run
             return run
         raise CommandError("not_found", f"No run {run_id}")
+
+    async def recover_interrupted(self, store: Any = None) -> list[dict[str, Any]]:
+        """Inspect persisted runs left in `running` state after a crash/restart (P4.02).
+
+        - If an external action for the run was in flight (`started` in ActionJournal), mark `blocked`
+          so Tandem never blindly replays a side-effecting action.
+        - If a LangGraph checkpoint exists, mark the run `resumable` and resume it cleanly.
+        - Otherwise mark `blocked` with a clear reason so no ghost `running` jobs remain.
+        """
+        from tandem_brain.action_journal import ActionJournal
+
+        journal = ActionJournal(self.root)
+        recovered: list[dict[str, Any]] = []
+        for descriptor in sorted(self.root.glob("Agents/*/runs/run_*/run.json")):
+            try:
+                saved = json.loads(descriptor.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if saved.get("state") != "running":
+                continue
+            run_id = str(saved.get("id") or descriptor.parent.name)
+            uncertain = journal.uncertain_for_run(run_id)
+            has_checkpoint = False
+            if self.checkpointer is not None:
+                try:
+                    cp_tid = overrides.get("thread_id") or run_id
+                    cp = await self.checkpointer.aget_tuple({"configurable": {"thread_id": cp_tid}})
+                    has_checkpoint = cp is not None
+                except Exception:
+                    has_checkpoint = False
+
+            if uncertain:
+                reason = f"Blocked after restart: external action {uncertain[0].get('tool', '')} was in flight; verify before retrying."
+                saved["state"] = "blocked"
+                saved["blockedReason"] = reason
+                descriptor.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+                if store is not None and any(r.get("id") == run_id for r in store.read({"entity": "run", "id": run_id})):
+                    store.apply({"entity": "run", "op": "update", "id": run_id, "data": {"status": "blocked", "note": reason[:240]}}, by="agent")
+                recovered.append({"runId": run_id, "outcome": "blocked", "reason": reason})
+                continue
+
+            if has_checkpoint:
+                try:
+                    snapshot = workspace.load(self.root)
+                    agent = next((item for item in snapshot.agents if item["id"] == saved.get("agent")), None)
+                    if agent is None or agent.get("error") or agent.get("archived"):
+                        raise CommandError("invalid_agent", "Agent unavailable for resume")
+                    agent = await self._configured_agent(agent, snapshot)
+                    overrides = saved.get("overrides") if isinstance(saved.get("overrides"), dict) else {}
+                    agent = {**agent, **{k: overrides[k] for k in ("model", "scope") if k in overrides}, "sandboxed": "scope" in overrides}
+                    harness_entry = next((item for item in snapshot.harnesses if item["id"] == agent.get("harness")), None)
+                    if harness_entry is None:
+                        raise CommandError("unknown_harness", "Harness unavailable for resume")
+                    adapter = self._adapter(agent, harness_entry, run_id, descriptor.parent, self._effective_second_brain(snapshot))
+                    run = Run(self, run_id, descriptor.parent, agent, saved.get("task", ""), adapter, state="running")
+                    run.overrides = {k: overrides[k] for k in ("model", "scope") if k in overrides}
+                    self.runs[run_id] = run
+                    run.launch()
+                    recovered.append({"runId": run_id, "outcome": "resumed"})
+                    continue
+                except Exception as exc:
+                    reason = f"Blocked after restart: could not resume checkpoint ({exc})."
+            else:
+                reason = "Blocked after restart: run was interrupted without a resumable checkpoint."
+
+            saved["state"] = "blocked"
+            saved["blockedReason"] = reason
+            descriptor.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+            if store is not None and any(r.get("id") == run_id for r in store.read({"entity": "run", "id": run_id})):
+                store.apply({"entity": "run", "op": "update", "id": run_id, "data": {"status": "blocked", "note": reason[:240]}}, by="agent")
+            recovered.append({"runId": run_id, "outcome": "blocked", "reason": reason})
+        return recovered
 
     async def _write_event(self, event: dict[str, Any]) -> None:
         result = self.on_event(event)

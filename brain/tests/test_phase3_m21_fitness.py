@@ -186,3 +186,13 @@ async def test_profile_and_days_reject_wrong_types(home, tmp_path):
             await service.setup(bad)
     with pytest.raises(ValueError):
         validate_plan({"days": [{**PLAN["days"][0], "day": True}]})
+
+
+async def test_re_running_setup_supersedes_open_workout_plan_cards(home, tmp_path):
+    service, _, cards, _ = fitness(home, tmp_path, Run(text=json.dumps(PLAN)))
+    await service.setup(ANSWERS)
+    await service.drain()
+    await service.setup(ANSWERS)
+    await service.drain()
+    open_plans = [c for c in cards.list() if c["kind"] == "workout_plan" and c["status"] in ("open", "pending")]
+    assert len(open_plans) == 1

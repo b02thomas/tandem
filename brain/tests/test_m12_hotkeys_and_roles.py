@@ -89,3 +89,66 @@ async def test_model_roles_support_smaller_heartbeat_and_dreaming_models_with_ch
     assert resolved["fast"] == "claude:opus-4.7"
     assert any("voice" in n for n in fallbacks)
     assert any("dreaming" in n for n in fallbacks)
+
+
+@pytest.mark.asyncio
+async def test_live_requires_confirmation_and_reports_actual_mode(tmp_path):
+    from tandem_brain.errors import CommandError
+    from tandem_brain.main import _model_commands
+
+    class Senses:
+        mode = "classic"
+        accept = False
+
+        async def call(self, method, path, body):
+            if path == "/v1/models":
+                return {"data": [{"id": "gemini:test"}]}
+            assert path == "/voice/mode"
+            if method == "POST" and self.accept:
+                self.mode = body["mode"]
+            return {"ok": True, "voiceMode": self.mode}
+
+    senses = Senses()
+    commands = _model_commands(tmp_path, senses)
+    args = {"role": "voice", "model": "gemini-live"}
+    assert (await commands["models.roles"]({}))["roles"]["voice"] == "parakeet+chat"
+    with pytest.raises(CommandError, match="voice"):
+        await commands["models.set_role"](args)
+    assert "voice" not in ModelSettings(tmp_path).roles()
+    senses.accept = True
+    await commands["models.set_role"](args)
+    assert senses.mode == "live"
+    assert ModelSettings(tmp_path).roles()["voice"] == "gemini-live"
+
+
+@pytest.mark.asyncio
+async def test_live_voice_is_independent_of_chat_catalog_and_recovers_on_write_error(tmp_path, monkeypatch):
+    from tandem_brain.errors import CommandError
+    from tandem_brain.main import _model_commands
+
+    class Senses:
+        mode = "live"
+
+        async def call(self, method, path, body):
+            if path == "/v1/models":
+                return {"data": [{"id": "openai:test"}]}
+            if method == "POST":
+                self.mode = body["mode"]
+            return {"ok": True, "voiceMode": self.mode}
+
+    settings = ModelSettings(tmp_path)
+    settings.set_role("voice", "gemini-live", [])
+    settings.set_role("chat", "old:model", ["old:model"])
+    senses = Senses()
+    commands = _model_commands(tmp_path, senses)
+    result = await commands["models.roles"]({})
+    assert result["roles"]["voice"] == settings.roles()["voice"] == "gemini-live"
+    assert not any("voice" in n for n in result["notifications"])
+
+    def denied(self, values):
+        raise PermissionError()
+
+    monkeypatch.setattr(ModelSettings, "_write", denied)
+    with pytest.raises(CommandError, match="save"):
+        await commands["models.set_role"]({"role": "voice", "model": "parakeet+chat"})
+    assert senses.mode == "live"

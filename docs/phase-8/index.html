@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark" data-accent="blue">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Tandem · Stage Mode Prototype · Phase 8</title>
+<link rel="stylesheet" href="../../ui/tokens.css" />
+<link rel="stylesheet" href="../../ui/app.css" />
+<style>
+  :root {
+    --sans: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
+    --mono: "Martian Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --bg:#000; --surface:#0A0A0A; --card:#111; --card2:#161616; --hover:#1A1A1A;
+    --text:#EDEDED; --sub:#A1A1A1; --muted:#71717A;
+    --line:rgba(255,255,255,.10); --line2:rgba(255,255,255,.17);
+    --cta-bg:#fff; --cta-fg:#000; --accent:#0070F3; --accent-soft:rgba(0,112,243,.16);
+    --green:#10B981; --amber:#F59E0B; --red:#EF4444; --indigo:#818CF8; --teal:#14B8A6;
+  }
+  html[data-theme="light"] {
+    --bg:#FAFAFA; --surface:#FFFFFF; --card:#F4F4F5; --card2:#EFEFF1; --hover:#EDEDEE;
+    --text:#171717; --sub:#5F5F66; --muted:#8A8A92;
+    --line:rgba(0,0,0,.08); --line2:rgba(0,0,0,.15); --cta-bg:#000; --cta-fg:#fff;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; background: var(--bg); color: var(--text); font: 13.5px/1.45 var(--sans); }
+  .shell { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+
+  /* Authentic Window Topbar */
+  .topbar {
+    height: 44px; flex: none; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--bg); gap: 12px;
+  }
+  .top-left { display: flex; align-items: center; gap: 12px; min-width: 220px; }
+  .lights { display: flex; gap: 7px; }
+  .lights i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  .win-title { font-size: 12.5px; color: var(--sub); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .win-title b { color: var(--text); font-weight: 600; }
+  .cmdbar {
+    flex: 1; max-width: 440px; height: 28px; border-radius: 8px;
+    background: var(--card); border: 1px solid var(--line); color: var(--muted);
+    display: flex; align-items: center; padding: 0 10px; gap: 8px; font-size: 12px;
+  }
+  .cmdbar kbd { margin-left: auto; font: 10.5px var(--mono); color: var(--muted); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line); }
+  .top-right { display: flex; align-items: center; gap: 8px; }
+  .icon-btn {
+    height: 28px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--line);
+    background: var(--card); color: var(--sub); font: inherit; font-size: 11.5px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .icon-btn:hover { background: var(--hover); color: var(--text); border-color: var(--line2); }
+
+  /* Body */
+  .body { flex: 1; min-height: 0; display: flex; }
+  .rail {
+    width: 50px; flex: none; border-right: 1px solid var(--line); background: var(--bg);
+    display: flex; flex-direction: column; align-items: center; padding: 10px 0; gap: 6px;
+  }
+  .rail-logo {
+    width: 30px; height: 30px; border-radius: 8px; background: var(--cta-bg); color: var(--cta-fg);
+    display: grid; place-items: center; font-weight: 800; font-size: 14px; margin-bottom: 8px;
+  }
+  .rail-btn {
+    width: 32px; height: 32px; border-radius: 8px; border: none; background: transparent;
+    color: var(--muted); cursor: pointer; display: grid; place-items: center; font-size: 14px;
+  }
+  .rail-btn:hover { background: var(--hover); color: var(--text); }
+  .rail-btn.on { background: var(--card2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line2); }
+
+  .sidebar {
+    width: 232px; flex: none; border-right: 1px solid var(--line); background: var(--surface);
+    display: flex; flex-direction: column; padding: 10px; overflow-y: auto; gap: 2px;
+  }
+  .ws-pill { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+  .ws-av { width: 22px; height: 22px; border-radius: 6px; background: #F59E0B; color: #000; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+  .nav-lbl { font: 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 12px 8px 4px; }
+  .nav-item {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px;
+    border: none; background: transparent; color: var(--sub); font: inherit; font-size: 12.5px;
+    cursor: pointer; text-align: left; width: 100%;
+  }
+  .nav-item:hover { background: var(--hover); color: var(--text); }
+  .nav-item.on { background: var(--accent-soft); color: #fff; box-shadow: inset 0 0 0 1px rgba(0,112,243,.35); }
+  html[data-theme="light"] .nav-item.on { color: var(--accent); }
+  .nav-item .cnt { margin-left: auto; font: 10.5px var(--mono); padding: 1px 6px; border-radius: 999px; background: var(--card2); color: var(--sub); }
+  .nav-item .cnt.blue { background: var(--accent); color: #fff; }
+  .nav-item .cnt.green { background: rgba(16,185,129,.18); color: var(--green); }
+
+  /* Stage */
+  .stage-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--bg); }
+  .stage-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 14px 24px 12px; border-bottom: 1px solid var(--line); background: var(--bg);
+  }
+  .stage-title { display: flex; align-items: center; gap: 12px; }
+  .stage-ic {
+    width: 34px; height: 34px; border-radius: 9px; background: var(--accent-soft); color: var(--accent);
+    display: grid; place-items: center; font-size: 16px; border: 1px solid rgba(0,112,243,.28);
+  }
+  .stage-title h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.02em; }
+  .stage-title small { display: block; font-size: 12px; color: var(--muted); }
+  .stage-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .seg { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; }
+  .seg button { font: inherit; font-size: 12px; color: var(--sub); background: transparent; border: none; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+  .seg button:hover { color: var(--text); }
+  .seg button.on { background: var(--card2); color: var(--text); box-shadow: 0 0 0 1px var(--line2); font-weight: 500; }
+
+  .btn {
+    height: 30px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--line2);
+    background: var(--card); color: var(--text); font: inherit; font-size: 12px; font-weight: 500;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
+  }
+  .btn:hover { background: var(--hover); }
+  .btn.p { background: var(--cta-bg); color: var(--cta-fg); border-color: var(--cta-bg); font-weight: 600; }
+  .btn.xs { height: 25px; padding: 0 8px; font-size: 11px; border-radius: 6px; }
+  .btn.danger { color: #f87171; border-color: rgba(239,68,68,.3); background: rgba(239,68,68,.06); }
+
+  .stage-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 24px 96px; }
+  .view { display: none; max-width: 1000px; margin: 0 auto; }
+  .view.on { display: block; }
+
+  .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; margin-bottom: 12px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; margin-bottom: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+  .card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .card-h h3 { margin: 0; font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 11px; padding: 12px 14px; display: flex; flex-direction: column; gap: 5px; }
+  .kpi .lbl { font: 10px var(--mono); text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+  .kpi .v { font-size: 20px; font-weight: 650; letter-spacing: -.03em; }
+  .kpi .v small { font-size: 12px; font-weight: 400; color: var(--muted); }
+  .bar { height: 3px; border-radius: 99px; background: var(--hover); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+  .bar.g i { background: var(--green); }
+  .kpi .d { font-size: 11.5px; color: var(--muted); }
+
+  .pill { display: inline-flex; align-items: center; font: 10.5px var(--mono); padding: 2px 7px; border-radius: 999px; background: var(--card2); color: var(--sub); border: 1px solid var(--line); }
+  .pill.g { background: rgba(16,185,129,.14); color: var(--green); border-color: rgba(16,185,129,.28); }
+  .pill.b { background: var(--accent-soft); color: #60a5fa; border-color: rgba(0,112,243,.32); }
+  .pill.r { background: rgba(239,68,68,.14); color: #f87171; border-color: rgba(239,68,68,.28); }
+  .pill.a { background: rgba(245,158,11,.14); color: var(--amber); border-color: rgba(245,158,11,.28); }
+  .mono { font-family: var(--mono); font-size: 11.5px; }
+
+  /* Authentic Prepared-for-you Bubble Bar + NEW Kind Filter + Deck Pager */
+  .bubs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .bub {
+    display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--line); color: var(--sub); font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .bub.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+  .bub i { font-style: normal; font: 10px var(--mono); background: var(--card2); padding: 1px 5px; border-radius: 999px; }
+  .new-tag { font: 9.5px var(--mono); text-transform: uppercase; background: rgba(0,112,243,.22); color: #93c5fd; padding: 1px 5px; border-radius: 4px; margin-left: 4px; }
+
+  /* Native Tandem Approval Card */
+  .tcard {
+    border-radius: 14px; background: var(--surface); border: 1px solid var(--line2);
+    padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;
+    box-shadow: 0 14px 36px rgba(0,0,0,.35);
+  }
+  .tcard-h { display: flex; align-items: center; gap: 12px; }
+  .tcard-ic { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-size: 16px; border: 1px solid rgba(0,112,243,.3); }
+  .tcard-h small { display: block; font-size: 11px; color: var(--muted); }
+  .tcard-h b { display: block; font-size: 15px; font-weight: 600; }
+  .tcard-body { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; font-size: 12.5px; color: var(--sub); }
+  .tcard-act { display: flex; gap: 8px; align-items: center; }
+
+  /* Real Fitness Strip */
+  .days { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; }
+  .day { border-radius: 10px; background: var(--surface); border: 1px solid var(--line); padding: 10px; display: flex; flex-direction: column; gap: 5px; min-height: 112px; }
+  .day.dup { border-color: rgba(239,68,68,.45); background: rgba(239,68,68,.06); }
+  .day.clean { border-color: rgba(16,185,129,.4); background: rgba(16,185,129,.05); }
+  .day .dn { font: 10px var(--mono); color: var(--muted); display: flex; justify-content: space-between; }
+  .day .wt { font-size: 12.5px; font-weight: 600; line-height: 1.25; }
+  .day .wm { font-size: 11px; color: var(--muted); }
+  .day .pill { margin-top: auto; align-self: flex-start; }
+
+  /* Real Projects Tree + Preview */
+  .tree-grid { display: grid; grid-template-columns: 260px 1fr; gap: 12px; }
+  .tree { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+  .trow {
+    display: flex; align-items: center; gap: 7px; padding: 6px 8px; border-radius: 7px;
+    font: 12px var(--mono); color: var(--sub); cursor: pointer; border: none; background: transparent; text-align: left; width: 100%;
+  }
+  .trow:hover { background: var(--hover); color: var(--text); }
+  .trow.on { background: var(--accent-soft); color: var(--text); }
+  .trow.indent { padding-left: 22px; }
+  pre.code { margin: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px; font: 11.5px/1.55 var(--mono); color: var(--text); white-space: pre-wrap; overflow: auto; }
+
+  /* Tickets Table */
+  .ticket { display: grid; grid-template-columns: 56px 1fr auto auto; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .ticket:last-child { border-bottom: none; }
+  .ticket b { display: block; font-size: 13px; }
+  .ticket small { color: var(--muted); font-size: 12px; }
+
+  /* Signature Ask Bar */
+  .ask-dock {
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    width: min(740px, calc(100% - 36px));
+    background: var(--surface); border: 1px solid var(--line2); border-radius: 14px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.55); padding: 7px 10px 7px 12px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .orb { width: 24px; height: 24px; border-radius: 50%; flex: none; background: radial-gradient(circle at 35% 30%, #fde68a, #f59e0b 45%, #78350f 100%); box-shadow: 0 0 12px rgba(245,158,11,.35); }
+  .ask-text { flex: 1; font-size: 12px; color: var(--sub); }
+  .toast { position: fixed; bottom: 72px; right: 24px; background: var(--cta-bg); color: var(--cta-fg); font-size: 12px; font-weight: 600; padding: 8px 12px; border-radius: 8px; opacity: 0; pointer-events: none; transition: .18s; }
+  .toast.show { opacity: 1; }
+  @media (max-width: 900px) { .rail, .sidebar { display: none; } .grid4, .grid2, .days, .tree-grid, .ticket { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="top-left">
+      <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+      <div class="win-title"><b>Tandem</b> · Phase 8 App Prototype</div>
+    </div>
+    <div class="cmdbar"><span>⌕</span><span>Search, jump or run a command…</span><kbd>⌘K</kbd></div>
+    <div class="top-right">
+      <button class="icon-btn" id="theme-btn">◐ Theme</button>
+      <span class="pill g">M35–M38 angelegt</span>
+    </div>
+  </div>
+
+  <div class="body">
+    <div class="rail">
+      <div class="rail-logo">T</div>
+      <button class="rail-btn on" data-go="ready" title="Prepared for you">✦</button>
+      <button class="rail-btn" data-go="fitness" title="Fitness">🏋</button>
+      <button class="rail-btn" data-go="projects" title="Projekte">📁</button>
+      <button class="rail-btn" data-go="tickets" title="Phase 8 Tickets">☰</button>
+    </div>
+
+    <aside class="sidebar">
+      <div class="ws-pill"><span class="ws-av">B</span><span>Benedikt OS</span></div>
+      <div class="nav-lbl">Live Prototyp (App-Views)</div>
+      <button class="nav-item on" data-go="ready"><span>✦ Prepared for you</span><span class="cnt blue">50</span></button>
+      <button class="nav-item" data-go="fitness"><span>🏋 Fitness</span><span class="cnt green">0/4</span></button>
+      <button class="nav-item" data-go="projects"><span>📁 Projekte</span><span class="cnt">NEW</span></button>
+
+      <div class="nav-lbl">Phase 8 Planung</div>
+      <button class="nav-item" data-go="tickets"><span>☰ Tickets M35–M38</span><span class="cnt">4</span></button>
+      <div style="padding:8px;font-size:11px;color:var(--muted);line-height:1.5">
+        <b style="color:var(--sub)">Ohne CI · Ohne RAG</b><br>
+        1. M35 Schema/Cleanup/README<br>
+        2. M36 Project Onboarding<br>
+        3. M37 Perf &amp; Indizes<br>
+        4. M38 Monolithen splitten
+      </div>
+    </aside>
+
+    <main class="stage-wrap">
+      <div class="stage-head">
+        <div class="stage-title">
+          <div class="stage-ic" id="hdr-ic">✦</div>
+          <div>
+            <h1 id="hdr-title">Prepared for you · Phase 8 Prototyp</h1>
+            <small id="hdr-sub">Echte App-Änderung in ui/pages/ready.js · neuer kind-Filter + Deck-Pagination + 1× Snapshot</small>
+          </div>
+        </div>
+        <div class="stage-actions">
+          <div class="seg" id="top-seg">
+            <button class="on" data-go="ready">Prepared</button>
+            <button data-go="fitness">Fitness</button>
+            <button data-go="projects">Projekte</button>
+            <button data-go="tickets">Tickets</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-scroll">
+        <!-- VIEW 1: PREPARED FOR YOU (ready.js prototype) -->
+        <section class="view on" id="view-ready">
+          <div class="card" style="padding:12px 14px;background:var(--surface)">
+            <div style="font-size:12px;color:var(--sub)">
+              <b>Geprüft in <span class="mono">ui/pages/ready.js</span>:</b> Quell-Bubbles &amp; „Clean newsletters“ existieren bereits!
+              Neu in <b>M37</b>: <span class="pill b">kind-Filter</span> <span class="pill b">Deck-Pager</span> <span class="pill g">1× Render-Snapshot</span>
+              sowie die neue <span class="pill a">project_onboard</span> Approval-Card (<b>M36</b>).
+            </div>
+          </div>
+
+          <!-- Existing Source Bubbles -->
+          <div class="bubs">
+            <button class="bub on">✦ All <i>50</i></button>
+            <button class="bub">Gmail <i>34</i></button>
+            <button class="bub">Outlook <i>14</i></button>
+            <button class="bub">Tandem <i>2</i></button>
+            <button class="btn xs" style="margin-left:auto">× Clean 12 newsletters</button>
+            <button class="btn xs danger">Auto-Karten aufräumen (48)</button>
+          </div>
+
+          <!-- NEW Kind Filter + Deck Pagination -->
+          <div class="bubs" style="margin-bottom:14px">
+            <span class="mono" style="color:var(--muted)">kind:</span>
+            <button class="bub on" data-kind="all">Alle <i>50</i></button>
+            <button class="bub" data-kind="project_onboard">Projekt <i>1</i><span class="new-tag">M36</span></button>
+            <button class="bub" data-kind="workout_plan">Workout <i>1</i><span class="new-tag">M35</span></button>
+            <button class="bub" data-kind="email">Mail <i>48</i></button>
+            <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
+              <button class="btn xs" id="deck-prev">‹</button>
+              <span class="mono" id="deck-pos">1 / 3 (Demo)</span>
+              <button class="btn xs" id="deck-next">›</button>
+            </div>
+          </div>
+
+          <!-- Active Card in Deck -->
+          <div class="tcard" id="deck-card"></div>
+        </section>
+
+        <!-- VIEW 2: FITNESS (fitness.js prototype) -->
+        <section class="view" id="view-fitness">
+          <div class="card-h">
+            <h3>Week 52 · <span class="mono">ui/pages/fitness.js</span></h3>
+            <div class="seg">
+              <button id="fit-after" class="on">Nachher (M35 + Fix)</button>
+              <button id="fit-before">Vorher (Screenshot)</button>
+            </div>
+          </div>
+          <div class="grid4">
+            <div class="kpi"><span class="lbl">Sessions</span><div class="v">0 <small>/ 4</small></div><div class="bar"><i style="width:0%"></i></div><span class="d" id="fit-sub-d">4 planned · keine Duplikate</span></div>
+            <div class="kpi"><span class="lbl">Distance</span><div class="v">0,0 km <small>/ 8,0</small></div><div class="bar"><i style="width:0%"></i></div><span class="d">Run + cycling + swim</span></div>
+            <div class="kpi"><span class="lbl">Strength Volume</span><div class="v">0,0 t <small>/ 10,0</small></div><div class="bar"><i style="width:0%"></i></div><span class="d">Tupel-Arrays [name,s,r,kg]</span></div>
+            <div class="kpi"><span class="lbl">Active Time</span><div class="v">0m <small>/ 4h 00m</small></div><div class="bar"><i style="width:0%"></i></div><span class="d">Done sessions</span></div>
+          </div>
+          <div class="card">
+            <div class="card-h">
+              <h3>Week 52 · 21–27 Dec</h3>
+              <button class="btn xs" id="fit-clean-btn">Altlasten bereinigen (CLI/DB)</button>
+            </div>
+            <div class="days" id="fit-days"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: PROJECTS (projects.js prototype + Onboarding) -->
+        <section class="view" id="view-projects">
+          <div class="card" style="padding:12px 14px;background:var(--surface)">
+            <div style="font-size:12px;color:var(--sub)">
+              <b>CLI vs. MCP:</b> Kein MCP zwingend nötig! Ein Python-Core (<span class="mono">project_onboarding.py</span>) bedient
+              <span class="mono">tandem project onboard</span> (CLI) <b>und</b> den Tandem-Chat (mit <b>Approval-Card</b> vor dem Schreiben).
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-h">
+              <h3>projects/client-portal/</h3>
+              <button class="btn p xs" id="btn-onboard">+ Onboard (Approval-Card erstellen)</button>
+            </div>
+            <div class="tree-grid">
+              <div class="tree" id="proj-tree">
+                <button class="trow on" data-file="agents">📄 AGENTS.md</button>
+                <button class="trow" data-file="claude">📄 CLAUDE.md</button>
+                <button class="trow" data-file="context">📄 CONTEXT.md</button>
+                <div class="trow" style="cursor:default;color:var(--muted)">▸ sources/ (read-only)</div>
+                <div class="trow" style="cursor:default;color:var(--muted)">▸ research/</div>
+                <div class="trow" style="cursor:default;color:var(--muted)">▸ notes/</div>
+              </div>
+              <pre class="code" id="proj-preview"></pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: PHASE 8 TICKETS -->
+        <section class="view" id="view-tickets">
+          <div class="card">
+            <div class="card-h"><h3>Angelegte Phase-8-Tickets</h3><span class="pill g">docs/phase-8/</span></div>
+            <div class="ticket">
+              <span class="pill r">M35</span>
+              <div><b>Fitness-Schema-Fix, DB-Cleanup &amp; README</b><small>Tupel-Arrays in log_workout.json · cleanup --dry-run/--apply · README Links fixen</small></div>
+              <span class="pill a">Schritt 1</span>
+              <a class="btn xs" href="M35-fitness-schema-cleanup-and-readme.md">Öffnen</a>
+            </div>
+            <div class="ticket">
+              <span class="pill b">M36</span>
+              <div><b>Project Onboarding (AGENTS.md + CLAUDE.md)</b><small>@AGENTS.md Import · Immer Approval-Card vor dem Schreiben · CLI + Chat Core</small></div>
+              <span class="pill a">Schritt 2</span>
+              <a class="btn xs" href="M36-project-onboarding-agents-claude.md">Öffnen</a>
+            </div>
+            <div class="ticket">
+              <span class="pill b">M37</span>
+              <div><b>Frontend-Perf, Prepared Queue, Inbox &amp; Indizes</b><small>ready.js Snapshot/kind-Filter/Pager · inbox.js Pagination · 009_indexes.sql</small></div>
+              <span class="pill">Schritt 3</span>
+              <a class="btn xs" href="M37-frontend-perf-prepared-inbox.md">Öffnen</a>
+            </div>
+            <div class="ticket">
+              <span class="pill">M38</span>
+              <div><b>Monolith-Refactoring (Alle 5 Dateien)</b><small>chat.js · core.js · registry.py · main.py · documents.py modularisieren</small></div>
+              <span class="pill">Schritt 4</span>
+              <a class="btn xs" href="M38-monolith-refactoring.md">Öffnen</a>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-h"><h3>Offene Entscheidung</h3><span class="pill a">Q4 noch offen</span></div>
+            <p style="margin:0;font-size:12.5px;color:var(--sub)">
+              <b>4. Linter &amp; Code-Qualität (ohne CI):</b> <span class="mono">ruff</span> (Python) + <span class="mono">biome/eslint</span> (JS), nur <span class="mono">ruff</span>, nur Git pre-commit Hook oder erstmal weglassen?
+              Antworte einfach kurz im Chat — ich starte ansonsten direkt mit <b>M35</b>.
+            </p>
+          </div>
+        </section>
+      </div>
+
+      <div class="ask-dock">
+        <div class="orb"></div>
+        <div class="ask-text">„<b>M35 starten</b>“ oder „<b>Neues Projekt X onboarden</b>“ (legt erst Approval-Card in Prepared for you an)</div>
+        <a class="btn" href="README.md">README.md</a>
+        <button class="btn p" id="start-btn">M35 bereit</button>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast">OK</div>
+
+<script>
+const META = {
+  ready: ['✦', 'Prepared for you · Phase 8 Prototyp', 'Echte App-Änderung in ui/pages/ready.js · neuer kind-Filter + Deck-Pagination + 1× Snapshot'],
+  fitness: ['🏋', 'Fitness · Week 52 Prototyp', 'Echte App-Änderung in ui/pages/fitness.js · Vorher/Nachher ohne Duplikate'],
+  projects: ['📁', 'Projekte · Onboarding Prototyp', 'AGENTS.md + CLAUDE.md (@AGENTS.md) · CLI + Tandem Chat mit Approval-Card'],
+  tickets: ['☰', 'Phase 8 Tickets (M35–M38)', 'Gespeichert unter tandem/docs/phase-8/ · ohne CI, ohne Offline-RAG'],
+};
+function toast(m) { const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1500); }
+function go(id) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('on'));
+  document.getElementById('view-' + id).classList.add('on');
+  document.querySelectorAll('[data-go]').forEach(el => el.classList.toggle('on', el.dataset.go === id));
+  const [ic, ti, su] = META[id];
+  document.getElementById('hdr-ic').textContent = ic;
+  document.getElementById('hdr-title').textContent = ti;
+  document.getElementById('hdr-sub').textContent = su;
+}
+document.querySelectorAll('[data-go]').forEach(el => el.addEventListener('click', () => go(el.dataset.go)));
+document.getElementById('theme-btn').addEventListener('click', () => { const h = document.documentElement; h.dataset.theme = h.dataset.theme === 'dark' ? 'light' : 'dark'; });
+
+// Prepared Deck Demo
+const CARDS = [
+  { kind: 'project_onboard', ic: '📁', meta: 'Tandem · project.onboard · Approval erforderlich', title: 'Projekt onboarden: client-portal', body: 'Legt projects/client-portal/AGENTS.md, CLAUDE.md (@AGENTS.md), CONTEXT.md sowie sources/ (read-only), research/, notes/ an. Es wird erst nach Accept geschrieben.', cta: 'Accept & anlegen' },
+  { kind: 'workout_plan', ic: '🏋', meta: 'Fitness Coach · workout_plan · Week 52', title: 'Dein Wochenplan (4 Sessions, dedupliziert)', body: 'TUE Full-Body Strength A (60m, 5 Tupel-Übungen) · WED Easy Aerobic Run (45m) · THU Full-Body Strength B (60m) · SAT Mobility (40m). Keine 0m-Ruhetage.', cta: 'Accept plan' },
+  { kind: 'email', ic: '✉', meta: 'Gmail · mail_reply · Hohe Priorität', title: 'Re: Status-Update Kundenportal', body: 'Antwort-Entwurf vorbereitet. Send wartet 5 Sekunden (Undo).', cta: 'Send reply' },
+];
+let curKind = 'all', idx = 0;
+function renderDeck() {
+  const list = curKind === 'all' ? CARDS : CARDS.filter(c => c.kind === curKind);
+  idx = Math.min(idx, Math.max(0, list.length - 1));
+  const c = list[idx];
+  document.getElementById('deck-pos').textContent = `${list.length ? idx + 1 : 0} / ${list.length} (Demo)`;
+  document.getElementById('deck-card').innerHTML = c ? `
+    <div class="tcard-h"><div class="tcard-ic">${c.ic}</div><div><small>${c.meta}</small><b>${c.title}</b></div></div>
+    <div class="tcard-body">${c.body}</div>
+    <div class="tcard-act"><button class="btn" onclick="toast('Dismissed (5s Undo)')">Dismiss</button><button class="btn" onclick="toast('Snoozed')">Snooze</button><button class="btn p" style="margin-left:auto" onclick="toast('Approved: ${c.title}')">${c.cta}</button></div>
+  ` : '<div class="tcard-body">Keine Karten in diesem Filter.</div>';
+}
+document.querySelectorAll('[data-kind]').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('[data-kind]').forEach(x => x.classList.remove('on'));
+  b.classList.add('on'); curKind = b.dataset.kind; idx = 0; renderDeck();
+}));
+document.getElementById('deck-prev').addEventListener('click', () => { idx = Math.max(0, idx - 1); renderDeck(); });
+document.getElementById('deck-next').addEventListener('click', () => { idx++; renderDeck(); });
+renderDeck();
+
+// Fitness Vorher/Nachher
+const FIT_AFTER = [
+  ['TUE 22', 'Full-Body Strength A', '1h 00m · 5 exercises', 'clean', 'Planned', 'g'],
+  ['WED 23', 'Easy Aerobic Run', '45m · Z2', '', 'Planned', ''],
+  ['THU 24', 'Full-Body Strength B', '1h 00m · 5 exercises', '', 'Planned', ''],
+  ['SAT 26', 'Mobility & Recovery', '40m', '', 'Planned', ''],
+];
+const FIT_BEFORE = [
+  ['TUE 22', 'Full-Body Strength A', '1h 00m · 5 exercises', 'dup', 'plan', 'r'],
+  ['TUE 22', 'Full-body strength', '45m · 5 exercises', 'dup', 'duplicate', 'r'],
+  ['TUE 22', 'Rest day — no time', '0m', 'dup', '0m noise', 'r'],
+  ['WED 23', 'Easy Aerobic Run', '45m', '', 'Planned', ''],
+];
+function renderFit(mode) {
+  const rows = mode === 'before' ? FIT_BEFORE : FIT_AFTER;
+  document.getElementById('fit-days').innerHTML = rows.map(([d, t, m, cls, pill, pc]) =>
+    `<div class="day ${cls}"><div class="dn"><span>${d}</span></div><div class="wt">${t}</div><div class="wm">${m}</div><span class="pill ${pc}">${pill}</span></div>`
+  ).join('');
+  document.getElementById('fit-after').classList.toggle('on', mode === 'after');
+  document.getElementById('fit-before').classList.toggle('on', mode === 'before');
+  document.getElementById('fit-sub-d').textContent = mode === 'before' ? '6 Karten bei Ziel 4 (3× Dienstag!)' : '4 planned · keine Duplikate';
+}
+document.getElementById('fit-after').addEventListener('click', () => renderFit('after'));
+document.getElementById('fit-before').addEventListener('click', () => renderFit('before'));
+document.getElementById('fit-clean-btn').addEventListener('click', () => { renderFit('after'); toast('Altlasten-Cleanup Preview (M35)'); });
+renderFit('after');
+
+// Projects Tree Preview
+const FILES = {
+  agents: `# client-portal — AGENTS.md\n\n> Quelle der Wahrheit für Tandem Chat, Claude Code, Codex & Gemini CLI.\n\n## Ziel\nKundenportal mit Auth, Status-Updates und Dokumenten-Upload.\n\n## Ordner\n- sources/ (read-only — niemals verändern)\n- research/\n- notes/\n\n## Regeln\n- Lies zuerst CONTEXT.md und diese AGENTS.md.\n- Externe / destruktive Aktionen nur mit Approval-Card.`,
+  claude: `@AGENTS.md\n\n# Claude-spezifische Hinweise\n- Nutze die Regeln aus AGENTS.md (kein Drift).\n- Bei neuen Projektdateien: erst Approval-Card in Tandem anlegen.`,
+  context: `# client-portal — CONTEXT.md\n\nStatus: Neu angelegt via project.onboard\nVerknüpft: projects/client-portal/\n`,
+};
+function showFile(k) {
+  document.getElementById('proj-preview').textContent = FILES[k];
+  document.querySelectorAll('[data-file]').forEach(b => b.classList.toggle('on', b.dataset.file === k));
+}
+document.querySelectorAll('[data-file]').forEach(b => b.addEventListener('click', () => showFile(b.dataset.file)));
+document.getElementById('btn-onboard').addEventListener('click', () => { curKind = 'project_onboard'; idx = 0; renderDeck(); go('ready'); toast('Approval-Card in Prepared for you geöffnet!'); });
+document.getElementById('start-btn').addEventListener('click', () => toast('Phase 8 Tickets liegen unter docs/phase-8/'));
+showFile('agents');
+</script>
+</body>
+</html>

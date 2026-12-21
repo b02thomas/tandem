@@ -1,13 +1,13 @@
 {
   "name": "stage.open",
-  "title": "Open inline stage or browser sheet",
-  "description": "Display a generated video inline in chat, present a Morning Briefing card, or open the B3 Browser Sheet so the user can watch Tandem navigate.",
+  "title": "Open Tandem integrated browser or stage",
+  "description": "ALWAYS use this tool (never screen.act) when the user asks to open a website or search in Tandem's integrated browser. Set mode='browser' and url='https://...' (or a domain/search term). Also supports mode='video' or mode='briefing'.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "mode": { "type": "string", "description": "Stage mode to open: browser, video, or briefing." },
+      "mode": { "type": "string", "description": "Stage mode: 'browser' (for integrated Tandem browser), 'video', or 'briefing'." },
       "title": { "type": "string", "description": "Short human-readable title." },
-      "url": { "type": "string", "description": "HTTPS URL for browser mode." },
+      "url": { "type": "string", "description": "URL or search term to open in Tandem's integrated browser." },
       "video_path": { "type": "string", "description": "Local file path or URL for video mode." },
       "summary": { "type": "string", "description": "Brief summary text shown in the card." },
       "voice_script": { "type": "string", "description": "Optional spoken narration." }

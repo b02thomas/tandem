@@ -248,6 +248,8 @@ def test_jsonl_event_matcher_accepts_and_rejects_expected_conditions():
     assert _matches({"progress": "working"}, "$.progress") == (True, "working")
     assert _matches({"progress": ""}, "$.progress") == (False, "")
     assert _error_category("HTTP 429 usage limit exceeded") == "usage_limit"
+    assert _error_category("You’ve hit your limit · resets 10am") == "usage_limit"
+    assert _error_category('{"error":"rate_limit"}') == "usage_limit"
     assert _error_category("{\"error\": \"OAuth credentials are missing\"}") == "auth"
     assert _error_category("invalid option --mcp") == "cli_args"
     assert _error_category("provider returned an unexpected response") == "runtime"

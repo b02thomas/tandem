@@ -1,0 +1,13 @@
+{
+  "name": "screen.screenshot",
+  "description": "Capture one fresh, change-gated screenshot of a target window or the main display for visual inspection when AXUIElement controls are insufficient. Password managers are blocked.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "target": { "type": "string", "description": "'front', 'screen', an app name like 'Safari', or 'window:<id>'." },
+      "max_px": { "type": "integer", "description": "Maximum pixel edge length (320-2048, default 1024)." }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}

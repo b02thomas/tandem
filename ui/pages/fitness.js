@@ -186,35 +186,70 @@ J.act['fit-tab'] = (el) => { FS.tab = el.dataset.v; J.refresh(); };
 J.act['fit-sel'] = (el) => { FS.sel = el.dataset.w; J.refresh(); };
 J.act['fit-x'] = () => { FS.sel = null; J.refresh(); };
 J.act['fit-done'] = async (el) => { const w = J.fit.workouts.find((x) => x.id === el.dataset.w), done = !w.done; await apply({ entity: 'workout', op: 'update', id: w.id, data: { done } }); const st = J.fit.weekStats(); J.refresh(); if (done) J.toast({ kind: 'ok', title: `${w.title} done`, body: `${st.done}/${st.goal} sessions this week.` }); };
-J.act['fit-dup'] = (el) => { const w = J.fit.workouts.find((x) => x.id === el.dataset.w); J.toast({ kind: 'ok', title: `Copied to Week ${week().next}`, body: `${w.title} on ${DAYS[w.day]}${w.ex ? ', weights +2.5 kg where RPE ≤ 8' : ''}.` }); };
+J.act['fit-dup'] = async (el) => {
+  const w = J.fit.workouts.find((x) => x.id === el.dataset.w);
+  if (!w) return;
+  const W = week();
+  const base = dayDate(w, W);
+  const nextDate = localDate(new Date(base.getFullYear(), base.getMonth(), base.getDate() + 7, 12));
+  const copy = { ...w, date: nextDate, done: false };
+  delete copy.id;
+  if (Array.isArray(w.ex)) copy.ex = w.ex.map(([n, s, r, kg, rpe]) => [n, s, r, rpe && rpe <= 8 && kg ? kg + 2.5 : kg, 0, 0]);
+  await apply({ entity: 'workout', op: 'insert', data: copy });
+  J.refresh();
+  J.toast({ kind: 'ok', title: `Copied to Week ${W.next}`, body: `${w.title} on ${DAYS[w.day]} (${nextDate})${w.ex ? ', weights +2.5 kg where RPE ≤ 8' : ''}.` });
+};
 J.act['tpl-apply'] = (el) => { const t = J.fit.templates.find((x) => x.id === el.dataset.t), W = week(); J.confirm({ title: `Apply “${esc(t.name)}” to Week ${W.next}?`, body: 'Creates planned workouts and Calendar blocks. Existing events are not moved.', tool: `apply_template("${t.id}", week="${W.nextKey}")`, ok_label: 'Apply', ok() { J.toast({ kind: 'ok', title: 'Template applied', body: `${t.name} → Week ${W.next} · Calendar blocks added.` }); } }); };
 J.inp['prof'] = async (el) => { const f = el.dataset.f; await apply({ entity: 'fitness_profile', op: 'update', id: 'me', data: { [f]: f === 'sex' || f === 'goal' ? el.value : +el.value } }); const box = $('#formula'); if (box) box.innerHTML = formula(J.fit.calc()); if (el.tagName === 'SELECT') J.renderStage(true); };
 J.act['meal-del'] = async (el) => { await apply({ entity: 'meal_item', op: 'delete', id: mealRow(el.dataset.m, +el.dataset.i).id }); J.refresh(); };
 const addItems = async (meal, items) => { for (const [food, g] of items) await apply({ entity: 'meal_item', op: 'insert', data: { meal, food, g } }); };
 J.act['meal-saved'] = async (el) => { const sets = [[['whey', 40], ['banana', 120], ['oats', 50]], [['chicken', 200], ['rice', 250], ['broccoli', 150]], [['skyr', 250], ['oats', 60], ['banana', 100]]]; await addItems('Abend', sets[+el.dataset.i]); J.refresh(); J.toast({ kind: 'ok', title: 'Meal added to Abend' }); };
 function parseFood(t) { const out = []; const re = /(\d+)\s*g\s+([a-zäöüß]+)/gi; let m; while ((m = re.exec(t))) { const k = ALIAS[m[2].toLowerCase()]; if (k && FOOD()[k]) out.push([k, +m[1]]); } return out; }
+J.act['wk-add-ex'] = () => {
+  const vals = J.dlgVals();
+  const count = Math.min(12, (+vals._exCount || 3) + 1);
+  J.dialog('workout', { ...vals, _exCount: count, _nofocus: 1 });
+};
 J.dlg('workout', {
   page: 'fitness', title: 'Add workout', sub: 'Pick the sport. Pace and volume are calculated in code.',
   tool: 'log_workout(day, sport, title, duration_min, exercises[] | distance_km, rpe?, done?)', ok_label: 'Save workout',
   fields: (d) => {
     const s = d.sport || 'strength';
+    const exCount = Math.max(3, +d._exCount || 3);
     const base = [{ k: 'sport', label: 'Sport', type: 'seg', rerender: true, val: s, opts: Object.entries(SPORTS).map(([k, [n]]) => [k, n]) },
       { type: 'row', items: [{ k: 'title', label: 'Title', val: d.title || SPORTS[s][0], ph: '' }, { k: 'day', label: 'Day', type: 'select', opts: DAYS.map((x, i) => [i, `${x} ${week().days[i].getDate()}`]), val: d.day ?? week().today }, { k: 'dur', label: 'Minutes', type: 'number', val: d.dur ?? 45 }] }];
-    if (s === 'strength') return [...base, ...[0, 1, 2].map((i) => ({ type: 'row', items: [{ k: 'n' + i, label: i ? '' : 'Exercise', val: d['n' + i] ?? ['Bench Press', 'Barbell Row', ''][i], ph: 'Exercise' }, { k: 's' + i, label: i ? '' : 'Sets', type: 'number', val: d['s' + i] ?? (i < 2 ? 4 : '') }, { k: 'r' + i, label: i ? '' : 'Reps', type: 'number', val: d['r' + i] ?? (i < 2 ? 8 : '') }, { k: 'kg' + i, label: i ? '' : 'kg', type: 'number', step: '2.5', val: d['kg' + i] ?? ['80', '70', ''][i] }] })), { k: 'done', label: 'Already done', type: 'toggle', val: d.done ?? true }, { k: 'tpl', label: 'Also save as template', type: 'toggle', val: false }];
+    if (s === 'strength') return [
+      ...base,
+      { k: '_exCount', type: 'hidden', val: exCount },
+      ...Array.from({ length: exCount }, (_, i) => ({ type: 'row', items: [
+        { k: 'n' + i, label: i ? '' : 'Exercise', val: d['n' + i] ?? (['Bench Press', 'Barbell Row', ''][i] || ''), ph: 'Exercise' },
+        { k: 's' + i, label: i ? '' : 'Sets', type: 'number', val: d['s' + i] ?? (i < 2 ? 4 : '') },
+        { k: 'r' + i, label: i ? '' : 'Reps', type: 'number', val: d['r' + i] ?? (i < 2 ? 8 : '') },
+        { k: 'kg' + i, label: i ? '' : 'kg', type: 'number', step: '2.5', val: d['kg' + i] ?? (['80', '70', ''][i] || '') },
+      ] })),
+      { type: 'html', html: `<button type="button" class="btn sm" data-act="wk-add-ex">${ic('plus', 12)}Add exercise</button>` },
+      { k: 'done', label: 'Already done', type: 'toggle', val: d.done ?? true },
+      { k: 'tpl', label: 'Also save as template', type: 'toggle', val: !!d.tpl },
+    ];
     if (['run', 'cycling', 'swim'].includes(s)) return [...base, { k: 'km', label: s === 'swim' ? 'Distance (m)' : 'Distance (km)', type: 'number', step: '0.1', val: d.km ?? (s === 'swim' ? 1500 : 8) }, { k: 'zone', label: 'Heart-rate zone', type: 'seg', opts: ['1', '2', '3', '4', '5'], val: d.zone || '2' }, { k: 'done', label: 'Already done', type: 'toggle', val: d.done ?? true }];
     return [...base, { k: 'rpe', label: 'Effort (RPE 1–10)', type: 'select', opts: ['4', '5', '6', '7', '8', '9'], val: d.rpe || '7' }, { k: 'notes', label: 'Notes', type: 'textarea', ph: 'Drills, how it felt…' }, { k: 'done', label: 'Already done', type: 'toggle', val: d.done ?? false }];
   },
   live(v) {
     const s = v.sport || 'strength';
-    if (s === 'strength') { const rows = [0, 1, 2].map((i) => [v['n' + i], +v['s' + i] || 0, +v['r' + i] || 0, +v['kg' + i] || 0]).filter((r) => r[0] && r[1]); const tot = rows.reduce((a, [, x, y, z]) => a + x * y * z, 0); return `<span class="det">${ic('check', 10, 2.6)}computed in code</span><br>${rows.map(([n, x, y, z]) => `${esc(n)}: ${x} × ${y} × ${z} kg = <b>${J.num(x * y * z)} kg</b>`).join('<br>') || 'Add an exercise'}<br>Total volume <b>${J.num(tot)} kg</b>`; }
+    const exCount = Math.max(3, +v._exCount || 3);
+    if (s === 'strength') { const rows = Array.from({ length: exCount }, (_, i) => [v['n' + i], +v['s' + i] || 0, +v['r' + i] || 0, +v['kg' + i] || 0]).filter((r) => r[0] && r[1]); const tot = rows.reduce((a, [, x, y, z]) => a + x * y * z, 0); return `<span class="det">${ic('check', 10, 2.6)}computed in code</span><br>${rows.map(([n, x, y, z]) => `${esc(n)}: ${x} × ${y} × ${z} kg = <b>${J.num(x * y * z)} kg</b>`).join('<br>') || 'Add an exercise'}<br>Total volume <b>${J.num(tot)} kg</b>`; }
     if (['run', 'cycling', 'swim'].includes(s)) { const km = +v.km || 0, m = +v.dur || 0; if (!km || !m) return 'Enter distance and minutes'; if (s === 'swim') { const sec = m * 60 / (km / 100); return `Pace <b>${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')} /100 m</b>`; } return s === 'cycling' ? `Speed <b>${J.num(km / (m / 60), 1)} km/h</b>` : `Pace <b>${pace({ km, dur: m, sport: 'run' })}</b>`; }
     return `Load = ${v.dur || 0} min × RPE ${v.rpe} = <b>${(+v.dur || 0) * (+v.rpe || 0)} AU</b> (session RPE)`;
   },
   async ok(v) {
-    const s = v.sport || 'strength'; const w = { day: +v.day, date: week().dates[+v.day], sport: s, title: v.title || SPORTS[s][0], dur: +v.dur || 45, done: v.done };
-    if (s === 'strength') w.ex = [0, 1, 2].map((i) => [v['n' + i], +v['s' + i] || 0, +v['r' + i] || 0, +v['kg' + i] || 0, 0, 0]).filter((r) => r[0] && r[1]);
+    const s = v.sport || 'strength';
+    const exCount = Math.max(3, +v._exCount || 3);
+    const w = { day: +v.day, date: week().dates[+v.day], sport: s, title: v.title || SPORTS[s][0], dur: +v.dur || 45, done: v.done };
+    if (s === 'strength') w.ex = Array.from({ length: exCount }, (_, i) => [v['n' + i], +v['s' + i] || 0, +v['r' + i] || 0, +v['kg' + i] || 0, 0, 0]).filter((r) => r[0] && r[1]);
     else if (['run', 'cycling'].includes(s)) { w.km = +v.km || 0; w.zone = +v.zone; } else if (s === 'swim') { w.km = (+v.km || 0) / 1000; } else w.rpe = +v.rpe;
-    const { id } = await apply({ entity: 'workout', op: 'insert', data: w }); FS.tab = 'week'; FS.sel = id; J.S.page === 'fitness' ? J.refresh() : J.go('fitness');
+    const { id } = await apply({ entity: 'workout', op: 'insert', data: w });
+    if (v.tpl) await apply({ entity: 'workout_template', op: 'insert', data: { name: w.title, d: `${w.ex?.length || 1} exercises · ${w.dur} min`, used: 'New' } });
+    FS.tab = 'week'; FS.sel = id; J.S.page === 'fitness' ? J.refresh() : J.go('fitness');
     J.toast({ kind: 'ok', title: 'Workout saved', body: `${w.title} · ${DAYS[w.day]}${v.tpl ? ' · template saved' : ''}` });
   },
 });

@@ -19,6 +19,9 @@ import { DEFAULT_VOICE, FISH_MODELS, FREE_MODEL, FishVoice, RATE, fishAccount } 
 import { StudioVoice, studioStatus } from './voicestudio.mjs';
 import { cueFeel } from './speech.mjs';
 import { GEMINI_DEFAULT_VOICE, GEMINI_MODEL, GEMINI_MODELS, GEMINI_PITCH, GEMINI_RATE, GeminiVoice, geminiAccount } from './gemini.mjs';
+import { BEATS_DE, ELEVEN_RATE, ElevenLabsVoice, OPENAI_RATE, OpenAIVoice, beatsForLang, elevenLabsAccount, openaiAccount } from './voice-providers.mjs';
+
+export { BEATS_DE, beatsForLang };
 
 // The services that can speak. models: priciest first, the pick and the ones after it are tried in turn; pick:
 // the one used until the user picks (else the first); freeModel: the one for an account with no credit; rate:
@@ -27,6 +30,8 @@ import { GEMINI_DEFAULT_VOICE, GEMINI_MODEL, GEMINI_MODELS, GEMINI_PITCH, GEMINI
 export const PROVIDERS = {
   fish: { id: 'fish', name: 'Fish Audio', Voice: FishVoice, account: fishAccount, models: FISH_MODELS, freeModel: FREE_MODEL, rate: RATE, defaultVoice: DEFAULT_VOICE },
   gemini: { id: 'gemini', name: 'Gemini', Voice: GeminiVoice, account: geminiAccount, models: GEMINI_MODELS, pick: GEMINI_MODEL, freeModel: null, rate: GEMINI_RATE, play: Math.round(GEMINI_RATE * GEMINI_PITCH), defaultVoice: GEMINI_DEFAULT_VOICE, warmDelay: 15_000 },
+  openai: { id: 'openai', name: 'OpenAI TTS', Voice: OpenAIVoice, account: openaiAccount, models: ['gpt-4o-mini-tts'], pick: 'gpt-4o-mini-tts', freeModel: null, rate: OPENAI_RATE, defaultVoice: 'coral', warmDelay: 15_000 },
+  elevenlabs: { id: 'elevenlabs', name: 'ElevenLabs', Voice: ElevenLabsVoice, account: elevenLabsAccount, models: ['eleven_multilingual_v2'], pick: 'eleven_multilingual_v2', freeModel: null, rate: ELEVEN_RATE, defaultVoice: '21m00Tcm4TlvDq8ikWAM', warmDelay: 15_000 },
 };
 
 // Silence trimmed from both ends (a little kept), so a beat starts the moment it plays.
@@ -92,13 +97,17 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
   let beats = new Map(), recent = [], warming = null; // phrase → [base64 PCM], for the current key, voice and model
   let prewarmed = null; // Fish's socket opened ahead of a reply (prewarm), for the key, voice and model it was opened with
   // A random beat, not one of the last few: one that's already made if there is one, so it plays instantly.
-  const shipped = () => bundled(voice, model);
+  let activePhrases = beatPhrases;
+  let beatsEnabled = true;
+  let langTag = 'auto';
+  const shipped = () => (langTag.startsWith('de') ? null : bundled(voice, model));
   const ready = (p) => beats.has(p) || !!shipped()?.has(p);
   const pickBeat = () => {
-    const fresh = beatPhrases.filter((p) => !recent.includes(p));
-    const pool = [fresh.filter(ready), beatPhrases.filter(ready), fresh, beatPhrases].find((x) => x.length);
-    const phrase = pool?.[Math.floor(Math.random() * pool.length)] ?? BEATS[0];
-    recent = [...recent, phrase].slice(-Math.min(RECENT, Math.max(0, beatPhrases.length - 1)));
+    if (!beatsEnabled) return null;
+    const fresh = activePhrases.filter((p) => !recent.includes(p));
+    const pool = [fresh.filter(ready), activePhrases.filter(ready), fresh, activePhrases].find((x) => x.length);
+    const phrase = pool?.[Math.floor(Math.random() * pool.length)] ?? activePhrases[0] ?? BEATS[0];
+    recent = [...recent, phrase].slice(-Math.min(RECENT, Math.max(0, activePhrases.length - 1)));
     return phrase;
   };
 
@@ -387,6 +396,18 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
       });
     },
     setVoice(v) { if ((v || P.defaultVoice) !== voice) beats = new Map(); voice = v || P.defaultVoice; if (key) warm(); },
+    setLanguage(lang) {
+      const next = String(lang || 'auto').toLowerCase();
+      if (next === langTag) return;
+      langTag = next;
+      activePhrases = next === 'auto' ? beatPhrases : beatsForLang(next);
+      recent = [];
+      beats = new Map();
+      if (key) warm();
+    },
+    setBeatsEnabled(on) { beatsEnabled = on !== false; },
+    get beatsEnabled() { return beatsEnabled; },
+    get activeBeats() { return activePhrases; },
     // Fish Audio, Gemini or VoiceStudio. Starts clean: the key, voice and model are the old service's, so set them again after.
     setProvider(id) {
       const p = all[id];

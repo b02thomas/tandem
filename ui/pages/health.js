@@ -12,7 +12,7 @@ Object.defineProperty(J, 'health', {
     waterGoal: one('health', 'today')?.waterGoal || 12,
     supps: read('supplement').map((s) => [s.name, s.on]),
     guards: read('guardrail'),
-    avg7() { const a = this.weight.slice(-7); return a.reduce((x, y) => x + y, 0) / a.length; },
+    avg7() { const a = (this.weight || []).slice(-7); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0; },
   }),
 });
 const health = (data) => one('health', 'today')

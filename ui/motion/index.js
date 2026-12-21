@@ -275,11 +275,63 @@ function foldSteps(box, key, play) {
   steps.forEach((s, i) => setTimeout(() => { if (!box.isConnected) return; tl.insertAdjacentHTML('beforeend', `<span>${esc(s)}</span>`); A(tl.lastChild, [{ opacity: 0, transform: 'translateX(-4px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: OUT }); }, i * 220));
   setTimeout(() => { if (!box.isConnected) return; const h = box.offsetHeight; sum(); A(box, [{ height: h + 'px', opacity: .7 }, { height: box.offsetHeight + 'px', opacity: 1 }], { duration: 260, easing: OUT }); }, steps.length * 220 + 700);
 }
+const activeWordStreams = new Map(); // el -> cleanup timer id
+function unwrapWords(el) {
+  const timer = activeWordStreams.get(el);
+  if (timer) clearTimeout(timer);
+  activeWordStreams.delete(el);
+  if (!el) return;
+  el.querySelectorAll('span.m-w[data-mw]').forEach((sp) => sp.replaceWith(document.createTextNode(sp.textContent)));
+  el.querySelectorAll('.m-w').forEach((n) => { n.classList.remove('m-w'); n.style.animationDelay = ''; });
+  el.normalize();
+}
+function flushAllWordStreams() {
+  for (const el of [...activeWordStreams.keys()]) unwrapWords(el);
+}
+document.addEventListener('visibilitychange', flushAllWordStreams);
+window.addEventListener('blur', flushAllWordStreams);
+window.addEventListener('focus', flushAllWordStreams);
+
+const ATOMIC_WORD_TAGS = new Set(['PRE', 'CODE', 'SVG', 'BUTTON', 'HR']);
 function streamWords(el) {
   // A message may carry only a card (briefing, video) and no text block: nothing to stream then.
-  if (RM() || !el) return 0; let i = 0;
-  const walk = (node) => { [...node.childNodes].forEach((c) => { if (c.nodeType === 3) { const frag = document.createDocumentFragment(); c.textContent.split(/(\s+)/).forEach((w) => { if (!w) return; if (/^\s+$/.test(w)) { frag.append(w); return; } const s = document.createElement('span'); s.className = 'm-w'; s.style.animationDelay = (i++ * 45) + 'ms'; s.textContent = w; frag.append(s); }); c.replaceWith(frag); } else if (c.nodeType === 1) { c.classList.add('m-w'); c.style.animationDelay = (i++ * 45) + 'ms'; } }); };
-  walk(el); return i * 45 + 180;
+  if (RM() || !el || el.closest('.live')) return 0;
+  unwrapWords(el);
+  const tokens = [];
+  const walk = (node) => {
+    [...node.childNodes].forEach((c) => {
+      if (c.nodeType === 3) {
+        if (!c.textContent.trim()) return;
+        const frag = document.createDocumentFragment();
+        c.textContent.split(/(\s+)/).forEach((w) => {
+          if (!w) return;
+          if (/^\s+$/.test(w)) { frag.append(w); return; }
+          const s = document.createElement('span');
+          s.className = 'm-w';
+          s.dataset.mw = '1';
+          s.textContent = w;
+          tokens.push(s);
+          frag.append(s);
+        });
+        c.replaceWith(frag);
+      } else if (c.nodeType === 1) {
+        if (ATOMIC_WORD_TAGS.has(c.tagName) || c.classList.contains('at')) {
+          c.classList.add('m-w');
+          tokens.push(c);
+        } else {
+          walk(c);
+        }
+      }
+    });
+  };
+  walk(el);
+  if (!tokens.length) return 0;
+  // Cap total reveal duration (~700ms) and unwrap spans afterwards so WKWebView never leaves blur layers stuck.
+  const step = Math.min(18, Math.max(4, Math.round(700 / tokens.length)));
+  tokens.forEach((tok, idx) => { tok.style.animationDelay = (idx * step) + 'ms'; });
+  const wait = tokens.length * step + 180;
+  activeWordStreams.set(el, setTimeout(() => unwrapWords(el), wait + 60));
+  return wait;
 }
 const seen = {};   // agent -> { n, at: [first-seen time per message] }
 function chatAfter(anim) {

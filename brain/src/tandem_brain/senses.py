@@ -17,6 +17,11 @@ log = logging.getLogger("tandem_brain.senses")
 
 # Bridge command -> senses route. GET routes take no body.
 RELAYED = {
+    "settings.assistant": ("POST", "/voice/assistant"),
+    "voice.catalog": ("GET", "/voice/catalog"),
+    "voice.configure": ("POST", "/voice/configure"),
+    "voice.preview": ("POST", "/voice/preview"),
+    "harness.claude_profile": ("POST", "/harness/claude-profile"),
     "auth.state": ("GET", "/auth/state"),
     "auth.login": ("POST", "/auth/login"),
     "auth.cancel": ("POST", "/auth/cancel"),

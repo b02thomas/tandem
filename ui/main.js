@@ -31,19 +31,35 @@ const status = (text) => {
   el.textContent = text;
 };
 
+const isRemoteWeb = !globalThis.__TAURI__ && !!document.querySelector('meta[name="tandem-remote"]');
+J.isRemote = isRemoteWeb;
+J.isLive = !!globalThis.__TAURI__ || isRemoteWeb;
+
 if (globalThis.__TAURI__) {
   const tauri = globalThis.__TAURI__.core;
   document.body.classList.add('in-app'); // the real window has its own title bar and desktop (app.css)
   J.act['close-win'] = () => tauri.invoke('workspace_hide');
   const { wsAdapter } = await import('./adapters/ws.js');
   const ws = wsAdapter();
-  status('Connecting to the brain…');
   const hello = await ws.ready;
   useAdapter(ws);
   J.canCreateAgents = hello.commands.includes('agents.create');
   on('reconnect', (hello) => {
     J.canCreateAgents = hello.commands.includes('agents.create');
     reloadAll(); // CONTRACTS §2: after a reconnect, re-read what the pages show
+  });
+} else if (isRemoteWeb) {
+  document.body.classList.add('in-remote');
+  J.remoteHost = window.location.host;
+  const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const { wsAdapter } = await import('./adapters/ws.js');
+  const ws = wsAdapter({ url: `${scheme}//${window.location.host}/bridge`, authMode: 'cookie' });
+  const hello = await ws.ready;
+  useAdapter(ws);
+  J.canCreateAgents = hello.commands.includes('agents.create');
+  on('reconnect', (hello) => {
+    J.canCreateAgents = hello.commands.includes('agents.create');
+    reloadAll();
   });
 } else {
   const { fakeAdapter } = await import('./adapters/fake.js');
@@ -56,6 +72,7 @@ try {
   loaded = true;
 } catch (e) {
   console.error('the UI could not load its data', e);
+  window.dispatchEvent(new Event('tandem-start-error'));
   status(`The brain cannot show this yet (${e?.code || 'error'}: ${e?.message || e}).`);
 }
 if (loaded) {
@@ -72,4 +89,39 @@ if (loaded) {
   document.getElementById('boot-status')?.remove();
   document.getElementById('dock-jv').innerHTML = J.appIcon ? J.appIcon(40) : J.orbSvg(40);
   J.boot();
+
+  // Phase 5: Mobile drawer + 4-tab bottom bar (Heute · Chat · Inbox · Karten) sync
+  const closeDrawer = () => document.body.classList.remove('m-drawer-open');
+  const syncMobileTabs = () => {
+    const pg = J.S?.page || 'home';
+    const mapped = pg === 'calendar' ? 'home' : pg;
+    document.querySelectorAll('#m-tabbar button').forEach((btn) => {
+      btn.classList.toggle('on', btn.dataset.mtab === mapped);
+    });
+  };
+  const ensureMenuBtn = () => {
+    const head = document.getElementById('page-h');
+    if (!head || head.querySelector('.m-menu-btn')) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'm-menu-btn';
+    b.setAttribute('aria-label', 'Menu');
+    b.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+    b.onclick = () => document.body.classList.toggle('m-drawer-open');
+    head.prepend(b);
+  };
+  document.getElementById('m-backdrop')?.addEventListener('click', closeDrawer);
+  document.getElementById('side')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-go], [data-act="proj"]')) closeDrawer();
+  });
+  document.getElementById('m-tabbar')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-mtab]');
+    if (btn) { closeDrawer(); syncMobileTabs(); }
+  });
+  const headEl = document.getElementById('page-h');
+  if (headEl) new MutationObserver(() => { ensureMenuBtn(); syncMobileTabs(); }).observe(headEl, { childList: true });
+  ensureMenuBtn();
+  syncMobileTabs();
+
+  window.dispatchEvent(new Event('tandem-ready'));
 }

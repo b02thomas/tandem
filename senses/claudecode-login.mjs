@@ -27,6 +27,13 @@ if (file && /^https?:\\/\\//i.test(arg)) {
 
 const CAPTURE_WAIT_MS = 3000;
 
+// Native Claude can drop NODE_OPTIONS and print only a short URL. Capture the
+// actual browser argument without evaluating it or relying on a Node preload.
+const MAC_BROWSER = `#!/bin/sh
+umask 077
+printf '%s\\n' "$@" >> "$GG_CLAUDE_CODE_URL_FILE"
+`;
+
 function stripAnsi(text) {
   return text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]/g, '');
 }
@@ -65,13 +72,16 @@ async function loginClaudeCodeSafe(callbacks, opts = {}) {
   const home = claudeCodeHome(opts);
   await fsp.mkdir(claudeCodeConfigDir(opts), { recursive: true });
   const tag = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  const hookFile = path.join(home, `.open-url-${tag}.cjs`);
+  const mac = process.platform === 'darwin';
+  const hookFile = path.join(home, `.open-url-${tag}.${mac ? 'sh' : 'cjs'}`);
   const urlFile = path.join(home, `.open-url-${tag}.txt`);
-  await fsp.writeFile(hookFile, OPEN_URL_HOOK);
+  await fsp.writeFile(hookFile, mac ? MAC_BROWSER : OPEN_URL_HOOK, { flag: 'wx', mode: 0o700 });
   const env = {
     ...claudeCodeEnv(opts),
-    BROWSER: process.execPath,
-    NODE_OPTIONS: `--require ${JSON.stringify(hookFile)}`,
+    ...(mac ? { BROWSER: hookFile } : {
+      BROWSER: process.execPath,
+      NODE_OPTIONS: `--require ${JSON.stringify(hookFile)}`,
+    }),
     GG_CLAUDE_CODE_URL_FILE: urlFile,
   };
   const promptAbort = new AbortController();
@@ -84,7 +94,6 @@ async function loginClaudeCodeSafe(callbacks, opts = {}) {
         windowsHide: true,
       });
       let stdout = '';
-      let stderr = '';
       let opened = false;
       const started = Date.now();
       const onAbort = () => child.kill();
@@ -113,15 +122,16 @@ async function loginClaudeCodeSafe(callbacks, opts = {}) {
 
       timer = setInterval(checkCaptured, 150);
       child.stdout.on('data', (d) => { stdout += d.toString(); checkCaptured(); });
-      child.stderr.on('data', (d) => { stderr += d.toString(); });
+      child.stderr.resume(); // Diagnostics can include the private authorization URL.
       child.on('error', (err) => { if (timer) clearInterval(timer); reject(err); });
       child.on('close', (code) => {
         if (timer) clearInterval(timer);
+        if (!opts.signal?.aborted && code === 0) checkCaptured();
         opts.signal?.removeEventListener('abort', onAbort);
         promptAbort.abort();
         if (opts.signal?.aborted) return reject(new Error('Sign-in cancelled.'));
         if (code === 0) return resolve();
-        reject(new Error(stderr.trim() || stdout.trim() || `claude auth login exited with ${code}`));
+        reject(new Error(`Claude sign-in failed (exit ${code}).`));
       });
     });
   } finally {

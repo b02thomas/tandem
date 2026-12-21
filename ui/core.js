@@ -14,6 +14,7 @@ J.uid = () => Math.random().toString(36).slice(2, 8);
 
 /* ---------- icons (lucide-style paths) ---------- */
 const P = {
+  globe: '<circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/>',
   home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>',
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
@@ -110,7 +111,7 @@ J.ring = (pct, size = 86, label = '', sub = '', color = 'var(--accent)', stroke 
   return `<div class="ring-wrap" style="width:${size}px;height:${size}px"><svg width="${size}" height="${size}" style="transform:rotate(-90deg)"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="var(--line2)" stroke-width="${stroke}" fill="none"/><circle class="pr" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="${color}" stroke-width="${stroke}" fill="none" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${off}"/></svg><div class="rv"><b>${label}</b><span>${sub}</span></div></div>`;
 };
 
-/* ---------- connected apps (simple tiles, not official logos) ---------- */
+/* ---------- connected apps (provider marks and fallback tiles) ---------- */
 J.APPS = {
   gmail: { name: 'Gmail', bg: '#FFFFFF', fg: '#EA4335', g: 'M', cat: 'Mail', inbox: true },
   outlook: { name: 'Outlook', bg: '#0A64D8', fg: '#fff', g: 'O', cat: 'Mail', inbox: true },
@@ -120,6 +121,9 @@ J.APPS = {
   github: { name: 'GitHub', bg: '#1F2328', fg: '#fff', g: 'GH', cat: 'Engineering', inbox: true },
   linear: { name: 'Linear', bg: '#5E6AD2', fg: '#fff', g: 'L', cat: 'Engineering', inbox: true },
   gcal: { name: 'Google Calendar', bg: '#FFFFFF', fg: '#1A73E8', g: '31', cat: 'Calendar' },
+  googlecalendar: { name: 'Google Calendar', bg: '#FFFFFF', fg: '#1A73E8', g: '31', cat: 'Calendar' },
+  ocal: { name: 'Outlook Calendar', bg: '#0A64D8', fg: '#fff', g: 'O', cat: 'Calendar' },
+  outlookcalendar: { name: 'Outlook Calendar', bg: '#0A64D8', fg: '#fff', g: 'O', cat: 'Calendar' },
   acal: { name: 'Apple Calendar', bg: '#FFFFFF', fg: '#FF3B30', g: '9', cat: 'Calendar' },
   health: { name: 'Apple Health', bg: '#FFFFFF', fg: '#FF2D55', g: '♥', cat: 'Health' },
   garmin: { name: 'Garmin Connect', bg: '#111', fg: '#fff', g: 'G', cat: 'Health' },
@@ -132,7 +136,17 @@ J.APPS = {
 };
 // Cards Tandem prepares itself (folders, week plan, agent access) carry the app id `tandem`, which is no connected app.
 const OWN_TILES = { tandem: { bg: 'var(--accent)', fg: '#fff', g: 'T' } };
-J.tile = (id, s = 18) => { const a = J.APPS[id] || OWN_TILES[id] || { bg: '#333', fg: '#fff', g: '?' }; return `<span class="tile" style="width:${s}px;height:${s}px;background:${a.bg};color:${a.fg};font-size:${Math.round(s * (a.g.length > 1 ? .42 : .56))}px;border-radius:${Math.round(s * .27)}px">${a.g}</span>`; };
+const providerMarks = new Map(Object.entries({
+  gmail: 'gmail', outlook: 'outlook', slack: 'slack', whatsapp: 'whatsapp', github: 'github',
+  gcal: 'google-calendar', googlecalendar: 'google-calendar', ocal: 'outlook', outlookcalendar: 'outlook', acal: 'apple', health: 'apple',
+}));
+J.tile = (id, s = 18) => {
+  const logo = providerMarks.get(id);
+  if (logo || id === 'tandem') {
+    const src = logo ? `assets/logos/${logo}.svg` : 'assets/tandem.svg';
+    return `<img class="tile provider-mark" src="${src}" width="${s}" height="${s}" alt="" style="border-radius:${Math.round(s * .27)}px">`;
+  }
+  const a = J.APPS[id] || OWN_TILES[id] || { bg: '#333', fg: '#fff', g: '?' }; return `<span class="tile" style="width:${s}px;height:${s}px;background:${a.bg};color:${a.fg};font-size:${Math.round(s * (a.g.length > 1 ? .42 : .56))}px;border-radius:${Math.round(s * .27)}px">${a.g}</span>`; };
 
 /* ---------- presence + popover ---------- */
 const PRES = { active: ['Active', 'g', 'All notifications'], focus: ['Focus', 'y', 'Only Priority banners'], away: ['Away', 'm', 'Tandem answers “back later” on WhatsApp'], dnd: ['Do not disturb', 'r', 'No banners until 07:00'] };
@@ -158,7 +172,7 @@ J.act = {}; J.inp = {};
 J.canCreateAgents = false;
 J.DLG = {}; J.dlg = (k, def) => { J.DLG[k] = def; };
 function displayAgent(entry) {
-  const name = entry.name || entry.id;
+  const name = entry.name || (entry.id === 'main' ? 'Tandem' : entry.id);
   const scope = entry.scope || {};
   const scopes = entry.scopes || [...(Array.isArray(scope.read) ? scope.read : scope.read ? [scope.read] : []),
     ...(Array.isArray(scope.write) ? scope.write : scope.write ? [scope.write] : [])];
@@ -170,7 +184,7 @@ function displayAgent(entry) {
     av: entry.av || (entry.id === 'main' ? 'orb' : name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()),
     color: /^#[\da-f]{6}$/i.test(entry.color || '') ? entry.color : '#4F46E5',
     scopes,
-    sandbox: typeof entry.sandbox === 'string' ? entry.sandbox : entry.sandbox?.policy || entry.harness || 'Workspace scope',
+    sandbox: typeof entry.sandbox === 'string' ? entry.sandbox : entry.sandbox?.policy || (entry.id === 'main' ? 'Workspace scope' : entry.harness) || 'Workspace scope',
     pinned: entry.pinned || entry.id === 'main',
     unread: entry.unread || 0,
     status: entry.status || 'idle',
@@ -185,13 +199,26 @@ J.harnessLogo = (h, s = 14) => HARNESS_LOGO[h] ? `<img src="assets/logos/${HARNE
 J.agentRow = (a, on) => {
   const project = a.project && J.projects ? J.projects.list.find((p) => p.id === a.project) : null;
   const badge = a.harness && !a.pinned ? `<span class="ag-hb" title="${esc(a.harnessName || a.harness)}">${J.harnessLogo(a.harness, 9)}</span>` : '';
+  const task = a.status === 'running' && J.lanes.find(l => l.agent === a.id && l.status === 'running');
   const status = { running: 'Running', waiting_approval: 'Waiting for your approval', error: 'Last run failed' }[a.status] || 'Idle';
-  return `<button class="si ${on ? 'on' : ''} ${a.archived ? 'archived' : ''}" data-go="chat" data-agent="${esc(a.id)}"><span class="ag-av">${J.avatar(a, 18)}${badge}</span><span class="nm">${esc(a.name)}</span>${a.pinned ? '<span class="tag">MAIN</span>' : project ? `<span class="ag-pm" title="${esc(project.name)}">${esc(project.mono)}</span>` : ''}${a.unread ? `<span class="cnt hot">${a.unread}</span>` : ''}${a.pinned || a.archived ? '' : `<span class="st ${a.status === 'waiting_approval' ? 'waiting' : esc(a.status)}" data-status="${esc(a.status)}" title="${status}"></span>`}</button>`;
+  return `<button class="si ${on ? 'on' : ''} ${a.archived ? 'archived' : ''}" data-go="chat" data-agent="${esc(a.id)}"><span class="ag-av">${J.avatar(a, 18)}${badge}</span><span class="nm">${esc(a.name)}${task ? `<small style="display:block;overflow:hidden;text-overflow:ellipsis" title="${esc(task.name)}">${esc(task.name)}</small>` : ''}</span>${a.pinned ? '<span class="tag">MAIN</span>' : project ? `<span class="ag-pm" title="${esc(project.name)}">${esc(project.mono)}</span>` : ''}${a.unread ? `<span class="cnt hot">${a.unread}</span>` : ''}${a.pinned || a.archived ? '' : `<span class="st ${a.status === 'waiting_approval' ? 'waiting' : esc(a.status)}" data-status="${esc(a.status)}" title="${status}"></span>`}</button>`;
 };
 Object.defineProperty(J, 'profile', { get: () => getProfile() });
 Object.defineProperty(J, 'agents', { get: () => J.allAgents.filter((a) => !a.archived) });
 // Archived agents included (§18: archive keeps the folder and the history; the sidebar shows them in their own group).
 Object.defineProperty(J, 'allAgents', { get: () => read('agent').filter((a) => !a.error && !a.draft).map(displayAgent).sort((a, b) => Number(b.pinned) - Number(a.pinned)) });
+const GENERIC_ASSISTANT_ROLES = new Set(['assistant', 'bot', 'model', 'system']);
+J.resolveAgent = (who, fallbackAgentId = 'main') => {
+  if (who === 'me') return { id: 'me', name: J.profile?.name || 'You' };
+  const raw = typeof who === 'string' ? who.trim() : '';
+  const normalized = !raw || GENERIC_ASSISTANT_ROLES.has(raw.toLowerCase()) ? (fallbackAgentId || 'main') : raw;
+  const candidate = J.allAgents.find((a) => a.id === normalized)
+    || (fallbackAgentId ? J.allAgents.find((a) => a.id === fallbackAgentId) : null)
+    || J.allAgents.find((a) => a.pinned)
+    || J.agents[0];
+  if (candidate) return candidate;
+  return { id: normalized || 'main', name: normalized === 'main' || !normalized ? 'Tandem' : normalized, av: normalized === 'main' || !normalized ? 'orb' : normalized.slice(0, 2).toUpperCase() };
+};
 J.avatar = (a, s = 20, st = J.S.jarvisAv) => {
   if (!a) return `<span class="av" style="width:${s}px;height:${s}px;font-size:${Math.round(s * .36)}px;border-radius:${Math.round(s * .3)}px">TN</span>`;
   if (a.id === 'me') return `<span class="av" style="width:${s}px;height:${s}px;font-size:${Math.round(s * .36)}px;border-radius:${Math.round(s * .3)}px">${esc(J.profile.initials || 'TA')}</span>`;
@@ -237,7 +264,7 @@ J.watchRuns = () => {
 };
 
 /* ---------- navigation ---------- */
-const NAV_CATS = [['calendar', 'Calendar', 'calendar'], ['fitness', 'Fitness', 'dumbbell'], ['health', 'Health & Sleep', 'heart'], ['finance', 'Finance & Admin', 'wallet'], ['projects', 'Projects / Second Brain', 'folder'], ['automations', 'Automations', 'zap']];
+const NAV_CATS = [['calendar', 'Calendar', 'calendar'], ['fitness', 'Fitness', 'dumbbell'], ['health', 'Health & Sleep', 'heart'], ['finance', 'Finance & Admin', 'wallet'], ['projects', 'Projekte', 'folder'], ['automations', 'Automations', 'zap']];
 J.go = (page, opts = {}) => {
   if (!J.pages[page]) return;
   J.S.page = page;
@@ -276,6 +303,7 @@ function renderRail() {
     <div class="rail-foot"><button class="ib only-off" data-go="settings" data-tip="Settings">${J.ic('gear', 18)}</button><button class="only-off" data-go="settings" data-tab="profile" title="Profile"><span class="av on">${esc(J.profile.initials || 'TA')}</span></button></div>`;
 }
 function renderSide() {
+  const prevScroll = $('#side .side-b')?.scrollTop || 0;
   const S = J.S, pg = S.page, prof = J.profile;
   const it = (id, label, icon, extra = '', attrs = '') => `<button class="si ${pg === id && !attrs ? 'on' : ''}" data-go="${id}" ${attrs}>${J.ic(icon, 16)}<span class="nm">${label}</span>${extra}</button>`;
   const badge = (id) => { const b = J.pages[id]?.badge?.(); return b ? `<span class="cnt ${b.hot ? 'hot' : ''}">${b.v}</span>` : ''; };
@@ -304,15 +332,29 @@ function renderSide() {
   h += it('apps', 'Connected Apps', 'plug', badge('apps')) + it('settings', 'Settings', 'gear');
   h += `</div><div class="side-f"><button class="me" data-act="me-menu" title="Status and devices"><span class="av on">${esc(prof.initials || 'TA')}<i class="pres ${PRES[S.presence][1]}"></i></span><span style="min-width:0"><b style="font-size:12.5px;display:block">${esc(prof.name || 'Tandem')}</b><small>${S.paused ? 'Tandem paused · 1 h' : PRES[S.presence][0] + ' · Mac'}</small></span></button><button class="ib" data-go="settings" title="Settings">${J.ic('gear', 16)}</button></div>`;
   $('#side').innerHTML = h;
+  const sideBody = $('#side .side-b');
+  if (sideBody && prevScroll) sideBody.scrollTop = prevScroll;
 }
+let lastHeader;
 function renderHead() {
   const p = J.pages[J.S.page]; const t = typeof p.title === 'function' ? p.title() : p.title;
+  const head = $('#page-h');
+  head.classList.toggle('chat-h', !!p.header);
+  if (p.header) {
+    const markup = p.header();
+    if (markup !== lastHeader) head.innerHTML = markup;
+    lastHeader = markup;
+    return;
+  }
+  lastHeader = undefined;
   const sub = typeof p.sub === 'function' ? p.sub() : p.sub;
   $('#page-h').innerHTML = `<div class="pt"><span class="pic">${J.ic(p.icon, 17)}</span><div style="min-width:0"><h1>${t}</h1><p>${sub || ''}</p></div></div>
     <div class="pa">${p.actions ? p.actions() : ''}</div>`;
 }
 J.renderStage = (keepScroll, anim) => {
   const p = J.pages[J.S.page], st = $('#stage');
+  // Streaming and Stop update the stage independently of the rest of the shell.
+  if (p.header) renderHead();
   const scroller = keepScroll ? J.$$('#stage, #stage [data-keep]').map((e) => [e.dataset.keep || 'stage', e.scrollTop]) : [];
   st.className = 'stage' + (p.flush ? ' flush' : '') + (anim ? ' enter' : '');
   st.innerHTML = p.render();
@@ -322,9 +364,23 @@ J.renderStage = (keepScroll, anim) => {
 };
 function renderRight() {
   const p = J.pages[J.S.page];
-  const lane = (l) => `<div class="lane" id="lane-${l.id}"><div class="row"><span class="dot ${l.status === 'running' ? 'a' : l.status === 'done' ? 'g' : 'm'}"></span><b style="font-size:12.5px" class="sp">${esc(l.name)}</b><span class="pill ${l.status === 'running' ? 'a' : l.status === 'done' ? 'g' : ''}">${l.status === 'running' ? 'Running' : l.status === 'done' ? 'Done' : 'Queued'}</span></div>
-    <div class="small sub">${esc(l.note)}</div><div class="bar ${l.status === 'done' ? 'g' : ''}"><i style="width:${l.pct}%"></i></div>
-    <div class="row tiny muted">${J.ic('shield', 11)}<span>${esc(l.agent)} · ${esc(l.sandbox)}</span></div></div>`;
+  const statusMeta = (st) => {
+    if (st === 'running') return { dot: 'a', pill: 'a', lbl: 'Running' };
+    if (st === 'done') return { dot: 'g', pill: 'g', lbl: 'Done' };
+    if (st === 'waiting') return { dot: 'y', pill: 'y', lbl: 'Waiting' };
+    if (st === 'failed') return { dot: 'r', pill: 'r', lbl: 'Failed' };
+    if (st === 'blocked') return { dot: 'r', pill: 'r', lbl: 'Blocked' };
+    if (st === 'cancelled') return { dot: 'm', pill: '', lbl: 'Cancelled' };
+    return { dot: 'm', pill: '', lbl: 'Queued' };
+  };
+  const lane = (l) => {
+    const m = statusMeta(l.status);
+    const failed = l.status === 'failed' || l.status === 'blocked';
+    const hasWt = /worktree/i.test(String(l.sandbox || '')) || /worktree/i.test(String(l.note || ''));
+    return `<div class="lane" id="lane-${l.id}"><div class="row"><span class="dot ${m.dot}"></span><b style="font-size:12.5px" class="sp">${esc(l.name)}</b><span class="pill ${m.pill}">${m.lbl}</span></div>
+    <div class="small sub">${esc(l.note)}</div><div class="bar ${l.status === 'done' ? 'g' : failed ? 'r' : ''}"><i style="width:${l.pct}%"></i></div>
+    <div class="row tiny muted">${J.ic('shield', 11)}<span class="sp">${esc(l.agent)} · ${esc(l.sandbox)}</span>${hasWt && l.status === 'done' ? `<button class="btn xs" data-act="run-diff" data-id="${esc(l.id)}">Diff</button>` : ''}${failed ? `<button class="btn xs" data-act="retry-run" data-agent="${esc(l.agent)}" data-task="${esc(l.name)}">Retry</button>` : ''}</div></div>`;
+  };
   $('#right').innerHTML = `<div class="right-h"><span class="semi" style="font-size:13px">Context & Parallel Subagent</span><button class="ib sm" data-act="toggle-right" title="Hide pane">${J.ic('x', 14)}</button></div>
     <div class="right-b">
       ${p.context ? p.context() : ''}
@@ -333,6 +389,56 @@ function renderRight() {
       <details class="ctxjson"><summary><span class="lbl">Live in-app context → agent</span>${J.ic('chevd', 13)}</summary><pre id="ctxpre">${esc(JSON.stringify(J.ctx, null, 2))}</pre></details>
     </div>`;
 }
+J.act['run-diff'] = async (el) => {
+  const runId = el.dataset.id;
+  if (!runId) return;
+  try {
+    const res = await request('runs.diff', { runId });
+    const dlg = document.createElement('dialog');
+    dlg.className = 'sv-modal';
+    dlg.innerHTML = `<div class="sv-h">
+      <div class="doccard-meta"><b>Worktree Diff · ${esc(runId)}</b><small>${esc(res.path || 'Kein aktiver Worktree')}</small></div>
+      ${res.hasWorktree ? `<button class="btn sm p" data-wt-merge="1">Merge in Repo</button><button class="btn sm" data-wt-discard="1">Verwerfen</button>` : ''}
+      <form method="dialog"><button class="btn sm">Schließen</button></form>
+    </div>
+    <div class="sv-b">
+      ${res.status ? `<div class="lbl" style="margin-bottom:6px">Git Status</div><pre class="mono" style="font-size:11.5px;padding:10px;border-radius:8px;background:var(--surface);overflow:auto">${esc(res.status)}</pre>` : ''}
+      <div class="lbl" style="margin:12px 0 6px">Diff</div>
+      <pre class="mono" style="font-size:11.5px;padding:12px;border-radius:8px;background:var(--surface);overflow:auto;white-space:pre-wrap">${esc(res.diff || 'Keine uncommitteten Änderungen.')}</pre>
+    </div>`;
+    dlg.querySelector('[data-wt-merge]')?.addEventListener('click', async () => {
+      try {
+        const m = await request('runs.merge_worktree', { runId, confirmed: true });
+        J.toast({ kind: 'ok', title: 'Worktree gemerged', body: m.branch ? `Branch ${m.branch} übernommen.` : 'Änderungen übernommen.' });
+        dlg.close();
+      } catch (e) { J.toast({ kind: 'warn', title: 'Merge fehlgeschlagen', body: e?.message || String(e) }); }
+    });
+    dlg.querySelector('[data-wt-discard]')?.addEventListener('click', async () => {
+      try {
+        await request('runs.discard_worktree', { runId });
+        J.toast({ kind: 'ok', title: 'Worktree verworfen', body: runId });
+        dlg.close();
+      } catch (e) { J.toast({ kind: 'warn', title: 'Verwerfen fehlgeschlagen', body: e?.message || String(e) }); }
+    });
+    dlg.addEventListener('close', () => dlg.remove(), { once: true });
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+    document.body.append(dlg);
+    dlg.showModal();
+  } catch (err) {
+    J.toast({ kind: 'warn', title: 'Diff fehlgeschlagen', body: err?.message || String(err) });
+  }
+};
+J.act['retry-run'] = async (el) => {
+  const agent = el.dataset.agent || 'main';
+  const task = (el.dataset.task || '').trim();
+  if (!task) return;
+  try {
+    await request('chat.send', { agent, text: task, via: 'workspace' });
+    J.toast({ kind: 'ok', title: 'Run restarted', body: `${agent}: ${task.slice(0, 60)}` });
+  } catch (err) {
+    J.toast({ kind: 'warn', title: 'Retry failed', body: err?.message || String(err) });
+  }
+};
 J.act['run-sub'] = () => {
   const opts = { home: ['Daily Brief', 'Summarizing today across all categories'], inbox: ['Inbox Triage', 'Re-scoring threads with the current rules'], calendar: ['Calendar Prep', 'Building prep notes for this week'], fitness: ['Fitness Review', 'Comparing this week to your goals'], health: ['Recovery Check', 'Checking guardrails against last night'], finance: ['Invoice Capture', 'Scanning mail for invoices and receipts'], projects: ['Folder Research', 'Reading the project folder for open points'] };
   const [n, note] = opts[J.S.page] || ['Background Task', 'Working in its own sandbox'];
@@ -413,6 +519,7 @@ J.dialog = (key, data = {}) => {
     const attrs = `data-k="${f.k}" ${f.rerender ? 'data-rr="1"' : ''}`;
     if (f.type === 'row') return `<div class="frow">${f.items.map(fh).join('')}</div>`;
     if (f.type === 'html') return `<div>${typeof f.html === 'function' ? f.html(data) : f.html}</div>`;
+    if (f.type === 'hidden') return `<input type="hidden" ${attrs} value="${esc(v)}">`;
     let ctl;
     if (f.type === 'select') ctl = `<select ${attrs}>${f.opts.map((o) => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`; }).join('')}</select>`;
     else if (f.type === 'textarea') ctl = `<textarea ${attrs} placeholder="${esc(f.ph || '')}">${esc(v)}</textarea>`;
@@ -427,7 +534,7 @@ J.dialog = (key, data = {}) => {
   $('#dlg').innerHTML = `<h2>${esc(typeof d.title === 'function' ? d.title(data) : d.title)}</h2>${d.sub ? `<div class="dsub">${typeof d.sub === 'function' ? d.sub(data) : d.sub}</div>` : ''}
     ${fields.map(fh).join('')}
     ${d.live ? `<div class="live" id="dlg-live"></div>` : ''}
-    <div class="toolbox"><span class="lbl">Becomes agent tool</span><code>${esc(d.tool)}</code>${d.gate ? `<span class="tiny muted">${J.ic('shield', 11)} ${esc(d.gate)}</span>` : ''}</div>
+    ${d.gate ? `<div class="tiny muted row" style="gap:6px">${J.ic('shield', 12)}<span>${esc(d.gate)}</span></div>` : ''}
     <div class="row" style="justify-content:flex-end"><button class="btn" data-act="dlg-x">Cancel</button><button class="btn p" data-act="dlg-ok">${esc(d.ok_label || 'Save')}</button></div>`;
   $('#modal').classList.add('open');
   updateLive();
@@ -450,7 +557,8 @@ J.act['dlg-x'] = J.closeDlg;
 // ok() may be async (it writes through the brain): the dialog stays open until it settles, and false keeps it open.
 J.act['dlg-ok'] = async () => { if (!curDlg) return; const v = J.dlgVals(); const r = await (curDlg.d.ok ? curDlg.d.ok(v, curDlg.data) : null); if (r === false) return; J.closeDlg(); };
 J.confirm = ({ title, body, tool, ok_label = 'Approve', ok, danger }) => {
-  J.DLG.__confirm = { title, sub: body, tool: tool || 'approval gate', gate: 'Nothing leaves your Mac without this approval.', ok_label, fields: [], ok };
+  const fields = tool ? [{ type: 'html', html: `<pre class="mono" style="margin:6px 0 0;padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:11.5px;white-space:pre-wrap;overflow-wrap:anywhere">${esc(tool)}</pre>` }] : [];
+  J.DLG.__confirm = { title, sub: body, tool: tool || 'approval gate', gate: 'Nothing leaves your Mac without this approval.', ok_label, fields, ok };
   J.dialog('__confirm');
 };
 
@@ -579,24 +687,59 @@ J.act['toggle-side'] = async () => { await J.set({ sideOff: !J.S.sideOff }); $('
 J.act['toggle-right'] = async () => { await J.set({ rightOff: !J.S.rightOff }); $('#app').classList.toggle('right-off', J.S.rightOff); renderTop(); if (J.S.page === 'settings') J.renderStage(true); };
 function applyVoiceState(state) {
   const st = String(state || 'idle').toLowerCase();
-  const map = { listening: 'listen', thinking: 'think', executing: 'execute', speaking: 'talk', done: 'done', alert: 'alert', idle: 'idle' };
-  J._orbState = map[st] || 'idle';
-  O.listening = st === 'listening';
-  $('#orb')?.classList.toggle('listening', O.listening);
-  $('#ask')?.classList.toggle('listening', O.listening);
+  const map = { listening: 'listen', thinking: 'think', executing: 'execute', speaking: 'talk', done: 'done', alert: 'alert', error: 'alert', idle: 'idle' };
+  const norm = st || 'idle';
+  J._orbState = map[norm] || 'idle';
+  O.listening = norm === 'listening';
+  const orb = $('#orb');
+  const ask = $('#ask');
+  orb?.classList.toggle('listening', O.listening);
+  ask?.classList.toggle('listening', O.listening);
+  if (orb) orb.dataset.voice = norm;
+  if (ask) ask.dataset.voice = norm;
+  const wrap = ask?.parentElement;
+  if (wrap) {
+    let dock = $('#voice-dock');
+    if (!dock) {
+      dock = document.createElement('div');
+      dock.id = 'voice-dock';
+      dock.className = 'voice-dock';
+      dock.innerHTML = `<span class="voice-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="voice-dock-lbl"></span><button type="button" class="btn xs ghost" data-act="orb" title="Sprachmodus beenden (Esc)">Stopp</button>`;
+      wrap.insertBefore(dock, ask);
+    }
+    const labels = {
+      listening: 'Sprachmodus aktiv · Hört zu…',
+      thinking: 'Tandem denkt nach…',
+      executing: 'Tandem führt aus…',
+      speaking: 'Tandem spricht…',
+      error: 'Verbindung unterbrochen',
+      alert: 'Verbindung unterbrochen',
+    };
+    dock.dataset.voice = norm;
+    const isActive = norm !== 'idle' && norm !== 'done';
+    dock.classList.toggle('on', isActive);
+    const lbl = $('#voice-dock-lbl');
+    if (lbl && labels[norm]) lbl.textContent = labels[norm];
+  }
   const inp = $('#ask-in');
   if (!inp) return;
-  if (st === 'listening') inp.placeholder = 'Listening… (speak now, click orb or press Esc to stop)';
-  else if (st === 'thinking') inp.placeholder = 'Thinking…';
-  else if (st === 'executing') inp.placeholder = 'Executing…';
-  else if (st === 'speaking') inp.placeholder = 'Speaking…';
+  if (norm === 'listening') inp.placeholder = 'Hört zu… (sprich einfach, Orb klicken oder Esc zum Stoppen)';
+  else if (norm === 'thinking') inp.placeholder = 'Denkt nach…';
+  else if (norm === 'executing') inp.placeholder = 'Führt aus…';
+  else if (norm === 'speaking') inp.placeholder = 'Tandem spricht…';
+  else if (norm === 'error' || norm === 'alert') inp.placeholder = 'Verbindung unterbrochen — klick auf den Orb zum Neuverbinden';
   else renderAsk();
 }
 on('voice.state', (ev) => applyVoiceState(ev?.state));
+if (globalThis.__TAURI__?.core?.invoke) {
+  const sendFocus = (focused) => globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'workspace_focus', focused } }).catch(() => {});
+  window.addEventListener('focus', () => sendFocus(true));
+  window.addEventListener('blur', () => sendFocus(false));
+  if (document.hasFocus()) sendFocus(true);
+}
 function toggleVoice() {
   if (globalThis.__TAURI__?.core?.invoke) {
     globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'voice_toggle' } })
-      .then(() => applyVoiceState(O.listening ? 'idle' : 'listening'))
       .catch((e) => J.toast({ kind: 'warn', title: 'Voice unavailable', body: e?.message || String(e) }));
     return;
   }

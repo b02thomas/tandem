@@ -215,6 +215,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
   }
 
   return {
+    get session() { return brain && ready ? call : null; },
     get open() { return !!brain || opening; },
     /** Whether a wake word may open a call now: none is open, and her last voice has had time to play out. */
     wakeOk() { return !brain && !opening && now() >= wakeAfter; },

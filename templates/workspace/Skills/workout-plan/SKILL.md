@@ -12,3 +12,6 @@ When asked for a week plan, reply with JSON only and nothing around it:
 - `sport` is one of strength, run, cycling, swim, team, mobility, custom; `dur` is 10–240 minutes;
 - `ex` (optional, strength only) lists `[name, sets, reps, kg]`.
 The weekly goals (sessions, km, volume, protein) are already computed in code; do not restate or change them.
+- Never create duplicate workouts for the same date, sport, and session title.
+- Do not include or log rest days (`0 min` / "Rest day") as workouts.
+- When logging an individual workout with `log_workout`, always include the ISO `date` (`YYYY-MM-DD`).

@@ -417,6 +417,10 @@
         if (research) panel()?.end(fromWeb ? 'From the web' : 'Answer');
         research = waveTurn = false;
         endTalk();
+        if (liveOn) {
+          a.setAuto?.(false);
+          if (!a.visible) a.show?.();
+        }
         if (notchOn()) N().done({ speech: e.speech });
         if (e.listen) waitThenListen(e.listen);
         reportSaid(e.speech);
@@ -497,16 +501,50 @@
   // open (in Classic, starting to talk closes it as a no). Her words come through the agent stream, as in Classic.
   // The bubble opens when the call does and again when they speak; between turns her reply stays up.
   // liveOn: a call is open or being made (Esc hangs it up, so Esc is held meanwhile).
-  let liveHint = 'Live · Listening…', liveFresh = false, liveOn = false; // fresh: the bubble still says Connecting
+  let liveHint = 'Live · Listening…', liveFresh = false, liveOn = false, workspaceFocused = false; // fresh: the bubble still says Connecting
   function onLive(m) {
     const a = getAgent();
+    if (!a) return;
     if (m.state) liveOn = m.state !== 'closed';
+    if (workspaceFocused && m.state !== 'closed' && m.state !== 'error') {
+      // In-app voice mode: the bottom Ask-Bar sphere handles animations, so keep the floating desktop orb tucked away.
+      if (a.visible) a.hide();
+      return;
+    }
+    if (liveOn) {
+      a.setAuto?.(false);
+      if (!a.visible) a.show?.();
+    }
     if (m.turn) { liveFresh = false; if (!notchOn()) { listen?.close(); listen = null; } return; }
-    if (m.state === 'closed') { liveFresh = false; listen?.close(); listen = null; if (notchOn() && !responding) N().close(); return; }
+    if (m.state === 'closed') {
+      liveFresh = false;
+      listen?.close(); listen = null;
+      a.setAuto?.(true);
+      Jarvis.guide?.clear?.();
+      if (notchOn() && !responding) N().close();
+      return;
+    }
+    if (m.state === 'error') {
+      liveFresh = false;
+      listen?.close(); listen = null;
+      const errText = m.error || 'Live-Verbindung unterbrochen.';
+      if (notchOn()) N().fail(errText);
+      else {
+        a.say?.(errText, { mood: 'alert' });
+        if (!ask) {
+          ask = a.ask?.({ prompt: errText, choices: ['Neu verbinden', 'Beenden'] }, (choice) => {
+            ask = null;
+            if (choice === 'Neu verbinden') send({ type: 'live_toggle' });
+            else { liveOn = false; a.setAuto?.(true); }
+          });
+        }
+      }
+      return;
+    }
     if (m.hint) liveHint = m.hint;
     const open = () => { if (!listen && !ask) { endTalk(); listen = a.listen({ placeholder: liveHint }); } };
     if (m.heard != null) { liveFresh = false; if (notchOn()) N().heard(m.heard); else { open(); listen?.set(m.heard); } return; }
-    if (m.state === 'connecting' || (m.state === 'listening' && liveFresh)) {
+    if (m.state === 'connecting' || (m.state === 'listening' && (liveFresh || !listen))) {
       liveFresh = m.state === 'connecting';
       if (notchOn()) { N().listen(); return; }
       listen?.close(); listen = null; open();
@@ -539,6 +577,13 @@
     if (m.kind === 'speech') { Jarvis.voiceOut?.handle(m); return; } // plays on, even while it changes screens
     if (held) { held.q.push(m); return; }
     if (m.kind === 'notch') { if (Jarvis.notch) { Jarvis.notch.enabled = !!m.on; if (m.style) Jarvis.notch.style = m.style; if (!m.on) Jarvis.notch.close(); } return; }
+    if (m.kind === 'workspace_focus') {
+      workspaceFocused = !!m.focused;
+      const a = getAgent();
+      if (workspaceFocused && a?.visible && !Jarvis.guide?.active) a.hide();
+      else if (!workspaceFocused && liveOn && a && !a.visible) { a.setAuto?.(false); a.show?.(); }
+      return;
+    }
     if (m.kind === 'sound') { if (Jarvis.sfx) Jarvis.sfx.enabled = m.on; return; }
     if (m.kind === 'size') { for (const t of Jarvis.tiles ?? []) t.creature.setForm?.(m.size); return; }
     if (m.kind === 'look') {
@@ -661,17 +706,32 @@
       if (onboardingOpen) return;
       const a = getAgent();
       if (!a) return;
+      if (workspaceFocused && data.state !== 'error') {
+        if (a.visible) a.hide();
+        return;
+      }
       if (data.state === 'listening') {
         if (capR()) N().listen();
-        else a.show?.();
+        else { a.setAuto?.(false); a.show?.(); if (!listen && !ask) listen = a.listen({ placeholder: data.text || liveHint }); }
       } else if (data.state === 'thinking') {
         if (capR()) N().think(data.step || 'Thinking');
+        else { a.show?.(); if (listen) listen.processing(); else thought = thought || a.think?.(data.step || 'Thinking…'); }
       } else if (data.state === 'executing') {
         if (capR()) N().tool(data.step || data.tool || 'Working');
+        else { a.show?.(); a.working?.(true); }
+      } else if (data.state === 'speaking') {
+        if (capR() && data.text) N().say(data.text);
+        else if (data.text) { a.show?.(); a.say?.(data.text); }
+      } else if (data.state === 'error') {
+        const msg = data.error || data.text || 'Verbindung unterbrochen.';
+        if (capR()) N().fail(msg);
+        else { a.setAuto?.(false); a.show?.(); a.say?.(msg, { mood: 'alert' }); }
       } else if (data.state === 'idle' && data.waitingApproval) {
         const msg = 'Freigabe-Karte in Tandem bereit.';
         if (capR()) N().say(msg);
         else a.say?.(msg);
+      } else if (data.state === 'idle' && !liveOn) {
+        a.setAuto?.(true);
       }
     };
     const applyRunEvent = (ev) => {
@@ -760,6 +820,14 @@
           applyVoiceState(frame.data);
         } else if (frame?.event === 'run') {
           applyRunEvent(frame.data);
+        } else if (frame?.event === 'guide.draw' && frame.data && typeof frame.data === 'object') {
+          if (Jarvis.guide?.show && (frame.data.bounds || frame.data.step)) Jarvis.guide.show(frame.data);
+          else onAgent({ type: 'draw', ...frame.data });
+        } else if (frame?.event === 'guide.confirm' && frame.data && typeof frame.data === 'object') {
+          Jarvis.guide?.confirm?.(frame.data);
+        } else if (frame?.event === 'guide.clear') {
+          Jarvis.guide?.clear?.();
+          onAgent({ type: 'ink_clear', ...(frame.data && typeof frame.data === 'object' ? frame.data : {}) });
         }
       };
       s.onclose = () => {
@@ -781,8 +849,7 @@
     connect();
   }
 
-  // Start hidden in auto mode and tell the brain we're listening. It replies with the sound setting,
-  // and a greeting wave unless the setup guide is about to open.
+  // Start hidden in auto mode and tell the brain we're listening. It replies with sound and appearance settings.
   const ready = () => {
     const a = getAgent();
     if (!a) return setTimeout(ready, 150);

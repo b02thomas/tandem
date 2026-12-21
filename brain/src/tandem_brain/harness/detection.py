@@ -95,6 +95,14 @@ def detection_commands(home, senses, publish, execute=_execute):
             "ver": (version or "Detected") if installed else None, "path": path or "",
             "login": ("Signed in" if signed_in else "Signed out") if installed and signed_in is not None else "",
         }
+        if installed and probe == "claude-code" and status.get("systemSignedIn") is not None:
+            system = "Signed in" if status["systemSignedIn"] else "Signed out"
+            row["login"] = f"System CLI: {system} · Tandem: {row['login'] or 'Unknown'}"
+        if probe == "claude-code" and status.get("profile") == "system":
+            row["systemProfile"] = True
+            row["login"] = "System CLI · " + (row["login"] or "Unknown")
+        if signed_in is not None:
+            row["signedIn"] = signed_in
         cache[key] = (h, row)
         return row
 

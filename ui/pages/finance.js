@@ -3,8 +3,8 @@ import { J } from '../core.js';
 import { apply, one, read, setSettings, setting } from '../brain.js';
 
 const { ic, esc, $ } = J;
-const TODAY = new Date('2026-12-09T12:00:00');
-const MONTH = '2026-12'; // the running month of the sample data
+const TODAY = new Date();
+const MONTH = `${TODAY.getFullYear()}-${String(TODAY.getMonth() + 1).padStart(2, '0')}`;
 
 J.fin = {
   get invoices() { return read('invoice'); },

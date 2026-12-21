@@ -29,7 +29,7 @@ class CliError(RuntimeError):
 
 def _error_category(stderr: str) -> str:
     text = stderr.casefold()
-    if any(word in text for word in ("usage limit", "rate limit", "quota", "overloaded", "billing")):
+    if any(word in text for word in ("usage limit", "rate limit", '"rate_limit"', '"rate_limit_error"', "hit your limit", "limit · resets", "quota", "overloaded", "billing")):
         return "usage_limit"
     if any(word in text for word in ("not logged in", "not signed in", "authentication", "credential", "unauthorized", "api key", "login required")):
         return "auth"
@@ -145,7 +145,7 @@ async def run(
             if not isinstance(record, dict):
                 continue
             detected = _error_category(json.dumps(record, ensure_ascii=False))
-            if detected != "runtime":
+            if detected != "runtime" and output_category != "usage_limit":
                 output_category = detected
             for kind, expression in events.items():
                 matched, value = _matches(record, expression)
@@ -155,7 +155,7 @@ async def run(
         stderr = (await stderr_task).decode(errors="replace")
         if code:
             category = _error_category(stderr)
-            if category == "runtime":
+            if category == "runtime" or output_category == "usage_limit":
                 category = output_category
             raise CliError(f"{harness.get('name', 'CLI')} exited with status {code} ({category})")
     finally:

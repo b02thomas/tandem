@@ -11,5 +11,9 @@
   <true/>
   <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
   <true/>
+  <!-- Self-signed / ad-hoc builds have TeamIdentifier=not set; without this, hardened runtime library validation
+       rejects our own bundled libpython3.13.dylib and Python .so extensions on launch. -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
 </dict>
 </plist>

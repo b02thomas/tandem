@@ -1,0 +1,16 @@
+{
+  "name": "workspace.list_projects",
+  "title": "List workspace projects",
+  "description": "List all projects in the user's Tandem workspace / Second Brain with their IDs, names, folder paths, assigned agents, and file counts.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "description": "Optional case-insensitive filter on project name or ID."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}

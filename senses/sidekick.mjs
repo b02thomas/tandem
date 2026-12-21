@@ -4,6 +4,8 @@
 //
 // in:  {type:'menu', id} {type:'answer', id, text} {type:'ui_ready'}
 // out: {type:'menu', items} {type:'ui', msg} {type:'overlays', ids}
+import './network.mjs';
+import { windowLive } from './window-live.mjs';
 import { appEnv } from './env.mjs';
 import { CONFIG_PATH, DATA_DIR, TANDEM_DIR } from './datadir.mjs';
 import { Agent } from '@kenkaiiii/gg-agent';
@@ -48,6 +50,7 @@ import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
 import { SpeechText, CueFilter, VOICE_CUES, LISTEN_SECS, listenWait, listensAfter } from './speech.mjs';
 import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
+import { buildVoiceCatalog, playMacPreview } from './voice-providers.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, activeCrew, crewText, delegateNote, findSubagent, workspaceSubagents } from './subagents.mjs';
@@ -128,10 +131,14 @@ try { mkdirSync(WORKDIR, { recursive: true }); } catch (e) { console.error(`[wor
 // benchmarks); sign-in stays in ~/.gg.
 // The only sign-ins: Claude runs through Claude Code (downloaded once, about 140 MB; it keeps the token, auth.json
 // a marker), ChatGPT is Continue with ChatGPT. Everything else, Kimi, Grok and Gemini included, takes an API key.
+// The binary can be system-installed while Tandem still uses its own Claude config directory.
+function claudeLoginOptions() {
+  const binary = resolveClaudeCodeBinary() ?? resolveSystemClaude();
+  return binary ? { binary } : {};
+}
 const OAUTH = {
   anthropic: (cb, signal) => {
-    const sys = resolveClaudeCodeBinary() ? undefined : resolveSystemClaude();
-    return signInWithClaudeCodeSafe(auth, cb, { signal, ...(sys ? { binary: sys } : {}) });
+    return signInWithClaudeCodeSafe(auth, cb, { signal, ...claudeLoginOptions() });
   },
   // The current sign-in's ID token skips OpenAI's account picker.
   openai: async (cb, signal) => { const previous = await auth.getCredentials(OPENAI_CHATGPT_KEY).catch(() => null); return loginChatGPT(cb, { ...(previous ? { previous } : {}), signal }); },
@@ -505,7 +512,8 @@ const BIND = Object.fromEntries(['summon', 'talk', 'ask', 'list', 'panel'].map((
 
 const auth = openAuth();
 // Tests only (like TANDEM_FAKE_AGENT in agentrun.mjs): a module whose `oauth(auth)` returns stand-ins for OAUTH's sign-ins.
-if (appEnv('FAKE_LOGINS')) Object.assign(OAUTH, (await import(pathToFileURL(appEnv('FAKE_LOGINS')).href)).oauth(auth));
+const loginAdapter = appEnv('FAKE_LOGINS') ? await import(pathToFileURL(appEnv('FAKE_LOGINS')).href) : null;
+if (loginAdapter) Object.assign(OAUTH, loginAdapter.oauth(auth));
 // OpenRouter's and OpenCode's full model lists (gg-core ships only a few of each), cached next to the sessions.
 const catalogs = createCatalogs({ auth, dir: STORE_DIR });
 // Reads the stale lists of connected providers (or just `only`, right after its key is saved) and updates the menu.
@@ -538,12 +546,12 @@ async function refreshAuthNow() {
   for (const p of MENU_PROVIDERS) jobs.push(auth.hasProviderAuth(p).catch(() => false).then(set(signedIn, p)));
   for (const p of Object.keys(OAUTH)) {
     const check = p === 'anthropic'
-      ? Promise.all([auth.hasClaudeCodeLogin(), claudeCodeAuthStatus()]).then(([saved, status]) => {
+      ? Promise.all([auth.hasClaudeCodeLogin(), loginAdapter?.claudeStatus?.() ?? claudeCodeAuthStatus(claudeLoginOptions())]).then(([saved, status]) => {
         const detail = {};
         if (saved && status?.loggedIn === true && typeof status.email === 'string') detail.account = status.email;
         if (saved && status?.loggedIn === true && typeof status.subscriptionType === 'string') detail.plan = status.subscriptionType;
         signInDetails.set(p, detail);
-        return saved;
+        return saved && status?.loggedIn !== false;
       })
       : auth.getCredentials(dualAuthProvider(p)?.oauthKey ?? p).then((credentials) => {
         const detail = {};
@@ -1573,8 +1581,10 @@ const stir = desk.stir;
 // Live mode (livecall.mjs): a tap of the talk chord opens a Gemini Live call with this same prompt and these same
 // tools; Classic never makes one. The key is the Gemini voice key (or the Model page's Gemini key).
 const liveSystem = () => { const l = livePrompt('', { live: true }); return `${system()}\n\n${l.turn}\n${l.memory}`; };
+let activeLiveSessionId = '';
 const liveCall = createLiveCall({
   makeBrain: async (emit) => {
+    activeLiveSessionId = `ls_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const [key] = await voiceKey('gemini').catch(() => [null]);
     if (BRAIN_CLIENT) {
       try {
@@ -1591,10 +1601,16 @@ const liveCall = createLiveCall({
   newTurn: startRequest,
   log: logLine,
   inkStarted: (id, seg) => ink.started(id, seg),
-  onTurn: ({ user, assistant }) => BRAIN_CLIENT?.voiceTurn({ user, assistant, via: 'gemini-live' }).catch((e) => console.error('[live] voiceTurn', e?.message)),
+  onTurn: ({ user, assistant }) => BRAIN_CLIENT?.voiceTurn({ user, assistant, via: 'gemini-live', sessionId: activeLiveSessionId }).catch((e) => console.error('[live] voiceTurn', e?.message)),
   onState: (state, extra = {}) => BRAIN_CLIENT?.voiceState({ state, via: 'gemini-live', ...extra }).catch(() => {}),
-  // A hung-up call gets the memory pass a Classic conversation gets when it ends (logged as memory, why live_<how>).
-  onEnd: (messages, why) => memoryPass({ id: 'live', messages }, `live_${why}`),
+  onEnd: (messages, why) => {
+    const sid = activeLiveSessionId;
+    activeLiveSessionId = '';
+    if (sid && BRAIN_CLIENT) {
+      BRAIN_CLIENT.voiceSessionEnd({ sessionId: sid, via: 'gemini-live' }).catch((e) => console.error('[live] voiceSessionEnd', e?.message));
+    }
+    if (!BRAIN_CLIENT) memoryPass({ id: 'live', messages }, `live_${why}`);
+  },
 });
 // news: the agent ids this system turn passes on.
 const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen && voiceReady() && !intro;
@@ -1954,7 +1970,7 @@ async function signOut(provider) {
     if (provider === 'local') { for (const x of servers()) { await auth.removeLocalEndpoint(x.id); forgetLocal(x.id); } local.status.clear(); }
     else {
       // Claude Code here is Jarvis' own copy, so this signs only Jarvis out.
-      if (provider === 'anthropic' && await auth.hasClaudeCodeLogin()) await signOutOfClaudeCode(auth);
+      if (provider === 'anthropic' && await auth.hasClaudeCodeLogin()) await signOutOfClaudeCode(auth, claudeLoginOptions());
       const plan = provider === 'openai' ? await auth.getCredentials(OPENAI_CHATGPT_KEY).catch(() => null) : null;
       for (const k of accountKeys(provider)) await auth.clearCredentials(k);
       if (plan) revokeChatGPTSignIn(plan).catch(() => {});
@@ -2388,6 +2404,7 @@ async function saveDiagnostics() {
 }
 
 // The right-click menu: the basics. Everything else (memory, model, settings, updates) is in the panel.
+const liveWindow = windowLive(liveCall, ask, menu);
 function menu() {
   const current = getModel(config.model);
   const status = busy ? `${lookName()} is working…` : loggingIn ? `Signing in to ${PROVIDER_LABELS[loggingIn]}…` : current ? `${current.name} · ${PROVIDER_LABELS[config.provider] ?? config.provider}` : 'Not signed in';
@@ -2395,6 +2412,8 @@ function menu() {
     { id: 'status', label: status, enabled: false },
     { sep: true },
     { id: 'panel', label: 'Open Tandem Workspace' },
+    ...(WAKE_OK ? [{ id: 'wakeword', label: (config.wakeWord ? 'Disable' : 'Enable') + ' Hey ' + wakeName(config) }] : []),
+    ...(MAC && voiceModeOf(config) === 'live' ? [{ id: 'live-window', label: liveWindow.app ? 'Stop sharing ' + liveWindow.app : 'Share active window with Gemini Live…' }] : []),
     { id: 'show', label: `Show ${lookName()}`, ...(HOTKEYS_OK ? { accel: keys().summon } : {}) },
     { id: 'ask', label: `Ask ${lookName()}…`, enabled: !busy },
     ...(SNAP_OK ? [{ id: 'snap', label: 'Ask About an Area…', accel: keys().snap }] : []),
@@ -2688,7 +2707,10 @@ function switchVoiceMode(mode) {
 }
 
 async function onMenu(id, via) {
-  if (id === 'show') ui({ kind: 'summon', show: true });
+  if (id === 'live-window') {
+    try { await liveWindow.toggle(); } catch { say('Start Gemini Live and allow Screen Recording for a visible window.', 'concerned'); }
+  }
+  else if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
   else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); }
   else if (id === 'new') {
@@ -2886,7 +2908,7 @@ async function onMenu(id, via) {
   else if (id === 'listenevery') { config.listenEvery = !config.listenEvery; saveConfig(); agentStale = true; menu(); }
   else if (id.startsWith('listensecs:') && LISTEN_SECS.includes(Number(id.slice(11)))) { config.listenSecs = Number(id.slice(11)); saveConfig(); menu(); }
   else if (id === 'snoozelisten') { config.snoozeListen = !config.snoozeListen; saveConfig(); menu(); }
-  else if (id === 'wakeword' && WAKE_OK) { config.wakeWord = !config.wakeWord; saveConfig(); agentStale = true; voiceConfig(); menu(); }
+  else if (id === 'wakeword' && WAKE_OK) { config.wakeWord = !config.wakeWord; if (config.wakeWord) config.voice = true; saveConfig(); agentStale = true; voiceConfig(); menu(); }
   else if (id === 'wakename' && WAKE_OK) {
     const typed = await ask({ prompt: `Wake word: what should come after "Hey"? (now ${wakeName(config)}; leave empty for Tandem)`, placeholder: 'Tandem' });
     if (typed == null) return;
@@ -2950,9 +2972,11 @@ async function onHighlight(area) {
 async function runBrainVoiceTurn(text) {
   busy = true;
   holdWake(true);
+  ui({ kind: 'agent', e: { type: 'start' } });
   try {
     const res = await BRAIN_CLIENT.voiceChat({ agent: 'main', text, via: 'voice' });
     const answer = String(res?.text || '').trim();
+    if (answer) ui({ kind: 'agent', e: { type: 'text', text: answer } });
     if (answer && VOICE_ON()) {
       const voice = speech.start();
       turnVoice = voice;
@@ -2964,9 +2988,11 @@ async function runBrainVoiceTurn(text) {
     } else {
       await BRAIN_CLIENT.voiceState({ state: 'idle', via: 'voice' }).catch(() => {});
     }
+    ui({ kind: 'agent', e: { type: 'done', speech: answer } });
   } catch (e) {
     console.error('[voice] brain chat failed', e?.message || e);
     await BRAIN_CLIENT.voiceState({ state: 'idle', via: 'voice' }).catch(() => {});
+    ui({ kind: 'agent', e: { type: 'error', message: problem('chat', e).text } });
     say(problem('chat', e).text, 'concerned');
   } finally {
     busy = false;
@@ -3088,7 +3114,7 @@ const modelSubscriptions = () => signInState().oauth.map((card) => ({
   logo: card.id === 'anthropic' ? 'claude-code' : 'openai', on: card.connected,
   who: card.account ?? '', plan: card.plan ?? '', cli: card.id === 'anthropic' ? 'claude-code' : 'codex',
   ...(card.id === 'anthropic' ? { paste: true } : {}),
-  note: card.id === 'anthropic' ? 'Claude Code sign-in and harness' : 'Chat model and Codex harness',
+  note: card.id === 'anthropic' ? 'Tandem login · system Claude profile selectable below' : 'ChatGPT login · Codex CLI uses its own login',
 }));
 function obState() {
   const current = getModel(config.model);
@@ -3247,7 +3273,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     notchUi();
     ui({ kind: 'size', size: sizeNow() });
     ui({ kind: 'look', look: config.look ?? DEFAULT_LOOK });
-    if (config.onboarded) ui({ kind: 'greet' });
+    // Startup is owned by the workspace splash. Keep the desktop companion hidden until summoned.
     agents.sync();
   } else if (m.type?.startsWith('ob_') || m.type?.startsWith('chat_') || m.type === 'set_keys' || m.type === 'set_actions' || m.type === 'set_login' || m.type === 'keybind_error') onGuide(m).catch((e) => console.error('guide', e));
   else if (m.type?.startsWith('voice')) onVoice(m);
@@ -3257,6 +3283,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   // "Hey Tandem" in Live: opens a call like a tap when none is open; during one it's ignored (never a hang-up).
   else if (m.type === 'live_wake') { if (voiceModeOf(config) === 'live' && liveCall.wakeOk()) { interruptQuietly('live'); speech.stop(); liveCall.toggle().catch((e) => console.error('live', e)); } }
   else if (m.type === 'live_toggle') { if (voiceModeOf(config) === 'live') { if (!liveCall.open) { interruptQuietly('live'); speech.stop(); } liveCall.toggle().catch((e) => console.error('live', e)); } }
+  else if (m.type === 'workspace_focus') { ui({ kind: 'workspace_focus', focused: !!m.focused }); }
   else if (m.type === 'voice_toggle') {
     if (voiceModeOf(config) === 'live') {
       if (!liveCall.open) { interruptQuietly('live'); speech.stop(); }
@@ -3464,13 +3491,117 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
       ...brainMcpRoutes({ mcp }),
       'POST /v1/chat/completions': chatRoute({ models: modelsNow, credentials: credsFor, stream: ggStream, log: logLine }),
       ...composioRoutes(secrets),
+      'POST /voice/assistant': async (_req, { body }) => {
+        if (body?.action === 'tts') await setReplies('voice');
+        else if (body?.action === 'text') await setReplies('text');
+        else if (body?.action === 'wake' && WAKE_OK && ['Tandem', 'Master', 'off'].includes(body.name)) {
+          config.wakeWord = body.name !== 'off';
+          if (config.wakeWord) { config.voice = true; config.wakeName = body.name; }
+          saveConfig(); voiceConfig(); menu();
+        } else throw new HttpError(400, 'voice', 'Voice option unavailable');
+        return { wake: config.wakeWord ? wakeName(config) : 'off', replies: config.replies };
+      },
+      'GET /voice/mode': async () => ({ voiceMode: voiceModeOf(config) }),
+      'GET /voice/catalog': async () => {
+        const gKey = (await voiceKey('gemini').catch(() => [null]))[0];
+        const fKey = (await voiceKey('fish').catch(() => [null]))[0];
+        const oKey = await auth.resolveApiKey('openai').then((c) => c?.accessToken || null).catch(() => null);
+        const eKey = await secrets.get('elevenlabs').catch(() => null);
+        return buildVoiceCatalog({
+          config,
+          keys: { gemini: !!gKey, fish: !!fKey, openai: !!oKey, elevenlabs: !!eKey },
+          elevenKey: eKey,
+        });
+      },
+      'POST /voice/configure': async (_req, { body }) => {
+        if (!body || typeof body !== 'object') throw new HttpError(400, 'voice', 'Body must be an object');
+        if (body.voiceMode === 'classic' || body.voiceMode === 'live') switchVoiceMode(body.voiceMode);
+        if (typeof body.tts === 'string' && ['gemini', 'openai', 'fish', 'elevenlabs', 'kokoro', 'voicestudio'].includes(body.tts)) {
+          config.tts = body.tts;
+          if (['gemini', 'openai', 'fish', 'elevenlabs', 'voicestudio'].includes(body.tts)) {
+            speech.setProvider(body.tts);
+            if (body.tts === 'openai') {
+              const k = await auth.resolveApiKey('openai').then((c) => c?.accessToken || null).catch(() => null);
+              if (k) speech.setKey(k);
+            } else if (body.tts === 'elevenlabs') {
+              const k = await secrets.get('elevenlabs').catch(() => null);
+              if (k) speech.setKey(k);
+            } else if (body.tts === 'gemini' || body.tts === 'fish') {
+              const [k] = await voiceKey(body.tts).catch(() => [null]);
+              if (k) speech.setKey(k);
+            }
+          }
+        }
+        if (typeof body.voice === 'string' && body.voice.trim()) {
+          config.activeVoice = body.voice.trim();
+          if (config.tts === 'gemini') {
+            config.geminiVoices = { ...config.geminiVoices, [config.look]: config.activeVoice };
+            setLiveVoice(config, config.activeVoice, GEMINI_VOICES);
+          }
+          speech.setVoice(config.activeVoice);
+        }
+        if (typeof body.liveVoice === 'string' && body.liveVoice.trim()) {
+          setLiveVoice(config, body.liveVoice.trim(), GEMINI_VOICES);
+        }
+        if (typeof body.customVoiceId === 'string') {
+          config.customVoiceId = body.customVoiceId.trim();
+          if (config.customVoiceId && ['fish', 'elevenlabs'].includes(config.tts)) speech.setVoice(config.customVoiceId);
+        }
+        if (typeof body.speechLang === 'string' && body.speechLang.trim()) {
+          config.speechLang = body.speechLang.trim();
+          speech.setLanguage?.(config.speechLang);
+        }
+        if (typeof body.speechSpeed === 'number' && Number.isFinite(body.speechSpeed)) {
+          config.speechSpeed = Math.max(0.75, Math.min(1.45, body.speechSpeed));
+        }
+        if (typeof body.beatsEnabled === 'boolean') {
+          config.beatsEnabled = body.beatsEnabled;
+          speech.setBeatsEnabled?.(config.beatsEnabled);
+        }
+        if (typeof body.bargeInSensitivity === 'string' && ['low', 'normal', 'high'].includes(body.bargeInSensitivity)) {
+          config.bargeInSensitivity = body.bargeInSensitivity;
+        }
+        if (body.replies === 'voice' || body.replies === 'text') await setReplies(body.replies);
+        saveConfig(); voiceConfig(); menu();
+        return { ok: true, config: { voiceMode: voiceModeOf(config), tts: config.tts, voice: config.activeVoice || config.liveVoice, liveVoice: config.liveVoice, customVoiceId: config.customVoiceId || '', speechLang: config.speechLang, speechSpeed: config.speechSpeed || 1.0, beatsEnabled: config.beatsEnabled !== false, bargeInSensitivity: config.bargeInSensitivity || 'normal', replies: config.replies } };
+      },
+      'POST /voice/preview': async (_req, { body }) => {
+        const provider = String(body?.provider || config.tts || 'gemini');
+        const voice = String(body?.voice || config.activeVoice || config.liveVoice || 'Sulafat').trim();
+        const lang = String(body?.lang || config.speechLang || 'de-DE');
+        const sample = String(body?.text || (lang.toLowerCase().startsWith('de')
+          ? `Hallo, ich bin ${voice}. Einen Moment, ich schaue kurz nach.`
+          : `Hi, I am ${voice}. One sec, checking that for you.`)).trim();
+        if (provider === 'kokoro') {
+          throw new HttpError(400, 'voice_preview', 'Kokoro-82M lokal ist noch nicht heruntergeladen. Wähle Gemini TTS, OpenAI TTS, Fish Audio oder ElevenLabs zum Probehören.');
+        }
+        let key = null;
+        if (provider === 'gemini' || provider === 'fish') {
+          [key] = await voiceKey(provider).catch(() => [null]);
+        } else if (provider === 'openai') {
+          key = await auth.resolveApiKey('openai').then((c) => c?.accessToken || null).catch(() => null);
+        } else if (provider === 'elevenlabs') {
+          key = await secrets.get('elevenlabs').catch(() => null);
+        }
+        if (!key) {
+          throw new HttpError(400, 'voice_key', `Kein API-Key für ${provider} hinterlegt. Bitte zuerst unter Settings → Models eintragen.`);
+        }
+        speech.stop();
+        speech.setProvider(provider);
+        speech.setKey(key);
+        speech.setVoice(voice);
+        const s = speech.start();
+        s.say(sample);
+        s.end();
+        return { ok: true, provider, voice, played: 'speaker' };
+      },
       'POST /voice/mode': async (_req, { body }) => {
-        const mode = body?.mode === 'live' ? 'live' : 'classic';
-        const was = voiceModeOf(config);
-        setVoiceMode(config, mode);
-        saveConfig();
-        if (voiceModeOf(config) !== was) liveCall.hangUp('switch');
-        voiceConfig();
+        const mode = body?.mode;
+        if (mode !== 'classic' && mode !== 'live') throw new HttpError(400, 'voice_mode', 'Invalid voice mode');
+        if (mode === 'live' && !(await voiceKey('gemini'))[0]) {
+          throw new HttpError(400, 'voice_key', 'Add a Gemini key before starting Live voice.');
+        }
+        switchVoiceMode(mode);
         return { ok: true, voiceMode: voiceModeOf(config) };
       },
       ...authRoutes({
@@ -3499,14 +3630,22 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
       'POST /harness/install-check': async (_req, { body }) => ({
         allowed: checkHarnessInstall(body?.command, HOME).level === INSTALL_ASK,
       }),
+      'POST /harness/claude-profile': async (_req, { body }) => {
+        if (typeof body?.system !== 'boolean' || (body.system && !allowSystemClaude))
+          throw new HttpError(400, 'profile', 'System profile unavailable');
+        config.systemClaude = body.system;
+        await saveConfig();
+        return { ok: true };
+      },
       'GET /harness/probe': probeRoute(harnessProbes({
         codex: async () => {
           const resolved = resolveCodex();
-          return { path: resolved.bin, ...await probeCodex(resolved) };
+          return { path: resolved.bin, ...await probeCodex(resolved, { catalog: false }) };
         },
         claudeCode: {
           binary: () => resolveClaudeCodeBinary(), version: CLAUDE_CODE_MANIFEST.claudeCodeVersion,
           authStatus: () => claudeCodeAuthStatus(), env: () => claudeCodeEnv(undefined, {}),
+          useSystem: () => config.systemClaude === true,
           system: () => (allowSystemClaude ? probeSystemClaude({ env: claudeCodeEnv(undefined, {}) }) : Promise.resolve(null)),
         },
       })),

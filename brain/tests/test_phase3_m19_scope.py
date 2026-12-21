@@ -101,7 +101,7 @@ def test_run_tool_names_follows_the_declared_reach_and_denies_undeclared_tools(t
     scoped = Scope(home, agent(project))
     tools = {name: _tool(name, kind) for name, kind in (
         ("log_workout", "local"), ("mail_search", "network"), ("screen.act", "terminal"), ("mystery", None), ("fs_write", None))}
-    assert run_tool_names(tools, scoped) == ("fs_list", "fs_read", "fs_write", "log_workout")
+    assert run_tool_names(tools, scoped) == (*sorted(FS_TOOLS), "log_workout")
     assert run_tool_names(tools, None) == ("log_workout",), "deepagents uses its backend, not the file tools"
     assert run_tool_names(tools, None, network=True, terminal=True) == ("log_workout", "mail_search", "screen.act")
     no_folders = Scope(home, {"id": "x", "name": "X", "harness": "claude-code", "scope": {"read": [], "write": []}})
@@ -228,7 +228,7 @@ async def test_claude_code_writes_research_and_is_refused_context_and_outside(tm
     ])
     argv = seen["argv"]
     assert argv[argv.index("--tools") + 1] == ""
-    assert argv[argv.index("--allowedTools") + 1] == "mcp__tandem__fs_list,mcp__tandem__fs_read,mcp__tandem__fs_write"
+    assert argv[argv.index("--allowedTools") + 1] == ",".join(f"mcp__tandem__{n}" for n in sorted(FS_TOOLS))
     assert sorted(seen["listed"]) == list(FS_TOOLS)
     write_research, write_context, read_up, read_abs, read_own, listing = seen["calls"]
     assert not write_research["error"] and (project / "research" / "x.md").read_text(encoding="utf-8") == "draft"

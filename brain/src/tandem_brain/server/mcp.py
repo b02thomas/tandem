@@ -1,18 +1,72 @@
-"""/mcp: Tandem's tools as an MCP server for the CLI harnesses (CONTRACTS §4).
+"""/mcp: Tandem's tools as an MCP server for the CLI harnesses (CONTRACTS §4 + Phase 6 M27 T27.4 CLI approvals).
 
 The HTTP layer (BearerAuth in app.py) lets only a known run token through. Here every message is checked against that
-token's tool list: tools/list shows only the run's tools, and tools/call for any other tool is refused."""
+token's tool list: tools/list shows only the run's tools, and tools/call for any other tool is refused.
+When an `approval_gate` is wired and a called tool is in the token's approval set, the call pauses for an
+Approval-Card decision before executing."""
 
-from collections.abc import Callable, Iterable
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 from mcp.server import MCPServer
 from mcp.shared.exceptions import MCPError
 
 from tandem_brain import __version__
+from tandem_brain.harness.context import CURRENT_RUN
 from tandem_brain.server.run_tokens import CURRENT_TOKEN, RunTokens
 
 INVALID_PARAMS = -32602
+ApprovalGate = Callable[[str, str, str, dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+class CliApprovalHub:
+    """Bridges blocking MCP approval waits to Tandem's Approval-Cards (T27.4)."""
+
+    def __init__(self, cards: Any, describe: Callable[[str, dict[str, Any]], dict[str, Any] | None] | None = None, *, timeout: float = 600.0):
+        self.cards = cards
+        self.describe = describe
+        self.timeout = timeout
+        self._waiters: dict[str, tuple[asyncio.Event, dict[str, Any]]] = {}
+
+    async def request(self, run_id: str, agent_id: str, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+        extra = (self.describe(tool, args) if self.describe else None) or {}
+        card_spec: dict[str, Any] = {
+            "run": run_id,
+            "agent": agent_id or "cli",
+            "tool": tool,
+            "kind": "action",
+            "app": "tandem",
+            "title": f"Approve {tool}",
+            "goal": f"CLI agent {agent_id or 'cli'} wants to run {tool}",
+            "why": f"Approval required before {tool} runs.",
+            "cta": "Approve",
+            **{k: v for k, v in extra.items() if k != "fields"},
+        }
+        card_spec["fields"] = {**(extra.get("fields") or {}), "mcp_approval": True, "args": args}
+        card_id = self.cards.prepare(card_spec)
+        event = asyncio.Event()
+        box: dict[str, Any] = {"approved": False, "card_id": card_id}
+        self._waiters[card_id] = (event, box)
+        try:
+            await asyncio.wait_for(event.wait(), timeout=self.timeout)
+        except asyncio.TimeoutError:
+            self._waiters.pop(card_id, None)
+            return {"approved": False, "reason": "Approval timed out"}
+        return box
+
+    def resolve(self, card: dict[str, Any], *, approved: bool) -> bool:
+        card_id = str(card.get("id") or "")
+        entry = self._waiters.pop(card_id, None)
+        if entry is None:
+            return False
+        event, box = entry
+        box["approved"] = approved
+        box["card"] = card
+        event.set()
+        return True
 
 
 def bearer(request: Any) -> str | None:
@@ -20,7 +74,12 @@ def bearer(request: Any) -> str | None:
     return header[7:] if header.startswith("Bearer ") else None
 
 
-def create_mcp(run_tokens: RunTokens, tools: Iterable[Callable[..., Any]]) -> MCPServer:
+def create_mcp(
+    run_tokens: RunTokens,
+    tools: Iterable[Callable[..., Any]],
+    *,
+    approval_gate: ApprovalGate | None = None,
+) -> MCPServer:
     server = MCPServer(name="tandem", version=__version__)
     for fn in tools:
         server.add_tool(fn)
@@ -28,18 +87,34 @@ def create_mcp(run_tokens: RunTokens, tools: Iterable[Callable[..., Any]]) -> MC
     async def scope_to_run(ctx, call_next):
         if ctx.request_id is None:  # notifications carry no tool
             return await call_next(ctx)
-        allowed = run_tokens.tools_for(bearer(ctx.request))
+        token = bearer(ctx.request)
+        allowed = run_tokens.tools_for(token)
         if allowed is None:
             raise MCPError(INVALID_PARAMS, "This run's token is not valid")
         if ctx.method == "tools/call":
-            name = (ctx.params or {}).get("name")
+            params = ctx.params or {}
+            name = params.get("name")
             if name not in allowed:
                 raise MCPError(INVALID_PARAMS, f"The tool {name} is not allowed in this run")
-        current = CURRENT_TOKEN.set(bearer(ctx.request))
+            if approval_gate is not None and name in run_tokens.approvals_for(token):
+                meta = run_tokens.meta_for(token)
+                verdict = await approval_gate(
+                    meta.get("run_id", ""),
+                    meta.get("agent_id", ""),
+                    str(name),
+                    dict(params.get("arguments") or {}),
+                )
+                if not verdict.get("approved"):
+                    raise MCPError(INVALID_PARAMS, verdict.get("reason") or "The owner dismissed the Approval-Card. Nothing was done.")
+        current = CURRENT_TOKEN.set(token)
+        run_id = run_tokens.meta_for(token).get("run_id")
+        current_run = CURRENT_RUN.set(run_id) if run_id else None
         try:
             result = await call_next(ctx)
         finally:
             CURRENT_TOKEN.reset(current)
+            if current_run is not None:
+                CURRENT_RUN.reset(current_run)
         if ctx.method == "tools/list":  # the result is already the wire dict here
             result["tools"] = [t for t in result["tools"] if t["name"] in allowed]
         return result

@@ -73,7 +73,8 @@ async def test_chat_send_streams_run_event_and_persists_assistant_reply(tmp_path
 
     result = await chat.commands()["chat.send"]({"agent": "main", "text": "  Hello Tandem  "})
 
-    assert result == {"runId": StartedRun.id}
+    assert result["runId"] == StartedRun.id
+    assert result["threadId"].startswith("thr_")
     assert harness.started == [("main", "Hello Tandem")]
     assert [row["who"] for row in store.read({"entity": "message"})] == ["me"]
     assert store.read({"entity": "run", "id": StartedRun.id})[0]["status"] == "running"

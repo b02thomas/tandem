@@ -57,9 +57,20 @@ function draftBlock(c) {
 }
 const changeBlock = (c) => c.change ? `<div class="ac-blk"><div class="ac-bh">${ic('calendar', 14)}<b>${esc(c.change.what)}</b><span class="sp"></span><span class="ac-tag">Change</span></div>
   <div class="ac-diff"><span class="old">${esc(c.change.from)}</span>${ic('arrow', 14)}<span class="new">${esc(c.change.to)}</span></div><div class="tiny muted">${esc(c.change.note)}</div></div>` : '';
-// A kind's own block, or (when it has nothing to show, e.g. a shift card without `events`) every field as a list.
-const fileBlock = (c) => c.fields && c.kind !== 'folder_migration' && !BLOCKS[c.kind]?.(c) ? `<div class="ac-blk"><div class="ac-bh">${ic('receipt', 14)}<b>Invoice</b><span class="tiny muted">${esc(c.invoice || 'Extracted details')}</span><span class="sp"></span><span class="ac-tag">Extracted</span></div>
-  <div class="ac-fields">${(Array.isArray(c.fields) ? c.fields : Object.entries(c.fields)).map(([k, v]) => `<span class="muted">${esc(k)}</span><b>${esc(v)}</b>`).join('')}</div></div>` : '';
+const _INTERNAL_FIELD_KEYS = new Set(['thread', 'provider_message_id', 'ask_id', 'mcp_approval', 'draft_arg', 'cites', 'styleNotes']);
+const visibleFields = (fields) => (Array.isArray(fields) ? fields : Object.entries(fields || {})).filter(([k, v]) => !_INTERNAL_FIELD_KEYS.has(String(k)) && v !== undefined && v !== null && v !== '');
+// Only show an Invoice/File block for real invoice/file cards — never on plain email reply cards (M28 T28.2).
+const fileBlock = (c) => {
+  if (!c.fields || c.kind === 'folder_migration' || BLOCKS[c.kind]?.(c)) return '';
+  const isInvoice = c.kind === 'file' || c.kind === 'invoice' || !!c.invoice;
+  const pairs = visibleFields(c.fields);
+  if (!isInvoice && (!pairs.length || c.kind === 'email' || c.kind === 'reply')) return '';
+  if (!pairs.length) return '';
+  const heading = isInvoice ? 'Invoice' : 'Details';
+  const sub = isInvoice ? (c.invoice || 'Extracted details') : 'Action parameters';
+  return `<div class="ac-blk"><div class="ac-bh">${ic(isInvoice ? 'receipt' : 'doc', 14)}<b>${heading}</b><span class="tiny muted">${esc(sub)}</span><span class="sp"></span><span class="ac-tag">${isInvoice ? 'Extracted' : 'Details'}</span></div>
+  <div class="ac-fields">${pairs.map(([k, v]) => `<span class="muted">${esc(k)}</span><b>${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</b>`).join('')}</div></div>`;
+};
 const ruleBlock = (c) => c.rule ? `<div class="ac-blk"><div class="ac-bh">${ic('zap', 14)}<b>Automation</b><span class="sp"></span><span class="ac-tag">Suggestion</span></div>
   <div class="ac-fields"><span class="muted">When</span><b>${esc(c.rule.when)}</b><span class="muted">Then</span><b>${esc(c.rule.then)}</b><span class="muted">Sandbox</span><b class="mono" style="font-size:11.5px">${esc(c.rule.scope)}</b></div></div>` : '';
 
@@ -83,18 +94,43 @@ function migrationBlock(c) {
   </div>`;
 }
 
+const CAL_TARGET_META = {
+  outlookcalendar: ['outlookcalendar', 'Outlook Calendar'],
+  ocal: ['outlookcalendar', 'Outlook Calendar'],
+  googlecalendar: ['googlecalendar', 'Google Calendar'],
+  gcal: ['googlecalendar', 'Google Calendar'],
+  acal: ['acal', 'Apple Calendar'],
+  jarvis: ['tandem', 'Tandem (lokal)'],
+  tandem: ['tandem', 'Tandem (lokal)'],
+};
+function calTarget(c) {
+  const f = c.fields || {};
+  const explicit = f.calendar || f.target_calendar || f.src;
+  if (explicit && CAL_TARGET_META[explicit]) return CAL_TARGET_META[explicit];
+  const tool = c.tool || '';
+  if (/OUTLOOK_CALENDAR/i.test(tool)) return CAL_TARGET_META.outlookcalendar;
+  if (/GOOGLECALENDAR/i.test(tool)) return CAL_TARGET_META.googlecalendar;
+  if (CAL_TARGET_META[c.src] && (c.src !== 'tandem' || c.kind === 'calendar' || c.kind === 'shift' || /create_event/i.test(tool))) return CAL_TARGET_META[c.src];
+  return null;
+}
+
 function cardHtml(c, cls = '') {
   const o = orig(c);
+  const ct = calTarget(c);
+  const leadTile = ct ? J.tile(ct[0], 30) : J.tile(c.src, 30);
+  const ctaTile = ct ? J.tile(ct[0], 18) : J.tile(c.src, 18);
+  const calBadge = ct ? `<span class="pill ac-cal-target" title="Ziel-Kalender: ${esc(ct[1])}">${J.tile(ct[0], 13)}<span>${esc(ct[1])}</span></span>` : '';
   return `<article class="acard ${cls}" data-card="${esc(c.id)}">
-    <header class="ac-h">${J.tile(c.src, 30)}<div class="sp" style="min-width:0"><div class="ac-goal">${esc(c.goal)}</div><h2>${esc(c.title)}</h2></div>
-      <span class="pill">${kindLbl[c.kind] || 'Action'}</span><button class="ib" data-act="ac-snooze" data-c="${esc(c.id)}" title="Snooze">${ic('clock', 16)}</button></header>
+    <header class="ac-h">${leadTile}<div class="sp" style="min-width:0"><div class="ac-goal">${esc(c.goal)}</div><h2>${esc(c.title)}</h2></div>
+      ${calBadge}<span class="pill">${kindLbl[c.kind] || 'Action'}</span><button class="ib" data-act="ac-snooze" data-c="${esc(c.id)}" title="Snooze">${ic('clock', 16)}</button></header>
     <div class="ac-why">${J.avatar(J.agents[0], 26)}<p>${esc(c.why)}</p></div>
     ${o ? `<div class="ac-blk ac-orig ${R.open[c.id] ? 'open' : ''}"><div class="ac-bh"><b>${esc(o.from)}</b><span class="tiny muted">${esc(o.meta)}</span><span class="sp"></span><button class="ac-link" data-act="ac-expand" data-c="${esc(c.id)}">${R.open[c.id] ? 'Collapse' : 'Expand'}</button></div><div class="ac-body">${esc(o.text)}</div></div>` : ''}
     ${changeBlock(c)}${fileBlock(c)}${c.fields && BLOCKS[c.kind] ? BLOCKS[c.kind](c) : ''}${ruleBlock(c)}${migrationBlock(c)}${draftBlock(c)}
     <footer class="ac-f">
       <button class="ac-x" data-act="ac-dismiss" data-c="${esc(c.id)}" title="Dismiss (⌫)">${ic('x', 16)}</button>
+      <button class="btn ac-chat" data-act="ac-chat" data-c="${esc(c.id)}" title="Mit Tandem im Chat besprechen">${ic('chat', 14)}Chat</button>
       ${c.draft ? `<button class="btn ac-edit ${R.edit === c.id ? 'on' : ''}" data-act="ac-edit" data-c="${esc(c.id)}" title="Edit (E)">${ic('pencil', 14)}${R.edit === c.id ? 'Done' : 'Edit'}</button>` : ''}
-      <button class="ac-cta" data-act="ac-send" data-c="${esc(c.id)}">${J.tile(c.src, 18)}<span>${esc(c.cta)}</span><span class="kbd">⌘↵</span></button>
+      <button class="ac-cta" data-act="ac-send" data-c="${esc(c.id)}">${ctaTile}<span>${esc(c.cta)}</span><span class="kbd">⌘↵</span></button>
     </footer>
     <div class="ac-tool">${ic('shield', 11)} Runs <code>${esc(c.tool)}</code> only after you press the button · 5 s to undo<span class="sp"></span><span class="ac-file" title="Each card is a Markdown file in your workspace; the parked run waits in agent-state.db">${ic('doc', 11)}${esc(c.file)}</span></div>
   </article>`;
@@ -112,7 +148,9 @@ J.page('ready', {
     J.setCtx({ activeView: 'ready', selection: c ? { type: 'action_card', id: c.id, kind: c.kind, title: c.title, draft: c.edited ?? c.draft ?? null } : null });
     const srcs = [...new Set(J.cards.filter((x) => x.status === 'open').map((x) => x.src))];
     const bubble = (id, label, n, tileHtml) => `<button class="bub ${R.filter === id ? 'on' : ''}" data-act="ac-filter" data-v="${id}"><span class="bub-i">${tileHtml}${n ? `<i>${n}</i>` : ''}</span><span>${label}</span></button>`;
-    const row = `<div class="bubs">${bubble('all', 'All', J.cards.filter((x) => x.status === 'open').length, ic('sparkles', 18))}${srcs.map((s) => bubble(s, appName(s), J.cards.filter((x) => x.status === 'open' && x.src === s).length, J.tile(s, 26))).join('')}${J.cards.filter((x) => x.status === 'snoozed').map((x) => `<button class="snz-pill" data-act="ac-unsnz" data-c="${esc(x.id)}" title="${esc(x.title)} · click to bring it back now">${ic('clock', 11)}Back ${esc(backLbl(x.snooze_until))}</button>`).join('')}</div>`;
+    const lowPriCount = J.cards.filter((x) => x.status === 'open' && ['email', 'reply'].includes(x.kind) && (/bulk\/newsletter|\(fyi,|\(noise,/i.test(x.why || '') || /no[-_.]?reply|noreply|notifications@|newsletter/i.test(x.to || ''))).length;
+    const mailCardCount = J.cards.filter((x) => x.status === 'open' && (String(x.id || '').startsWith('mail_') || (['email', 'reply'].includes(x.kind) && x.tool === 'mail_reply') || (x.kind === 'file' && x.tool === 'connectors.file_mail'))).length;
+    const row = `<div class="bubs">${bubble('all', 'All', J.cards.filter((x) => x.status === 'open').length, ic('sparkles', 18))}${srcs.map((s) => bubble(s, appName(s), J.cards.filter((x) => x.status === 'open' && x.src === s).length, J.tile(s, 26))).join('')}${lowPriCount ? `<button class="btn xs" data-act="ac-clean-low" style="margin-left:auto" title="Dismiss newsletter and low-priority FYI email cards">${ic('x', 11)}Clean ${lowPriCount} newsletters</button>` : ''}${mailCardCount ? `<button class="btn xs ghost danger" data-act="ac-clean-mail" ${lowPriCount ? '' : 'style="margin-left:auto"'} title="Alle offenen automatisch erzeugten E-Mail-Karten verwerfen">${ic('trash', 11)}Auto-Karten aufräumen (${mailCardCount})</button>` : ''}${J.cards.filter((x) => x.status === 'snoozed').map((x) => `<button class="snz-pill" data-act="ac-unsnz" data-c="${esc(x.id)}" title="${esc(x.title)} · click to bring it back now">${ic('clock', 11)}Back ${esc(backLbl(x.snooze_until))}</button>`).join('')}</div>`;
     if (!c) return `<div class="ready">${row}<div class="ac-empty">${ic('check', 28, 2.2)}<b>All done</b><span class="sub small">Tandem prepares new cards as mail, invoices and changes come in.</span>${J.cards.some((x) => x.status === 'snoozed') ? `<button class="btn sm" data-act="ac-unsnooze">${ic('clock', 13)}Show ${J.cards.filter((x) => x.status === 'snoozed').length} snoozed</button>` : ''}</div></div>`;
     const behind = l.slice(R.i + 1, R.i + 3);
     return `<div class="ready">${row}
@@ -142,12 +180,54 @@ J.page('ready', {
 /* ---------- actions ---------- */
 const go = (anim) => { R.anim = anim; R.edit = null; J.refresh(); };
 J.act['ac-filter'] = (el) => { R.filter = el.dataset.v; R.i = 0; go('in'); };
+J.act['ac-clean-low'] = async () => {
+  try {
+    const res = await request('cards.dismiss_low_priority', {});
+    await refresh('card');
+    R.i = 0;
+    J.refresh();
+    J.toast({ kind: 'ok', title: `Cleaned ${res?.dismissed || 0} newsletter / FYI cards` });
+  } catch (err) {
+    J.toast({ kind: 'warn', title: 'Could not clean cards', body: err?.message || String(err) });
+  }
+};
+J.act['ac-clean-mail'] = () => {
+  const count = J.cards.filter((x) => x.status === 'open' && (String(x.id || '').startsWith('mail_') || (['email', 'reply'].includes(x.kind) && x.tool === 'mail_reply') || (x.kind === 'file' && x.tool === 'connectors.file_mail'))).length;
+  if (!count) return;
+  J.confirm({
+    title: `${count} E-Mail-Karten aufräumen?`,
+    body: 'Alle offenen automatisch vorbereiteten E-Mail- & Ablage-Karten in „Prepared for you“ werden verworfen. Die E-Mails selbst bleiben unverändert in deiner Inbox.',
+    tool: 'cards.dismiss_mail_cards(include_finance=true)',
+    ok_label: 'Alle verwerfen',
+    async ok() {
+      try {
+        const res = await request('cards.dismiss_mail_cards', { include_finance: true });
+        await refresh('card');
+        R.i = 0;
+        J.refresh();
+        J.toast({ kind: 'ok', title: `${res?.dismissed || 0} E-Mail-Karten verworfen`, body: 'Die E-Mails bleiben in deiner Inbox.' });
+      } catch (err) {
+        J.toast({ kind: 'warn', title: 'Aufräumen fehlgeschlagen', body: err?.message || String(err) });
+      }
+    },
+  });
+};
 J.act['ac-next'] = () => { if (R.i < live().length - 1) { R.i++; go('in-r'); } };
 J.act['ac-prev'] = () => { if (R.i > 0) { R.i--; go('in-l'); } };
 J.act['ac-expand'] = (el) => { R.open[el.dataset.c] = !R.open[el.dataset.c]; J.renderStage(true); };
 J.act['ac-orig'] = (el) => { R.open[el.dataset.c + 'd'] = !R.open[el.dataset.c + 'd']; J.renderStage(true); };
 J.act['ac-expand-mig'] = (el) => { R.open[el.dataset.c + 'm'] = !R.open[el.dataset.c + 'm']; J.renderStage(true); };
 J.act['ac-edit'] = (el) => { const c = card(el.dataset.c); if (R.edit === c.id) { R.edit = null; } else { R.edit = c.id; edit(c.id, { updated: null }); } J.renderStage(true); };
+J.act['ac-chat'] = async (el) => {
+  const c = card(el.dataset.c);
+  if (!c) return;
+  J.go('chat', { agent: 'main' });
+  try {
+    await request('chat.send', { agent: 'main', text: `Lass uns diese Prepared-Karte besprechen: „${c.title}“ (${c.why || c.kind}).` });
+  } catch (e) {
+    J.toast({ kind: 'warn', title: 'Konnte nicht an Tandem senden', body: e?.message || String(e) });
+  }
+};
 J.inp['ac-edit'] = (el) => { edit(el.dataset.c, { edited: el.value }); el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; };
 
 function undoBar(c, label, kind) {
@@ -157,11 +237,14 @@ function undoBar(c, label, kind) {
   document.body.appendChild(bar);
   const p = { c, close: () => { clearTimeout(p.t); if (R.bar === p) R.bar = null; bar.classList.add('out'); setTimeout(() => bar.remove(), 220); } };
   R.bar = p;
-  bar.querySelector('.undo-b').onclick = async () => {
-    p.close();
-    try { await decided(request('cards.undo', { id: c.id })); } catch (e) { return J.toast(e?.code === 'bad_state' ? { kind: 'warn', title: 'Too late to undo', body: 'It already left the Mac.' } : { kind: 'warn', title: 'Undo did not reach the brain', body: e?.message || 'Try again.' }); }
-    R.i = Math.max(0, live().findIndex((x) => x.id === c.id)); go('in-up'); J.toast({ kind: 'ok', title: 'Undone', body: 'The card is back. Nothing was sent.' });
-  };
+  const undoBtn = bar.querySelector('.undo-b');
+  if (undoBtn) {
+    undoBtn.onclick = async () => {
+      p.close();
+      try { await decided(request('cards.undo', { id: c.id })); } catch (e) { return J.toast(e?.code === 'bad_state' ? { kind: 'warn', title: 'Too late to undo', body: 'It already left the Mac.' } : { kind: 'warn', title: 'Undo did not reach the brain', body: e?.message || 'Try again.' }); }
+      R.i = Math.max(0, live().findIndex((x) => x.id === c.id)); go('in-up'); J.toast({ kind: 'ok', title: 'Undone', body: 'The card is back. Nothing was sent.' });
+    };
+  }
   bar.querySelectorAll('.why button').forEach((b) => b.onclick = async () => {
     if (b.dataset.r === 'Not now') return p.close();
     try {

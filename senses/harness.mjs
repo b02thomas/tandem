@@ -41,10 +41,14 @@ export async function probeSystemClaude({ binary = resolveSystemClaude(), env = 
   const v = await exec(binary, ['--version'], childEnv);
   if (v.error?.code === 'ENOENT' || (v.error && !v.stdout)) return null;
   const version = v.stdout.match(/\d+\.\d+\.\d+/)?.[0] ?? null;
-  const st = await exec(binary, ['auth', 'status'], childEnv);
-  let signedIn = false;
-  try { signedIn = !!JSON.parse(st.stdout).loggedIn; } catch { signedIn = false; }
-  return { path: binary, version, signedIn, env };
+  const status = async (config) => {
+    const st = await exec(binary, ['auth', 'status'], config);
+    try { return JSON.parse(st.stdout).loggedIn === true; } catch { return null; }
+  };
+  const [signedIn, systemSignedIn] = await Promise.all([
+    status(childEnv), env.CLAUDE_CONFIG_DIR ? status(process.env) : null,
+  ]);
+  return { path: binary, version, signedIn, systemSignedIn, env };
 }
 
 export function harnessProbes({ claudeCode, codex }) {
@@ -56,14 +60,24 @@ export function harnessProbes({ claudeCode, codex }) {
     // Prefers the app-managed Claude Code binary, and falls back to an already-installed system `claude` CLI.
     // Probing only looks: `binary()` must not start a download.
     'claude-code': async () => {
+      if (claudeCode.useSystem?.()) {
+        const sys = await claudeCode.system();
+        return { installed: !!sys?.path, version: sys?.version ?? null, path: sys?.path ?? null,
+          signedIn: sys?.systemSignedIn ?? null, profile: 'system', env: {} };
+      }
       const binPath = claudeCode.binary() ?? null;
       if (binPath) {
-        const signedIn = await claudeCode.authStatus().then((s) => !!s?.loggedIn, () => false);
-        return { installed: true, version: claudeCode.version, path: binPath, signedIn, env: claudeCode.env() };
+        const [signedIn, sys] = await Promise.all([
+          claudeCode.authStatus().then((s) => !!s?.loggedIn, () => false),
+          claudeCode.system?.(),
+        ]);
+        return { installed: true, version: claudeCode.version, path: binPath, signedIn,
+          ...(sys?.systemSignedIn != null ? { systemSignedIn: sys.systemSignedIn } : {}), env: claudeCode.env() };
       }
       const sys = await claudeCode.system?.();
       if (sys?.path) {
-        return { installed: true, version: sys.version ?? null, path: sys.path, signedIn: !!sys.signedIn, env: sys.env ?? claudeCode.env() };
+        return { installed: true, version: sys.version ?? null, path: sys.path, signedIn: sys.signedIn,
+          ...(sys.systemSignedIn != null ? { systemSignedIn: sys.systemSignedIn } : {}), env: sys.env ?? claudeCode.env() };
       }
       return { installed: false, version: null, path: null, signedIn: false, env: claudeCode.env() };
     },

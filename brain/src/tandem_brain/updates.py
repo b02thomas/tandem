@@ -93,7 +93,10 @@ class Updates:
         if not action:
             raise CommandError("bad_args", "This update has no follow-up")
         if action.get("kind") == "go":
-            return {"go": action.get("go") or row.get("go") or "updates"}
+            out: dict[str, Any] = {"go": action.get("go") or row.get("go") or "updates"}
+            if action.get("agent"):
+                out["agent"] = action["agent"]
+            return out
         if action.get("kind") != "card" or self.cards is None:
             raise CommandError("bad_args", "Unknown follow-up")
         card_id = "upd-" + _slug(row["id"])
@@ -145,8 +148,10 @@ class Updates:
         agent = str(event["agent"])
         failed = bool(data.get("error")) or data.get("status") == "failed"
         name = (self.store.read({"entity": "agent", "id": agent}) or [{"name": agent}])[0].get("name") or agent
+        raw_body = str(data.get("error") or data.get("text") or "")
+        body = re.sub(r"\s+", " ", re.sub(r"[*_`#>~]+", "", raw_body)).strip()
         self.post(f"run-{event['runId']}", "run_done", "agents", f"{name} {'did not finish' if failed else 'finished'}",
-                  str(data.get("error") or data.get("text") or ""), action={"label": "Open chat", "kind": "go", "go": "chat"}, go="chat")
+                  body, action={"label": "Open chat", "kind": "go", "go": "chat", "agent": agent}, go="chat")
 
     def on_store_change(self, event: dict[str, Any]) -> None:
         if event.get("entity") in ("workout", "fitness_goals"):

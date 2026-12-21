@@ -117,6 +117,25 @@ def test_quiet_hours_do_not_delay_the_0200_dream(tmp_path):
     scheduler.stop()
 
 
+def test_quiet_hours_do_not_block_poll_mail(tmp_path):
+    start = datetime(2026, 12, 12, 23, 0).astimezone()
+    clock = Clock(start)
+    polled = []
+
+    async def poll(_payload=None):
+        polled.append(clock.now())
+
+    scheduler = Scheduler(tmp_path, clock, routes={"connectors.poll_mail": poll})
+    scheduler.at(start + timedelta(seconds=10), "connectors.poll_mail")
+    scheduler.start()
+    due, callback = min(clock.callbacks, key=lambda item: item[0])
+    assert due == start + timedelta(seconds=10)
+    clock.value = due
+    asyncio.run(callback())
+    assert polled == [due]
+    scheduler.stop()
+
+
 def test_new_jobs_written_after_migration_are_picked_up(tmp_path):
     start = datetime(2026, 12, 12, 9, 0).astimezone()
     clock = Clock(start)

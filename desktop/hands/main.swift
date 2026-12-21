@@ -55,7 +55,7 @@ func windows() -> [Win] {
 }
 
 /// Fuzzy app match: "browser" finds the frontmost known browser; otherwise a case-insensitive name match.
-let BROWSERS = ["Brave Browser", "Google Chrome", "Safari", "Arc", "Firefox", "Microsoft Edge", "Opera", "Vivaldi", "Chromium", "Orion", "Zen"]
+let BROWSERS = ["Aside", "Brave Browser", "Google Chrome", "Safari", "Arc", "Firefox", "Microsoft Edge", "Opera", "Vivaldi", "Chromium", "Orion", "Zen"]
 func appMatches(_ app: String, _ want: String) -> Bool {
     let w = want.lowercased().trimmingCharacters(in: .whitespaces)
     if ["browser", "web browser", "my browser"].contains(w) { return BROWSERS.contains(app) }
@@ -108,8 +108,8 @@ func resolveWin(_ target: String) -> Win? {
         return all.first
     }
     if target.hasPrefix("window:"), let id = Int(target.dropFirst(7)) { return all.first { $0.id == id } }
-    if target.hasPrefix("app:") {
-        let name = String(target.dropFirst(4))
+    let name: String = target.hasPrefix("app:") ? String(target.dropFirst(4)) : target.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !name.isEmpty {
         if let w = mainWindow(all.filter { appMatches($0.app, name) }) { return w }
         // Running but no visible window (hidden or minimised): bring it forward and look again.
         if let app = NSWorkspace.shared.runningApplications.first(where: { appMatches($0.localizedName ?? "", name) }) {
@@ -122,7 +122,7 @@ func resolveWin(_ target: String) -> Win? {
     return nil
 }
 
-func winInfo(_ w: Win) -> [String: Any] { ["id": w.id, "app": w.app, "title": w.title, "bounds": [Int(w.x), Int(w.y), Int(w.w), Int(w.h)]] }
+func winInfo(_ w: Win) -> [String: Any] { ["id": w.id, "pid": w.pid, "app": w.app, "title": w.title, "bounds": [Int(w.x), Int(w.y), Int(w.w), Int(w.h)]] }
 
 func run(_ path: String, _ args: [String]) -> Int32 {
     let p = Process(); p.executableURL = URL(fileURLWithPath: path); p.arguments = args
@@ -1767,10 +1767,19 @@ case "locate-control":
     guard id >= 1, id <= items.count else { fail("No control \(id) in \(w.app). Read the window again.") }
     out(["ok": true, "window": winInfo(w), "control": items[id - 1].1])
 
+case "list-windows":
+    let wins = windows()
+    let frontApp = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+    out(["ok": true, "front": frontApp, "count": wins.count, "windows": wins.prefix(30).map { winInfo($0) }])
+
 case "freefall-find":
     // freefall-find <target> <query> [limit]: AXUIElement-first target search with secure-field protection.
     guard AXIsProcessTrusted() else { fail("Tandem needs Accessibility permission to read other apps.") }
-    guard args.count >= 3, let w = resolve(args[1]) else { fail("usage: freefall-find <target> <query> [limit]") }
+    guard args.count >= 3 else { fail("usage: freefall-find <target> <query> [limit]") }
+    guard let w = resolve(args[1]) else {
+        let openApps = Array(Set(windows().map { $0.app })).sorted().prefix(12).joined(separator: ", ")
+        fail("No open window found for target '\(args[1])'. Open apps: \(openApps.isEmpty ? "none" : openApps)")
+    }
     let query = args[2].lowercased()
     let qWords = query.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
     let limit = args.count >= 4 ? max(1, min(25, Int(args[3]) ?? 8)) : 8
@@ -1818,7 +1827,15 @@ case "freefall-frame":
         if let px { meta["pixels"] = px }
     } else {
         guard let w = resolve(fTarget) else { fail("No matching window is open for \(fTarget).") }
+        if args.count >= 6 {
+            guard Int32(args[5]) == w.pid,
+                  let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+                  session["CGSSessionScreenIsLocked"] as? Bool != true,
+                  session["kCGSSessionOnConsoleKey"] as? Bool == true
+            else { fail("Window session ended.") }
+        }
         guard run("/usr/sbin/screencapture", ["-x", "-o", "-t", "jpg", "-l", String(w.id), fOut]) == 0 else { fail("Window capture failed.") }
+        if fMax > 0 { _ = run("/usr/bin/sips", ["-Z", String(fMax), fOut]) }
         meta["window"] = winInfo(w)
     }
     guard let data = try? Data(contentsOf: URL(fileURLWithPath: fOut)) else { fail("Could not read captured frame.") }
@@ -2276,6 +2293,48 @@ case "act":
             if pauseAfterClick(next: i + 1 < steps.count ? steps[i + 1]["do"] as? String : nil) { Thread.sleep(forTimeInterval: 0.3) }
             done.append("clicked at \(Int(x)),\(Int(y))")
             clickedSpot = true
+        case "double_click":
+            guard let x = s["x"] as? Double, let y = s["y"] as? Double else { out(["ok": false, "error": "Step \(i + 1): double_click needs x and y", "done": done]) }
+            let global = s["global"] as? Bool ?? false
+            let p = global ? CGPoint(x: x, y: y) : CGPoint(x: w.x + x, y: w.y + y)
+            emitStep(i, "double_click", nil, at: p)
+            if let down1 = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left),
+               let up1 = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left),
+               let down2 = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left),
+               let up2 = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left) {
+                down1.setIntegerValueField(.mouseEventClickState, value: 1); up1.setIntegerValueField(.mouseEventClickState, value: 1)
+                down2.setIntegerValueField(.mouseEventClickState, value: 2); up2.setIntegerValueField(.mouseEventClickState, value: 2)
+                down1.post(tap: .cghidEventTap); up1.post(tap: .cghidEventTap)
+                Thread.sleep(forTimeInterval: 0.04)
+                down2.post(tap: .cghidEventTap); up2.post(tap: .cghidEventTap)
+            }
+            done.append("double-clicked at \(Int(x)),\(Int(y))")
+        case "right_click":
+            guard let x = s["x"] as? Double, let y = s["y"] as? Double else { out(["ok": false, "error": "Step \(i + 1): right_click needs x and y", "done": done]) }
+            let global = s["global"] as? Bool ?? false
+            let p = global ? CGPoint(x: x, y: y) : CGPoint(x: w.x + x, y: w.y + y)
+            emitStep(i, "right_click", nil, at: p)
+            if let down = CGEvent(mouseEventSource: src, mouseType: .rightMouseDown, mouseCursorPosition: p, mouseButton: .right),
+               let up = CGEvent(mouseEventSource: src, mouseType: .rightMouseUp, mouseCursorPosition: p, mouseButton: .right) {
+                down.post(tap: .cghidEventTap); Thread.sleep(forTimeInterval: 0.04); up.post(tap: .cghidEventTap)
+            }
+            done.append("right-clicked at \(Int(x)),\(Int(y))")
+        case "drag":
+            guard let x1 = s["x"] as? Double, let y1 = s["y"] as? Double, let x2 = s["to_x"] as? Double, let y2 = s["to_y"] as? Double else {
+                out(["ok": false, "error": "Step \(i + 1): drag needs x, y, to_x, to_y", "done": done])
+            }
+            let global = s["global"] as? Bool ?? false
+            let p1 = global ? CGPoint(x: x1, y: y1) : CGPoint(x: w.x + x1, y: w.y + y1)
+            let p2 = global ? CGPoint(x: x2, y: y2) : CGPoint(x: w.x + x2, y: w.y + y2)
+            emitStep(i, "drag", nil, at: p1)
+            if let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p1, mouseButton: .left),
+               let dragEv = CGEvent(mouseEventSource: src, mouseType: .leftMouseDragged, mouseCursorPosition: p2, mouseButton: .left),
+               let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p2, mouseButton: .left) {
+                down.post(tap: .cghidEventTap); Thread.sleep(forTimeInterval: 0.08)
+                dragEv.post(tap: .cghidEventTap); Thread.sleep(forTimeInterval: 0.08)
+                up.post(tap: .cghidEventTap)
+            }
+            done.append("dragged from \(Int(x1)),\(Int(y1)) to \(Int(x2)),\(Int(y2))")
         case "wait":
             let secs = min(5, (s["seconds"] as? Double) ?? 0.5)
             if let before = sigBefore, earlyWaits.contains(i) {

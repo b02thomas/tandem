@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tandem · Fernzugriff</title>
+<link rel="stylesheet" href="../../ui/tokens.css">
+<link rel="stylesheet" href="style.css">
+<script>window.Jarvis = {}</script>
+<script defer src="../../ui/overlay/jarvis.js"></script>
+<script defer src="demo.js"></script>
+<header><strong><canvas class="mini" width="72" height="72" aria-hidden="true"></canvas> Tandem</strong><nav><a href="index.html">Plan</a><a href="live.html">Live</a><a href="mail.html">Posteingang</a><a aria-current="page" href="remote.html">Fernzugriff</a></nav></header>
+<main>
+<small>Phase 04 &nbsp; / &nbsp; 04 &nbsp; · &nbsp; Lokaler Entwurf</small>
+<h1>Tandem <em>unterwegs.</em></h1>
+<p class="intro">Wähle ein Gerät und schalte den Mac aus. Die Simulation zeigt, wo der Agent noch arbeiten kann und wann der Zugriff endet.</p>
+<div class="grid">
+<section class="panel"><small>Browser · Gerät</small>
+<div class="list" id="device"><button>Telefon · im privaten Netz</button><button>Auto · Telefon im Stand</button><button>Arbeitsrechner · ohne Installation</button></div>
+<p id="hint"></p><button id="talk" class="primary">Sprechen testen</button><output id="answer"></output></section>
+<section class="panel"><small>Standort des Dienstes</small><div class="list" id="server"><button>Auf dem Mac</button><button>Auf einem Always-on-PC</button><button>In der Cloud</button></div>
+<div class="row"><button id="mac">Mac ausschalten</button><button id="failure">Ausfall simulieren</button></div>
+<output id="health"></output></section></div>
+<article><small>0.2.14 · lokaler Dienst</small><h3>Separaten Mac-Workspace starten</h3>
+<p>Beispiel für einen Mac mit installiertem Tandem und angemeldetem Codex. Den Befehl in einem Terminal dieses Macs ausführen. Er startet einen eigenen Workspace, dessen Verlauf getrennt von der Desktop-App bleibt.</p>
+<code>/Applications/Tandem.app/Contents/Resources/brain/bin/python3.13 -IB -m tandem_brain.companion --home "$HOME/Tandem-Server" --chat codex</code>
+<p>Die lokale Adresse ist http://127.0.0.1:18765. Bei Bedarf mit --port einen anderen freien Port wählen. Der Start nennt die private Datei mit dem Gerätecode. Nur lokal öffnen. Wer diesen Code besitzt, kann Aufträge an den Hauptagenten stellen. Nach einem Neustart gilt ein neuer Code.</p>
+<p>„Verbindung prüfen“ zeigt Laufzeit und Erreichbarkeit an. Das Diktat nutzt die Spracherkennung des Browsers, die Audio an dessen Anbieter senden kann. Nur nach Prüfung absenden. Für das Gespräch auf dem Mac gibt es separat Gemini Live. Strg+C beendet den Dienst. Kein Autostart, keine externe Freischaltung, kein automatisches Wiederanlaufen und kein Zugriff auf den Bildschirm eines anderen Geräts.</p></article>
+<h2>Wie die Verbindung läuft</h2>
+<code>Browser → privates HTTPS → Web-Gateway → Brain → Auftragswarteschlange
+                                             ↳ gekoppelter Mac für lokale Aktionen</code>
+<article><h3>Telefon und Auto</h3><p><a href="https://tailscale.com/docs/features/tailscale-serve">Tailscale Serve</a> kann die Weboberfläche im privaten Tailnet per HTTPS bereitstellen. Auf einem erreichbaren, berechtigten Telefon genügt dann eine Web-App mit Sprechtaste, Mikrofonfreigabe und geöffneter Seite. Audio läuft über die authentifizierte Sitzung. Keine dauerhaften Modellschlüssel im Browser.</p><p>Für das Auto zunächst auf dem geparkten Fahrzeug beziehungsweise als Beifahrer testen. Keine zuverlässige Aktivierung bei gesperrtem Telefon voraussetzen. Für Sprachstart im Hintergrund später native Systemintegration separat prüfen.</p></article>
+<article><h3>Arbeitsrechner ohne Installation</h3><p>Ein normaler Browser außerhalb des Tailnets erreicht Serve allein nicht. Voraussetzung ist ein vom Arbeitgeber zugelassener Netzwerkzugang oder ein separat freigegebenes Anwendungs-Gateway mit zentraler Anmeldung, zweitem Faktor und Geräteprüfung. Andernfalls bleibt das private Telefon. Kein öffentlicher Tunnel zur lokalen Steuerung.</p></article>
+<article><h3>Server und Geräte trennen</h3><p>Erster Ausbau auf einem Always-on-PC mit automatischem Dienststart und deaktiviertem Ruhezustand im Netzbetrieb. Alternativ eine Cloud-Instanz mit persistentem Datenträger. Ein aktiver Scheduler besitzt die Queue. Der lokale Mac verbindet sich ausgehend und erhält nur kurz gültige, gerätegebundene Befehle. Bei Sperre oder Verbindungsverlust keine alten Klicks nachholen.</p><p>Web-Sitzung pro Nutzer und Gerät prüfen, auch bei jeder Werkzeugaktion. Nur freigegebene Projekte anzeigen. Sitzungen widerrufbar machen. Ein CLI-Auftrag kann bei ausgeschaltetem Mac nur auf einem Host mit eigenem autorisiertem Profil und passendem Projekt laufen.</p></article>
+<article><h3>Wer überwacht den Dienst?</h3><p>Ein unabhängiger Monitor prüft Lebenszeichen, Bereitschaft von Datenbank und Worker, Alter des ältesten Auftrags, letzten Mailabruf und letzte Sicherung. Bei Ausfall über einen separaten Kanal alarmieren. Ein lokaler Prozessmanager startet abgestürzte Worker begrenzt neu. Verschlüsselte Sicherungen auf einem zweiten System regelmäßig zurückspielen und prüfen.</p><p>Abnahmetest für Phase 4. Netzwerk trennen, Worker während eines Auftrags stoppen, Backup in isolierter Umgebung wiederherstellen und Gerätezugang widerrufen. Kein doppelter Versand, kein Zugriff mit alter Sitzung und keine Bildschirmaktion ohne entsperrtes Gerät.</p></article>
+</main>
+<footer>18.12.2026 &nbsp; · &nbsp; Simulation mit Beispieldaten &nbsp; · &nbsp; Kein Zugriff auf Mikrofon, Bildschirm, Konten oder Server</footer>
+</html>

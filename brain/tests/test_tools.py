@@ -20,8 +20,12 @@ def handlers(store):
 
 def test_all_committed_tool_schemas_are_valid_and_match_callable_inputs(store):
     registry = create_registry(store)
-    assert len(registry.schemas) == 33
-    assert len([name for name in registry.schemas if name not in {"calendar.read", "inbox.draft"}]) == 31
+    assert len(registry.schemas) == 57
+    assert {"workspace.list_projects", "workspace.list_cards", "workspace.list_updates", "workspace.list_runs",
+            "workspace.search_files", "doc.create_pdf", "doc.create_docx", "doc.create_xlsx", "doc.create_pptx", "doc.read",
+            "project.onboard",
+            "screen.windows", "screen.screenshot", "browser.read_page", "browser.click", "browser.fill",
+            "app.open", "calendar.update", "calendar.delete", "tasks.create", "tasks.list", "tasks.complete"} <= set(registry.schemas)
     by_name = {fn.__name__: fn for fn in registry.functions}
     for name, schema in registry.schemas.items():
         Draft202012Validator.check_schema(schema["inputSchema"])
@@ -113,6 +117,36 @@ def test_export_accounting_returns_a_downloadable_file_payload(store):
     assert result["filename"].endswith(".csv")
     assert result["mime_type"] == "text/csv"
     assert result["content"].startswith("vendor,amount,date,due,category,tax_deductible,status\r\n")
+
+
+def test_log_workout_deduplicates_skips_rest_days_and_preserves_done(store):
+    tools = handlers(store)
+    log_workout = tools["log_workout"]
+    # Calling twice for the same date, sport, and matching title must update in place, not duplicate.
+    first = log_workout(day=1, date="2026-12-22", sport="strength", title="Full-Body Strength A", duration_min=60)
+    second = log_workout(day=1, date="2026-12-22", sport="strength", title="Full-body strength", duration_min=45)
+    assert second.get("deduplicated") is True
+    assert second["id"] == first["id"]
+    assert len(store.read({"entity": "workout"})) == 1
+    assert store.read({"entity": "workout"})[0]["dur"] == 45
+
+    # Completed workouts must not be overwritten by planned duplicates.
+    store.apply({"entity": "workout", "op": "update", "id": first["id"], "data": {"done": True}}, by="you")
+    third = log_workout(day=1, date="2026-12-22", sport="strength", title="Full-Body Strength A", duration_min=30, done=False)
+    assert third.get("deduplicated") is True
+    assert store.read({"entity": "workout"})[0]["done"] is True
+    assert store.read({"entity": "workout"})[0]["dur"] == 45
+
+    # 0-minute rest days must not be inserted as workouts.
+    skipped = log_workout(day=1, date="2026-12-22", sport="mobility", title="Rest day — no time for sports", duration_min=0)
+    assert skipped == {"skipped": True, "reason": "rest_day_not_logged"}
+    assert len(store.read({"entity": "workout"})) == 1
+
+
+def test_set_weekly_goals_uses_week_id(store):
+    tools = handlers(store)
+    tools["set_weekly_goals"](sessions=4, distance_km=20, volume_kg=10000, active_min=250, protein_g=140)
+    assert store.read({"entity": "fitness_goals", "id": "week"})[0]["sessions"] == 4
 
 
 def test_health_tools_share_the_manual_day_and_numeric_weights(store):

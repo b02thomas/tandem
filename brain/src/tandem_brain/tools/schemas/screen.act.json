@@ -1,17 +1,22 @@
 {
   "name": "screen.act",
   "title": "Act on screen",
-  "description": "Execute a safety-gated UI action (click, fill, type, press, scroll) via tandem-hands in dry_run, background, or drive mode. High-risk actions require an Approval-Card.",
+  "description": "Execute a safety-gated UI action (click, click_text, double_click, right_click, fill, type, press, hotkey, drag, scroll, wait) via tandem-hands in dry_run, background, or drive mode. High-risk actions require an Approval-Card.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "action": { "type": "string", "description": "Action: click, click_text, fill, type, press, scroll." },
-      "target": { "type": "string", "description": "Window target: 'front' or 'app:<AppName>'." },
+      "action": { "type": "string", "description": "Action: click, click_text, double_click, right_click, fill, type, press, hotkey, drag, scroll, wait." },
+      "target": { "type": "string", "description": "Window target: 'front', an app name like 'Safari', or 'window:<id>'." },
       "target_label": { "type": "string", "description": "Label of the button or field." },
       "text": { "type": "string", "description": "Text to type or fill." },
       "control_id": { "type": "integer", "description": "Control id returned by screen.find." },
-      "key": { "type": "string", "description": "Key name for press actions (e.g. return, tab, escape)." },
+      "x": { "type": "integer", "description": "X coordinate (relative to window) for coordinate click/double_click/right_click/drag." },
+      "y": { "type": "integer", "description": "Y coordinate (relative to window) for coordinate click/double_click/right_click/drag." },
+      "to_x": { "type": "integer", "description": "Target X coordinate for drag." },
+      "to_y": { "type": "integer", "description": "Target Y coordinate for drag." },
+      "key": { "type": "string", "description": "Key or hotkey combo (e.g. return, tab, escape, cmd+l, cmd+c, cmd+v)." },
       "direction": { "type": "string", "description": "Scroll direction: up, down, left, right." },
+      "seconds": { "type": "number", "description": "Seconds to wait for wait action (max 5)." },
       "mode": { "type": "string", "enum": ["dry_run", "background", "drive"], "description": "Execution mode (default dry_run)." },
       "approved": { "type": "boolean", "description": "True only after Approval-Card approval." }
     },

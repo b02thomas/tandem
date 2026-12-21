@@ -47,6 +47,19 @@ pub(crate) fn child_env(l: &Launch, home: Option<&std::path::Path>) -> Vec<(&'st
         ("TANDEM_BRAIN_PORT", OsString::from(l.brain_port.to_string())),
         ("TANDEM_SENSES_PORT", OsString::from(l.senses_port.to_string())),
     ];
+    // Finder launches omit the npm launchers and the node used by their shebangs.
+    #[cfg(target_os = "macos")]
+    {
+        let inherited = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".into());
+        let mut dirs: Vec<_> = std::env::split_paths(&inherited).collect();
+        if let Some(user) = std::env::var_os("HOME") {
+            dirs.push(PathBuf::from(user).join(".local/bin"));
+        }
+        dirs.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
+        if let Ok(path) = std::env::join_paths(dirs) {
+            env.push(("PATH", path));
+        }
+    }
     if let Some(h) = home {
         env.push(("TANDEM_HOME", h.as_os_str().to_owned()));
     }
@@ -271,6 +284,9 @@ pub(crate) fn spawn_brain(app: &AppHandle) {
     };
     let generation = BRAIN.next();
     hide_console(&mut cmd);
+    if let Some(hands) = helper_binary("tandem-hands") {
+        cmd.env("TANDEM_HANDS_BIN", hands);
+    }
     cmd.envs(child_env(launch(), home_dir().as_deref()))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -341,6 +357,14 @@ mod tests {
         let l = Launch { token: "t".repeat(64), brain_port: 4100, senses_port: 4101 };
         let env = child_env(&l, Some(std::path::Path::new("/x/Tandem")));
         let get = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string_lossy().into_owned());
+        #[cfg(target_os = "macos")]
+        {
+            let path = get("PATH").expect("Finder launch needs CLI and node directories");
+            let dirs: Vec<_> = std::env::split_paths(&path).collect();
+            for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+                assert!(dirs.contains(&PathBuf::from(dir)));
+            }
+        }
         assert_eq!(get("TANDEM_TOKEN").as_deref(), Some("t".repeat(64).as_str()));
         assert_eq!(get("TANDEM_BRAIN_PORT").as_deref(), Some("4100"));
         assert_eq!(get("TANDEM_SENSES_PORT").as_deref(), Some("4101"));

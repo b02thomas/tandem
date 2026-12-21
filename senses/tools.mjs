@@ -17,6 +17,7 @@ import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeat
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
+import { resolveMacApp, scanMacApps } from './appresolve.mjs';
 
 /** Tools slow enough to want a spoken beat first ("One sec."). In a Live call they also don't block it: she says the
  *  beat and stays free (livebrain.mjs). */
@@ -142,18 +143,40 @@ const actionsOff = `File edits and commands are switched off. Tell the user to t
 const HANDS = appEnv('HANDS') || '';
 const runHands = (args, opts) => (HANDS.endsWith('.mjs') ? run(process.execPath, [HANDS, ...args], opts) : run(HANDS, args, opts));
 const STALE_ID = 'The page changed since read_window, so that id is out of date. Call read_window again and use the new ids.';
+// Known names for Aside that Gemini transcribes as separate words.
+function macAppName(name) {
+  const spoken = name.toLowerCase().replace(/[\s-]+/g, "");
+  return ["aside", "asidebrowser", "assay", "assaybrowser"].includes(spoken) ? "Aside" : name;
+}
+
+async function resolveLocalMacApp(query) {
+  const catalog = await scanMacApps();
+  return resolveMacApp(query, catalog);
+}
+
 // An app named in read_window or act_in_app that isn't open: open it (with the open tool's safety check) and wait
 // up to 6 s for its window. True when it's there. Only plain app names, never paths or links.
 async function launchApp(name, hands) {
-  const n = String(name).trim();
+  const asked = String(name).trim();
+  const n = process.platform === 'darwin' ? macAppName(asked) : asked;
   if (!['darwin', 'win32'].includes(process.platform) || !n || /[/\\:]/.test(n) || checkOpen(n, HOME).level === BLOCK) return false;
+  let openArgs = [...(appEnv('BG') !== '0' ? ['-g'] : []), '-a', n];
+  let resolvedName = n;
+  if (process.platform === 'darwin') {
+    const match = await resolveLocalMacApp(asked);
+    if (match.status === 'ambiguous') return false;
+    if (match.status === 'exact') {
+      resolvedName = match.app.name;
+      openArgs = [...(appEnv('BG') !== '0' ? ['-g'] : []), ...(match.app.bundleId ? ['-b', match.app.bundleId] : ['-a', match.app.name])];
+    }
+  }
   // Opened only to act in it: in background mode (the default) it opens behind the user's app, not in front (macOS).
-  const r = process.platform === 'win32' ? await winOpen(n) : await run('open', [...(appEnv('BG') !== '0' ? ['-g'] : []), '-a', n]);
-  if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${n}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; say so and carry on with the rest.`);
+  const r = process.platform === 'win32' ? await winOpen(n) : await run('open', openArgs);
+  if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${resolvedName}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; say so and carry on with the rest.`);
   if (r.err) return false;
   for (let i = 0; i < 30; i++) {
     await new Promise((r) => setTimeout(r, 200));
-    if (await hands('locate', `app:${n}`).then((r) => r?.ok !== false && r?.window, () => false)) { await new Promise((r) => setTimeout(r, 300)); return true; }
+    if (await hands('locate', `app:${resolvedName}`).then((r) => r?.ok !== false && r?.window, () => false)) { await new Promise((r) => setTimeout(r, 300)); return true; }
   }
   return false;
 }
@@ -465,7 +488,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   // Its rect and app too, so a click can be told to be in it.
   const frontWin = async () => {
     if (!HANDS) return null;
-    const r = await runHands(['locate', 'front'], { timeout: 900 });
+    const r = await runHands(['locate', 'front'], { timeout: 2500 });
     try { const w = JSON.parse(r.stdout.trim().split('\n').pop() || '{}').window; return w ? { key: `${w.id}|${(w.bounds ?? []).map((v) => Math.round(v / 4)).join(',')}`, rect: w.bounds ?? null, app: w.app ?? '' } : null; } catch { return null; }
   };
   const frontKey = async () => (await frontWin())?.key ?? '';
@@ -474,7 +497,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   const pageOf = ({ url, title } = {}) => (url ? String(url).replace(/#.*$/, '') : String(title ?? '').replace(/^\(\d+\)\s*/, '').replace(/\s+[—–-]\s+Edited$/i, '').trim());
   const frontPage = async () => {
     if (!HANDS) return '';
-    const r = await runHands(['front'], { timeout: 900 });
+    const r = await runHands(['front'], { timeout: 2500 });
     try { return pageOf(JSON.parse(r.stdout.trim().split('\n').pop() || '{}')); } catch { return ''; }
   };
   // The screen under the drawing changed: all of it fades (cards too), and the model is told nothing is there.
@@ -1043,6 +1066,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
         // A bare web address ("example.com", "www.bbc.co.uk/news") is a link, not an app name: it used to fail as
         // "Unable to find application named example.com" and cost a retry. App bundles ("Notes.app") stay apps.
         if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i.test(t) && !/\.app$/i.test(t)) t = `https://${t}`;
+        if (process.platform === 'darwin') t = macAppName(t);
         const isFile = /^[~/.]/.test(t) && await fs.stat(expand(t)).then((s) => s.isFile() && (s.mode & 0o111) !== 0, () => false);
         allowed(checkOpen(t, HOME, { executable: isFile }));
         agentChangesScreen();
@@ -1050,17 +1074,52 @@ A drawing stays until the user clears it or the window changes; your next drawin
         // mailto: has no //, but it's a link too (it used to be taken for an app name and fail).
         const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^mailto:/i.test(t), isPath = /^[~/.]/.test(t) || /^[a-z]:\\/i.test(t);
         let r;
-        const inApp = app && ['darwin', 'win32'].includes(process.platform) && (isUrl || isPath) ? ['-a', String(app)] : [];
-        if (process.platform === 'darwin') r = await run('open', isUrl || isPath ? [...inApp, isPath ? expand(t) : t] : ['-a', t]);
-        else if (process.platform === 'win32') r = await winOpen(isPath ? expand(t) : t, app && (isUrl || isPath) ? String(app) : '');
+        let openedLabel = t;
+        let appLabel = app ? String(app) : '';
+        if (process.platform === 'darwin') {
+          if (isUrl || isPath) {
+            let inApp = [];
+            if (app) {
+              const appMatch = await resolveLocalMacApp(String(app));
+              if (appMatch.status === 'ambiguous') {
+                const names = appMatch.candidates.map((c) => c.name);
+                return `Multiple apps match "${app}": ${names.join(', ')}. Ask ${userName} which one to use before opening.`;
+              }
+              if (appMatch.status === 'exact') {
+                appLabel = appMatch.app.name;
+                inApp = appMatch.app.bundleId ? ['-b', appMatch.app.bundleId] : ['-a', appMatch.app.name];
+              } else {
+                const normApp = macAppName(String(app));
+                appLabel = normApp;
+                inApp = ['-a', normApp];
+              }
+            }
+            r = await run('open', [...inApp, isPath ? expand(t) : t]);
+          } else {
+            const match = await resolveLocalMacApp(String(target));
+            if (match.status === 'ambiguous') {
+              const names = match.candidates.map((c) => c.name);
+              const picked = ask ? await ask({ prompt: `Welche App meinst du mit „${target}“?`, choices: [...names, 'Abbrechen'] }) : null;
+              const chosen = match.candidates.find((c) => c.name === picked);
+              if (!chosen) return `Multiple apps match "${target}": ${names.join(', ')}. No app was opened.`;
+              openedLabel = chosen.bundleId ? `${chosen.name} (${chosen.bundleId})` : chosen.name;
+              r = await run('open', chosen.bundleId ? ['-b', chosen.bundleId] : ['-a', chosen.name]);
+            } else if (match.status === 'exact') {
+              openedLabel = match.app.bundleId ? `${match.app.name} (${match.app.bundleId})` : match.app.name;
+              r = await run('open', match.app.bundleId ? ['-b', match.app.bundleId] : ['-a', match.app.name]);
+            } else {
+              r = await run('open', ['-a', t]);
+            }
+          }
+        } else if (process.platform === 'win32') r = await winOpen(isPath ? expand(t) : t, app && (isUrl || isPath) ? String(app) : '');
         // Linux: links and files go to xdg-open; a plain name is an app, found by its .desktop file.
         else if (isUrl || isPath) r = await launch('xdg-open', [isPath ? expand(t) : t]);
         else r = await openLinuxApp(t);
         // Not installed: say so plainly, so the model doesn't go hunting for it with scripts (which need a yes each).
-        if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${inApp.length ? app : t}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; tell ${userName} and carry on with the rest.`);
+        if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${appLabel || t}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; tell ${userName} and carry on with the rest.`);
         if (r.err) throw new Error(r.stderr.trim() || `Couldn't open ${t}.`);
         if (lastShot) lastShot.used = true;
-        return `Opened ${t}${inApp.length ? ` in ${app}` : ''}.`;
+        return `Opened ${openedLabel}${appLabel && (isUrl || isPath) ? ` in ${appLabel}` : ''}.`;
       },
     },
     {
@@ -1238,7 +1297,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
   // What's in front, for the live state. Quick and never fails: '' if the helper is missing, slow or denied.
   async function whereNow() {
     if (!HANDS) return '';
-    const r = await runHands(['front'], { timeout: 900 });
+    const r = await runHands(['front'], { timeout: 2500 });
     try { return frontLine(JSON.parse(r.stdout.trim().split('\n').pop() || '{}'), userName); } catch { return ''; }
   }
   // The window in front as data ({ app, title, url }), for focus mode; null if the helper is missing or slow.

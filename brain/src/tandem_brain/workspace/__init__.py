@@ -133,12 +133,50 @@ def create_agent(
     return {"id": slug}
 
 
+_SENSITIVE_FOLDER_PARTS = frozenset({".ssh", ".gnupg", ".aws", ".kube", "Keychains"})
+_SENSITIVE_SYSTEM_PREFIXES = ("/System", "/etc", "/private/etc", "/var/root", "/usr", "/bin", "/sbin")
+
+
+def _validate_external_folder(raw: Any) -> Path:
+    if not isinstance(raw, str) or not raw.strip() or "\0" in raw:
+        raise CommandError("bad_args", "Enter a valid folder path")
+    folder = Path(raw.strip()).expanduser().resolve()
+    if not folder.is_dir():
+        raise CommandError("bad_args", f"Folder does not exist: {raw}")
+    if any(part in _SENSITIVE_FOLDER_PARTS for part in folder.parts):
+        raise CommandError("scope_denied", "Cannot grant an agent access to a sensitive credential directory")
+    folder_str = str(folder)
+    if any(folder_str == p or folder_str.startswith(p + "/") for p in _SENSITIVE_SYSTEM_PREFIXES):
+        raise CommandError("scope_denied", "Cannot grant an agent access to a system directory")
+    if folder == Path.home().resolve() or folder == Path("/"):
+        raise CommandError("scope_denied", "Choose a specific project or code folder, not the entire home or root directory")
+    return folder
+
+
+def git_available() -> bool:
+    import shutil
+    return bool(shutil.which("git"))
+
+
+def _git_repo_root(folder: Path) -> Path | None:
+    import subprocess
+    if not git_available():
+        return None
+    try:
+        proc = subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    except OSError:
+        return None
+    if proc.returncode == 0 and proc.stdout.strip():
+        return Path(proc.stdout.strip()).resolve()
+    return None
+
+
 def _metadata_v2(
     root: Path, args: dict[str, Any], name: str, role: str, models: list[dict[str, Any]] | None,
     installed: tuple[bool, str] | None, project_dir: Path | None,
 ) -> dict[str, Any]:
     """The frontmatter §18 names, in its order. Default access (A2): read the project, write only its research/, no
-    network, no terminal; without a project no folder rights at all."""
+    network, no terminal; without a project/folder no folder rights at all. M25 adds arbitrary folders & Git worktrees."""
     harness_id = args.get("harness")
     harness = next((h for h in _harnesses(root) if h["id"] == harness_id and not h.get("error")), None) if isinstance(harness_id, str) else None
     if harness is None:
@@ -162,6 +200,10 @@ def _metadata_v2(
         metadata["color"] = color
     read: list[str] = []
     write: list[str] = []
+    repo_root: str | None = None
+    use_worktree = bool(args.get("worktree"))
+    write_mode = str(args.get("write_mode") or "").strip().lower()
+
     if args.get("project") not in (None, ""):
         if project_dir is None:
             raise CommandError("bad_args", "Choose a project inside the Second Brain")
@@ -170,8 +212,38 @@ def _metadata_v2(
         if args.get("context") not in (None, "", []):
             value = args["context"][0] if isinstance(args["context"], list) and len(args["context"]) == 1 else args["context"]
             metadata["context"] = [context_path(project, value)[0]]
-        read, write = [str(project)], [str(pick(project, RESEARCH))]
-    metadata["scope"] = {"read": read, "write": write, "network": False, "terminal": False}
+        read = [str(project)]
+        write = [str(project)] if write_mode == "folder" else [str(pick(project, RESEARCH))]
+        if use_worktree:
+            git_top = _git_repo_root(project)
+            if git_top is not None:
+                repo_root = str(git_top)
+    elif args.get("folder") not in (None, ""):
+        folder = _validate_external_folder(args["folder"])
+        if args.get("context") not in (None, "", []):
+            value = args["context"][0] if isinstance(args["context"], list) and len(args["context"]) == 1 else args["context"]
+            metadata["context"] = [context_path(folder, value)[0]]
+        read = [str(folder)]
+        write = [str(pick(folder, RESEARCH))] if write_mode == "research_only" else [str(folder)]
+        if use_worktree or args.get("repo"):
+            if not git_available():
+                raise CommandError("git_missing", "Git is not installed on this Mac — turn off Git worktree isolation to work directly in the folder")
+            git_top = _git_repo_root(Path(str(args["repo"])).expanduser().resolve() if args.get("repo") else folder)
+            if git_top is None:
+                raise CommandError("invalid_repo", f"Folder is not a Git repository: {folder}")
+            repo_root = str(git_top)
+            use_worktree = True
+
+    scope_spec: dict[str, Any] = {
+        "read": read,
+        "write": write,
+        "network": bool(args.get("network", False)),
+        "terminal": bool(args.get("terminal", False)),
+    }
+    if repo_root:
+        scope_spec["repo"] = repo_root
+        scope_spec["worktree"] = bool(use_worktree)
+    metadata["scope"] = scope_spec
     return metadata
 
 
@@ -234,7 +306,7 @@ def load(root: str | os.PathLike[str]) -> Snapshot:
 class Scope:
     """Read/write access limited to the folder roots declared by one agent."""
 
-    def __init__(self, root: str | os.PathLike[str], agent: str | dict[str, Any], second_brain: str | os.PathLike[str] | None = None):
+    def __init__(self, root: str | os.PathLike[str], agent: str | dict[str, Any], second_brain: str | os.PathLike[str] | dict[str, Any] | None = None):
         self.root = Path(root).expanduser().resolve()
         if isinstance(agent, str):
             file = self.root / "Agents" / agent / "AGENT.md"
@@ -245,7 +317,19 @@ class Scope:
             agent = parsed
         self.agent = agent
         locations = _second_brain(self.root) or {}
-        self.second_brain = Path(second_brain).expanduser().resolve() if second_brain else Path(locations["root"]) if locations else None
+        sb_projects: Path | None = None
+        if isinstance(second_brain, dict):
+            raw_root = second_brain.get("root")
+            raw_projects = second_brain.get("projects")
+            self.second_brain = Path(str(raw_root)).expanduser().resolve() if isinstance(raw_root, str) and raw_root.strip() else (Path(locations["root"]) if locations else None)
+            if isinstance(raw_projects, str) and raw_projects.strip():
+                sb_projects = Path(raw_projects).expanduser().resolve()
+            if isinstance(raw_root, str) and raw_root.strip():
+                locations = {**locations, **{k: str(Path(v).expanduser().resolve()) for k, v in second_brain.items() if isinstance(v, str) and v.strip()}}
+        else:
+            self.second_brain = Path(second_brain).expanduser().resolve() if second_brain else Path(locations["root"]) if locations else None
+            if locations.get("projects"):
+                sb_projects = Path(locations["projects"]).expanduser().resolve()
         # The saved locations belong to this brain only when they name the same root (an explicit other brain gets its
         # root alone); sources/ is locked by the rule senses uses too.
         same = locations and self.second_brain is not None and below(self.second_brain, locations["root"]) == ()
@@ -253,6 +337,15 @@ class Scope:
         spec = agent.get("scope") or {}
         self.read_roots = self._roots(spec.get("read", []))
         self.write_roots = self._roots(spec.get("write", []))
+        # T24.1: when main declares workspace-wide read (`"."`), include both the workspace root and the
+        # active Second Brain / projects directory (sources/ stays read-only). Explicitly narrowed read scopes
+        # (e.g. `["Projekte/Verein"]`) are strictly honored.
+        raw_read = spec.get("read", [])
+        raw_read_list = [raw_read] if isinstance(raw_read, str) else (raw_read if isinstance(raw_read, list) else [])
+        if agent.get("id") == "main" and agent.get("sandboxed") is not True and "." in raw_read_list:
+            for extra in (self.root, self.second_brain, sb_projects):
+                if extra is not None and extra.is_dir() and extra not in self.read_roots:
+                    self.read_roots.append(extra)
         # §18: no network and no terminal unless the agent's AGENT.md says so (A2).
         self.network = spec.get("network") is True
         self.terminal = spec.get("terminal") is True
@@ -350,7 +443,7 @@ class Scope:
         return sorted(set(results))
 
 
-def scope(root: str | os.PathLike[str], agent: str | dict[str, Any], second_brain: str | os.PathLike[str] | None = None) -> Scope:
+def scope(root: str | os.PathLike[str], agent: str | dict[str, Any], second_brain: str | os.PathLike[str] | dict[str, Any] | None = None) -> Scope:
     """Construct an agent's file scope."""
     return Scope(root, agent, second_brain)
 

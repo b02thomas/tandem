@@ -1,0 +1,15 @@
+{
+  "name": "mail.assign_project",
+  "title": "Assign a batch of email threads to a project",
+  "description": "Route one or more synced email threads to an existing project (and optionally add a deterministic triage keyword rule so future emails route automatically).",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "project_id": { "type": "string", "description": "Target project id or route (e.g. 'verein', 'finance', or a newly created project id)." },
+      "thread_ids": { "type": "array", "items": { "type": "string" }, "description": "List of thread ids from mail.triage_batch to assign." },
+      "keyword": { "type": "string", "description": "Optional sender domain or keyword to save as a persistent triage rule for this project." }
+    },
+    "required": ["project_id", "thread_ids"],
+    "additionalProperties": false
+  }
+}

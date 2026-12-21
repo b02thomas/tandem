@@ -13,7 +13,7 @@ import { unknownToolMessage } from '@kenkaiiii/gg-agent';
 import { createLive, val } from './live.mjs';
 import { SLOW_TOOLS } from './tools.mjs';
 
-export const LIVE_GUIDANCE = `You're in a live voice call: everything you say is heard out loud, the moment you say it, and they can cut in any time. Talk like on the phone: one to three short sentences, plain words, contractions. No markdown, lists, emoji, links, code, file paths, bracketed cues or tags like [happy]: they'd be read aloud. Name the site, file or app instead. Before anything slow (the web, a page, the screen, an app, a command), say a short beat like "On it, one sec." and keep talking with them while it runs. When a result comes back, tell them briefly. Never say you don't know something about them before looking it up with your tools (their second brain, if they have one). Reply in the language they're speaking and keep that one language for the whole call: never switch because a bit of audio was unclear or sounded foreign, only when they clearly switch themselves. If you're not sure, use English.`;
+export const LIVE_GUIDANCE = `You're in a live voice call: everything you say is heard out loud, the moment you say it, and they can cut in any time. Talk like on the phone: one to three short sentences, plain words, contractions. No markdown, lists, emoji, links, code, file paths, bracketed cues or tags like [happy]: they'd be read aloud. Name the site, file or app instead. Before anything slow (the web, a page, the screen, an app, a command), say a very short natural filler beat in the user's exact language (in German e.g. "Einen Moment…", "Ich schau kurz nach…", "Alles klar, Sekunde…"; in English e.g. "One sec…", "Checking…") and keep talking with them while it runs. When a result comes back, tell them briefly in their language. Never say you don't know something about them before looking it up with your tools (their second brain, if they have one). Reply strictly in the language they're speaking and keep that one language for the whole call: NEVER switch to English because a tool output, JSON field, error message, app name, or computer-use response is in English, or because a bit of audio was unclear. Only switch languages when the user explicitly asks to switch.`;
 
 /** The tools as Live function declarations: [{functionDeclarations}] for the session's config.tools. */
 export function liveDeclarations(tools, slow = SLOW_TOOLS) {
@@ -37,12 +37,19 @@ const parse = (tool, args) => {
   }
 };
 
-// A chosen speech language (a locale like 'ar-SA'), as a prompt line; '' for 'auto'.
+// A chosen speech language (a locale like 'de-DE' or 'ar-SA'), as a strict prompt line; '' for 'auto' unless OS locale is set.
 export const langLine = (code) => {
-  if (!code || code === 'auto') return '';
+  if (!code || code === 'auto') {
+    let sys = '';
+    try { sys = Intl.DateTimeFormat().resolvedOptions().locale || ''; } catch {}
+    if (!sys || sys.toLowerCase().startsWith('en')) return '';
+    let name = sys;
+    try { name = new Intl.DisplayNames(['en'], { type: 'language' }).of(sys) || sys; } catch {}
+    return `\nDefault language is ${name}: always speak and reply in ${name} (including short filler beats before computer-use tools and tool results) unless the user clearly speaks another language. NEVER switch to English because tool outputs are in English.`;
+  }
   let name = code;
   try { name = new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || code; } catch {}
-  return `\nThey've set their language to ${name}: reply in it unless they speak another.`;
+  return `\nSTRICT LANGUAGE LOCK: The user set their language to ${name}. Always speak and reply ONLY in ${name} — including short filler beats before tools and all computer-use / screen tool summaries. NEVER switch to English because a tool response or UI label is in English.`;
 };
 
 /**
@@ -149,7 +156,13 @@ export async function createTandemLiveBrain({ brainClient, localTools = [], page
   const extraLocal = (typeof localTools === 'function' ? localTools() : localTools)
     .filter((t) => t && !brainNames.has(t.name));
   const combinedTools = [...brainTools, ...extraLocal];
-  const combinedSlow = new Set([...slow, 'tandem_delegate', 'tandem.delegate']);
+  const combinedSlow = new Set([
+    ...slow,
+    'tandem_delegate', 'tandem.delegate',
+    'screen_find', 'screen.find',
+    'screen_act', 'screen.act',
+    'screen_task', 'screen.task',
+  ]);
   return createLiveBrain({
     ...liveOpts,
     system: ctx.system || '',

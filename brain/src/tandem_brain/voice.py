@@ -115,6 +115,16 @@ class VoiceBridge:
         ]
         if active_page and str(active_page).strip():
             sections.append(f"Active workspace page: {str(active_page).strip()}")
+        try:
+            raw_settings = json.loads((self.home / "Data" / "settings.json").read_text(encoding="utf-8"))
+            speech_lang = str(raw_settings.get("speechLang") or "").strip()
+        except (OSError, ValueError, TypeError):
+            speech_lang = ""
+        if speech_lang and speech_lang.lower() != "auto":
+            sections.append(
+                f"Voice language lock: {speech_lang}. Always speak and reply in {speech_lang}, "
+                "including during computer-use / screen tool execution. Never switch to English because tool outputs are in English."
+            )
 
         for label, rel in (
             ("Workspace Rules (AGENTS.md)", Path("AGENTS.md")),
@@ -190,7 +200,8 @@ class VoiceBridge:
         }
 
     async def chat_turn(self, *, agent: str = "main", text: str, via: str = "voice") -> dict[str, Any]:
-        started = await self.chat.send({"agent": agent, "text": text, "via": via})
+        thread_id = self.chat.ensure_active_thread(agent) if hasattr(self.chat, "ensure_active_thread") else None
+        started = await self.chat.send({"agent": agent, "text": text, "via": via, **({"threadId": thread_id} if thread_id else {})})
         run_id = started["runId"]
         run = self.harness.runs.get(run_id)
         if run is not None and run._task is not None:
@@ -220,38 +231,116 @@ class VoiceBridge:
             "waitingApproval": waiting,
         }
 
-    def record_turn(self, *, user: str, assistant: str, via: str = "gemini-live") -> dict[str, Any]:
+    def record_turn(
+        self,
+        *,
+        user: str,
+        assistant: str,
+        via: str = "gemini-live",
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
         user_text = str(user or "").strip()
         assistant_text = str(assistant or "").strip()
         if not user_text and not assistant_text:
             raise CommandError("bad_args", "voice turn requires user or assistant text")
         now = datetime.now().astimezone().strftime("%H:%M")
         inserted: list[str] = []
-        if user_text:
-            uid = "msg_" + uuid.uuid4().hex
-            self.store.apply(
-                {
-                    "entity": "message",
-                    "op": "insert",
-                    "data": {"id": uid, "agent": "main", "who": "me", "t": now, "text": user_text},
-                },
-                by="you",
-            )
-            inserted.append(uid)
-        if assistant_text:
-            aid = "msg_" + uuid.uuid4().hex
-            self.store.apply(
-                {
-                    "entity": "message",
-                    "op": "insert",
-                    "data": {"id": aid, "agent": "main", "who": "main", "t": now, "text": assistant_text},
-                },
-                by="agent",
-            )
-            inserted.append(aid)
+        if session_id:
+            card_id = f"live_{session_id}"
+            existing = next(iter(self.store.read({"entity": "message", "id": card_id})), None)
+            live = dict((existing or {}).get("card") or {})
+            turns = list(live.get("turns") or [])
+            turns.append({"t": now, "user": user_text, "assistant": assistant_text})
+            summary = assistant_text[:220] if assistant_text else user_text[:220]
+            live_data = {
+                "kind": "live_session",
+                "id": session_id,
+                "via": via,
+                "startedAt": live.get("startedAt") or now,
+                "updatedAt": now,
+                "status": "active",
+                "summary": summary,
+                "tasks": list(live.get("tasks") or []),
+                "turns": turns,
+            }
+            payload = {
+                "id": card_id,
+                "agent": "main",
+                "who": "main",
+                "t": live_data["startedAt"],
+                "text": "",
+                "card": live_data,
+            }
+            if existing is None:
+                self.store.apply({"entity": "message", "op": "insert", "data": payload}, by="agent")
+            else:
+                self.store.apply({"entity": "message", "op": "update", "id": card_id, "data": payload}, by="agent")
+            inserted.append(card_id)
+        else:
+            if user_text:
+                uid = "msg_" + uuid.uuid4().hex
+                self.store.apply(
+                    {
+                        "entity": "message",
+                        "op": "insert",
+                        "data": {"id": uid, "agent": "main", "who": "me", "t": now, "text": user_text},
+                    },
+                    by="you",
+                )
+                inserted.append(uid)
+            if assistant_text:
+                aid = "msg_" + uuid.uuid4().hex
+                self.store.apply(
+                    {
+                        "entity": "message",
+                        "op": "insert",
+                        "data": {"id": aid, "agent": "main", "who": "main", "t": now, "text": assistant_text},
+                    },
+                    by="agent",
+                )
+                inserted.append(aid)
         memory_id = None
         if self.memory is not None and user_text and assistant_text:
             summary = f"Voice ({via}) — User: {user_text[:400]} | Tandem: {assistant_text[:500]}"
             memory_id = self.memory.note(summary, f"voice:{via}")
         self.set_state("idle", via=via)
-        return {"ok": True, "messages": inserted, "memoryId": memory_id}
+        return {"ok": True, "messages": inserted, "memoryId": memory_id, "sessionId": session_id}
+
+    def end_session(
+        self,
+        *,
+        session_id: str,
+        summary: str | None = None,
+        tasks: list[str] | None = None,
+        via: str = "gemini-live",
+    ) -> dict[str, Any]:
+        sid = str(session_id or "").strip()
+        if not sid:
+            raise CommandError("bad_args", "session_id is required")
+        card_id = f"live_{sid}"
+        existing = next(iter(self.store.read({"entity": "message", "id": card_id})), None)
+        if existing is None:
+            return {"ok": True, "sessionId": sid, "found": False}
+        live = dict(existing.get("card") or {})
+        turns = list(live.get("turns") or [])
+        now = datetime.now().astimezone().strftime("%H:%M")
+        derived_summary = (summary or "").strip() or live.get("summary") or (
+            turns[-1].get("assistant") or turns[-1].get("user") if turns else "Live-Sitzung beendet."
+        )
+        derived_tasks = list(tasks) if tasks is not None else list(live.get("tasks") or [])
+        if not derived_tasks:
+            for turn in turns:
+                u = str(turn.get("user") or "")
+                if any(kw in u.lower() for kw in ("erinnere", "aufgabe", "todo", "prüf", "schreib", "öffne", "mach")):
+                    derived_tasks.append(u[:120])
+        live.update({
+            "kind": "live_session",
+            "status": "ended",
+            "endedAt": now,
+            "updatedAt": now,
+            "summary": str(derived_summary)[:280],
+            "tasks": derived_tasks[:6],
+        })
+        self.store.apply({"entity": "message", "op": "update", "id": card_id, "data": {"card": live}}, by="agent")
+        self.set_state("idle", via=via)
+        return {"ok": True, "sessionId": sid, "found": True, "turns": len(turns), "tasks": live["tasks"]}

@@ -4,9 +4,14 @@
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { signInWithClaudeCode } from '@kenkaiiii/gg-core';
+import { claudeCodeAuthStatus, signInWithClaudeCode } from '@kenkaiiii/gg-core';
 
 const fakeClaude = fileURLToPath(new URL('./cp13-fakeclaude.mjs', import.meta.url));
+
+export async function claudeStatus() {
+  const { loggedIn } = await claudeCodeAuthStatus({ binary: process.execPath, binaryArgs: [fakeClaude], home: path.join(os.homedir(), 'cc') });
+  return { loggedIn };
+}
 
 export function oauth(auth) {
   return {

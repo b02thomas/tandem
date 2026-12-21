@@ -76,6 +76,8 @@ class Memory:
         self.dreams.mkdir(parents=True, exist_ok=True)
         self.style = self.base / "style"
         self.style.mkdir(parents=True, exist_ok=True)
+        self.active_goals = self.base / "active_goals.md"
+        self.dream_llm: Callable[[str], Any] | None = None
 
     def note(self, text: str, source: str) -> str:
         text, source = str(text).strip(), str(source).strip()
@@ -164,7 +166,142 @@ class Memory:
         date = datetime.now().astimezone().date().isoformat()
         report = self.dreams / f"{date}.md"
         report.write_text(f"# Dream {date}\n\n## Approve\n\nReview the merged entries in `../topics/`.\n\n## Reject\n\nRemove any entry that should not be kept.\n\nMerged notes: {merged}\n", encoding="utf-8")
-        return {"merged": merged, "remaining": len(remaining), "review": str(report)}
+        conflicts = self._detect_conflicts(captured, groups)
+        if self.dream_llm is not None and captured:
+            try:
+                await self._llm_enrich_dream(captured)
+            except Exception:
+                pass
+        return {"merged": merged, "remaining": len(remaining), "review": str(report), "conflicts": len(conflicts)}
+
+    def _detect_conflicts(self, captured: list[dict[str, Any]], groups: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        """Detect simple factual preference/setting contradictions and stage reviewable conflict diffs (T30.3)."""
+        created: list[dict[str, Any]] = []
+        existing_by_prefix: dict[str, str] = {}
+        for g in groups.values():
+            text = g["text"]
+            m = re.match(r"^([A-Za-zÄÖÜäöüß0-9 _-]{3,40}?)\s*(?::|ist|is|=)\s*(.+)$", text)
+            if m:
+                existing_by_prefix[_key(m.group(1))] = text
+        for item in captured:
+            text = item["text"]
+            m = re.match(r"^([A-Za-zÄÖÜäöüß0-9 _-]{3,40}?)\s*(?::|ist|is|=)\s*(.+)$", text)
+            if not m:
+                continue
+            pref = _key(m.group(1))
+            prior = existing_by_prefix.get(pref)
+            if prior and _key(prior) != _key(text):
+                created.append(self.propose_conflict_diff(m.group(1), prior, text, item["sources"][0]))
+        return created
+
+    async def _llm_enrich_dream(self, captured: list[dict[str, Any]]) -> None:
+        """Optional lightweight LLM classification into semantic/episodic/procedural buckets (T30.3)."""
+        if self.dream_llm is None:
+            return
+        joined = "\n".join(f"- [{c['sources'][0]}] {c['text']}" for c in captured[:25])
+        prompt = (
+            "Classify these personal memory notes into JSON with keys "
+            "'semantic' (lasting facts/preferences), 'episodic' (deadlines/commitments), "
+            "and 'procedural' (work rules). Keep items short, omit secrets.\n" + joined
+        )
+        res = self.dream_llm(prompt)
+        if hasattr(res, "__await__"):
+            res = await res
+        if isinstance(res, str) and res.strip():
+            m = re.search(r"\{.*\}", res, re.S)
+            if m:
+                parsed = json.loads(m.group(0))
+                if isinstance(parsed, dict):
+                    goals = parsed.get("episodic")
+                    if isinstance(goals, list) and goals:
+                        self.update_active_goals([str(g) for g in goals if str(g).strip()])
+
+    def update_active_goals(self, goals: list[str]) -> str:
+        """Persist current active goals / commitments in Memory/active_goals.md (T30.2/T30.4)."""
+        clean = [str(g).strip() for g in goals if str(g).strip()]
+        existing_lines: list[str] = []
+        if self.active_goals.is_file():
+            for line in self.active_goals.read_text(encoding="utf-8").splitlines():
+                s = line.strip()
+                if s.startswith("- "):
+                    existing_lines.append(s[2:].strip())
+        merged = list(dict.fromkeys([*existing_lines, *clean]))[-25:]
+        stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+        body = f"# Active Goals & Commitments\n_Updated {stamp}_\n\n" + "\n".join(f"- {g}" for g in merged) + ("\n" if merged else "")
+        self.active_goals.write_text(body, encoding="utf-8")
+        return str(self.active_goals.relative_to(self.root))
+
+    def recall_for_prompt(self, query: str = "", *, max_bytes: int = 6144) -> str:
+        """Assemble a compact MemoryMiddleware block (owner, voice, active goals, style rules, relevant facts) (T30.2)."""
+        from tandem_brain.folders import config_file
+
+        parts: list[str] = []
+        used = 0
+
+        def add_block(title: str, text: str, limit: int = 1400) -> None:
+            nonlocal used
+            clean = str(text or "").strip()
+            if not clean:
+                return
+            clean = re.sub(r"(?i)(sk-[A-Za-z0-9_-]{12,}|Bearer\s+[A-Za-z0-9._-]{12,}|password\s*[:=]\s*\S+)", "[REDACTED]", clean)
+            if len(clean) > limit:
+                clean = clean[:limit].rstrip() + "…"
+            block = f"### {title}\n{clean}"
+            size = len(block.encode("utf-8"))
+            if used + size > max_bytes:
+                return
+            parts.append(block)
+            used += size
+
+        for label, path in (
+            ("Owner Profile", config_file(self.root, "owner.md")),
+            ("Voice & Tone", config_file(self.root, "voice.md")),
+            ("Active Goals & Commitments", self.active_goals),
+        ):
+            if path.is_file():
+                try:
+                    add_block(label, path.read_text(encoding="utf-8"), limit=1200)
+                except OSError:
+                    pass
+
+        # Style hints from edited Approval-Cards
+        if self.style.is_dir():
+            style_snippets = []
+            for sp in sorted(self.style.glob("*.md"))[:4]:
+                try:
+                    tail = "\n".join(sp.read_text(encoding="utf-8").splitlines()[-8:]).strip()
+                    if tail:
+                        style_snippets.append(tail)
+                except OSError:
+                    continue
+            if style_snippets:
+                add_block("Learned Style Preferences", "\n\n".join(style_snippets), limit=1200)
+
+        # Relevant topic/buffer recall for current user query + latest buffer lines
+        seen_ids: set[str] = set()
+        recalled: list[str] = []
+        words = [w for w in re.findall(r"[A-Za-zÄÖÜäöüß0-9]{4,}", str(query or ""))][:5]
+        for w in words:
+            try:
+                for hit in self.recall(w)[:4]:
+                    hid = str(hit.get("id") or hit.get("text"))
+                    if hid not in seen_ids:
+                        seen_ids.add(hid)
+                        recalled.append(f"- {hit['text']}")
+            except CommandError:
+                continue
+        if self.buffer.is_file():
+            try:
+                for blk in _blocks(self.buffer.read_text(encoding="utf-8"))[-8:]:
+                    if blk["id"] not in seen_ids:
+                        seen_ids.add(blk["id"])
+                        recalled.append(f"- {blk['text']}")
+            except OSError:
+                pass
+        if recalled:
+            add_block("Remembered Facts & Context", "\n".join(recalled[:14]), limit=1800)
+
+        return "\n\n".join(parts)
 
     def import_legacy(self, memory_file: str | Path | None = None) -> int:
         """One-time import from senses' Data/memory.json (commitments and learned facts)."""
@@ -267,6 +404,7 @@ def create_tools(memory: Memory) -> tuple[Callable[..., Any], ...]:
     def recall(query: str, scope: str | None = None) -> dict[str, Any]:
         return {"results": memory.recall(query, scope)}
 
-    note.__name__ = "memory.note"
-    recall.__name__ = "memory.recall"
+    for fn, schema in zip((note, recall), TOOL_SCHEMAS, strict=True):
+        fn.__name__ = schema["name"]
+        fn.__doc__ = schema["description"]
     return note, recall

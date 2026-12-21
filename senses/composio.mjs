@@ -33,10 +33,12 @@ function slugSpec(slug) {
 function sanitizeArgs(slug, args) {
   const a = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
   if (slug === 'GMAIL_FETCH_EMAILS') {
+    const includePayload = a.include_payload === true;
+    const cap = includePayload ? 15 : 50;
     return {
       label_ids: Array.isArray(a.label_ids) ? a.label_ids : ['INBOX'],
-      max_results: Number.isInteger(a.max_results) ? Math.min(100, Math.max(1, a.max_results)) : 50,
-      include_payload: a.include_payload === true,
+      max_results: Number.isInteger(a.max_results) ? Math.min(cap, Math.max(1, a.max_results)) : (includePayload ? 12 : 25),
+      include_payload: includePayload,
       page_token: typeof a.page_token === 'string' ? a.page_token : undefined,
     };
   }
@@ -247,7 +249,7 @@ export function composioRoutes(secrets, request = fetch) {
       }
       const key = await requireKey();
       const response = await request(`${COMPOSIO_BASE}/tools/execute/${slug}`, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
         headers: { 'x-api-key': key, 'content-type': 'application/json' },
         body: JSON.stringify({
           connected_account_id: account,
@@ -256,8 +258,21 @@ export function composioRoutes(secrets, request = fetch) {
           arguments: sanitizeArgs(slug, args),
         }),
       });
-      const result = response.ok ? await response.json().catch(() => null) : null;
-      if (!result || !result.successful || (slug === 'GMAIL_FETCH_EMAILS' && !Array.isArray(result.data?.messages))) {
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result || !result.successful || (slug === 'GMAIL_FETCH_EMAILS' && !Array.isArray(result.data?.messages))) {
+        const detail = result?.error?.message || result?.error || result?.message || (!response.ok ? `HTTP ${response.status} ${response.statusText || ''}`.trim() : 'Unexpected connector response');
+        const msg = String(detail).slice(0, 240);
+        console.error(`[composio] ${slug} failed:`, msg);
+        const safeMsg = msg.replace(/(?:sk|ck|pk|Bearer)[_-]?[A-Za-z0-9_-]{12,}/gi, '[redacted]');
+        if (response.status === 429 || /429|rate.?limit/i.test(safeMsg)) {
+          throw new HttpError(429, 'rate_limited', 'Provider rate limit reached. Please wait a moment and retry.');
+        }
+        if (/already in trash|already trashed|erroritemnotfound|requested entity was not found/i.test(safeMsg)) {
+          throw new HttpError(409, 'already_trashed', 'Message is already in trash.');
+        }
+        if (/conversationid isn't supported/i.test(safeMsg)) {
+          throw new HttpError(400, 'conversation_id_not_supported', 'ConversationId is not supported; resolve messageId first.');
+        }
         throw new HttpError(502, 'mail_fetch_failed', 'Composio could not execute this connector action');
       }
       return result.data;

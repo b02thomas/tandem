@@ -1,0 +1,13 @@
+{
+  "name": "browser.read_page",
+  "description": "Read the title, cleaned text content, and interactive links/buttons of the active Tandem Stage Browser page or a public http/https URL.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "url": { "type": "string", "description": "Optional http/https URL to read directly (falls back to active Stage Browser tab if omitted)." },
+      "max_chars": { "type": "integer", "description": "Maximum characters to return (default 6000)." }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}

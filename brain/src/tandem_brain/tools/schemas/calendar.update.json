@@ -1,0 +1,18 @@
+{
+  "name": "calendar.update",
+  "title": "Update calendar event",
+  "description": "Update an existing calendar event by ID (title, day, start time HH:MM, duration_min, category).",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "event_id": { "type": "string" },
+      "title": { "type": "string" },
+      "day": { "type": "integer" },
+      "start": { "type": "string" },
+      "duration_min": { "type": "number" },
+      "category": { "type": "string" }
+    },
+    "required": ["event_id"],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "screen.windows",
+  "description": "List currently visible macOS windows and the frontmost application before interacting with the screen.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  }
+}

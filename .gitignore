@@ -1,5 +1,6 @@
 # Build output
 *.app
+*.dmg
 dist/
 senses/dist/
 desktop/target/

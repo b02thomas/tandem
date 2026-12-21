@@ -97,13 +97,15 @@ def score_message(
             if rule.get("route"):
                 matched_routes.append(str(rule["route"]))
 
-    if "?" in subj or "?" in body:
+    # Strip URLs before checking for direct questions so tracking links (?utm_source=...) don't count as questions!
+    clean_body = re.sub(r"https?://\S+", " ", body)
+    if "?" in subj or "?" in clean_body:
         score += 15
         reasons.append("Contains direct question (+15)")
     if any(w in low for w in ("dringend", "urgent", "frist", "deadline", "fällig")):
         score += 25
         reasons.append("Time-sensitive deadline keyword (+25)")
-    if any(w in low for w in ("unsubscribe", "abmelden", "newsletter")):
+    if any(w in low for w in ("unsubscribe", "abmelden", "abbestellen", "newsletter", "list-unsubscribe")):
         score -= 40
         reasons.append("Bulk/newsletter indicator (-40)")
 

@@ -1,0 +1,19 @@
+{
+  "name": "doc.create_pptx",
+  "description": "Create a 16:9 PowerPoint (.pptx) slide deck with titles, bullet points and speaker notes inside a project folder.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "project": { "type": "string", "description": "Target project ID or project name" },
+      "title": { "type": "string", "description": "Deck title" },
+      "slides": {
+        "type": "array",
+        "description": "List of slides: [{eyebrow?, title, subtitle?, bullets[]?, notes?}]",
+        "items": { "type": "object" }
+      },
+      "theme": { "type": "string", "description": "Slide theme: dark (default) or light" },
+      "path": { "type": "string", "description": "Optional relative path inside the project" }
+    },
+    "required": ["project", "title", "slides"]
+  }
+}

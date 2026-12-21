@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob
+import re
 from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from deepagents.backends import CompositeBackend, FilesystemBackend
 from deepagents.backends.protocol import DeleteResult, EditResult, FileUploadResponse, WriteResult
 from deepagents.middleware.filesystem import FilesystemPermission
 from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langchain_core.tools import BaseTool, tool
 from langgraph.types import Command
 
 from tandem_brain.folders import ReadOnly
@@ -49,21 +51,41 @@ class _GuardedBackend(FilesystemBackend):
         return [next(done) if not self._refusal(path) else FileUploadResponse(path=path, error="permission_denied") for path, _ in files]
 
 
+def _provider_tools(tools: Sequence[Any]) -> tuple[tuple[Any, ...], dict[str, str]]:
+    """Alias internal names at the graph boundary, leaving the registry and MCP names intact."""
+    mapped, aliases = [], {}
+    claimed = set()
+    for entry in tools:
+        internal = entry.name if isinstance(entry, BaseTool) else entry.__name__
+        external = re.sub(r"[^a-zA-Z0-9_-]", "_", internal)
+        if external in claimed:
+            raise ValueError(f"Duplicate provider tool name: {external}")
+        claimed.add(external)
+        if internal != external:
+            entry = entry.model_copy(update={"name": external}) if isinstance(entry, BaseTool) else tool(external)(entry)
+            aliases[internal] = external
+        mapped.append(entry)
+    return tuple(mapped), aliases
+
+
 class DeepAgentsAdapter:
-    def __init__(self, *, agent: dict[str, Any], run_id: str, run_dir: Path, model: Any, tools: Sequence[Any], checkpointer: Any, scope: Any = None, approved_tools: Sequence[str] = ()):
+    def __init__(self, *, agent: dict[str, Any], run_id: str, run_dir: Path, model: Any, tools: Sequence[Any], checkpointer: Any, scope: Any = None, approved_tools: Sequence[str] = (), checkpoint_thread_id: str | None = None):
         self.run_id = run_id
-        self.config = {"configurable": {"thread_id": run_id}}
+        self.checkpoint_thread_id = checkpoint_thread_id or run_id
+        self.config = {"configurable": {"thread_id": self.checkpoint_thread_id}}
         self.agent = agent
         self.run_dir = Path(run_dir)
-        self.tools = tuple(tools)
+        self.tools, aliases = _provider_tools(tools)
+        self._aliases = dict(aliases)
+        self._reverse_aliases = {external: internal for internal, external in aliases.items()}
         self.backend, permissions = _backend(self.run_dir, scope)
         self.permissions = tuple(permissions)
         middleware = []
         if approved_tools:
-            middleware.append(HumanInTheLoopMiddleware(interrupt_on={name: True for name in approved_tools}, interrupt_mode="per_call"))
+            middleware.append(HumanInTheLoopMiddleware(interrupt_on={aliases.get(name, name): True for name in approved_tools}, interrupt_mode="per_call"))
         self.graph = create_deep_agent(
             model=model,
-            tools=tools,
+            tools=self.tools,
             system_prompt=_prompt(agent, scope),
             middleware=middleware,
             backend=self.backend,
@@ -84,11 +106,13 @@ class DeepAgentsAdapter:
             if interrupts:
                 for item in interrupts:
                     value = getattr(item, "value", {})
+                    raw_name = value.get("name")
+                    canonical_name = self._reverse_aliases.get(raw_name, raw_name) if isinstance(raw_name, str) else raw_name
                     asks.append({"kind": "ask", "data": {
                         "askId": getattr(item, "id", ""),
-                        "tool": value.get("name"),
+                        "tool": canonical_name,
                         "args": value.get("args", {}),
-                        "question": value.get("description") or f"Approve {value.get('name', 'this action')}?",
+                        "question": value.get("description") or f"Approve {canonical_name or 'this action'}?",
                     }})
                 continue
             for node, update in data.items():
@@ -97,7 +121,8 @@ class DeepAgentsAdapter:
                 for message in update.get("messages", ()):
                     calls = getattr(message, "tool_calls", None) or (message.get("tool_calls", ()) if isinstance(message, dict) else ())
                     for call in calls:
-                        yield {"kind": "step", "data": {"tool": call.get("name"), "args": call.get("args", {})}}
+                        call_name = call.get("name")
+                        yield {"kind": "step", "data": {"tool": self._reverse_aliases.get(call_name, call_name) if isinstance(call_name, str) else call_name, "args": call.get("args", {})}}
                     content = getattr(message, "content", None)
                     if content is None and isinstance(message, dict):
                         content = message.get("content")
@@ -131,8 +156,17 @@ def _prompt(agent: dict[str, Any], scope: Any = None) -> str:
     instructions = agent.get("instructions", "").strip()
     name = agent.get("name", agent["id"])
     folders = "".join(f"\n- /scope/{index}/ is {folder}" for index, folder in enumerate(_scope_folders(scope)))
-    mounted = f" Your folders:{folders}\nWrite only where your scope allows (by default the project's research/); sources/ is read-only." if folders else ""
-    return f"You are {name}, a Tandem workspace agent. Follow the folder instructions below. Work in /work, put deliverables in /files, and read supplied files from /inputs.{mounted} Do not claim a tool action completed unless its result confirms it.\n\n{instructions}"
+    mounted = (
+        f" Your folders (use these /scope/<n>/ paths with file tools, not raw host paths or /):{folders}"
+        "\nWrite only where your scope allows (by default the project's research/); sources/ is read-only."
+        if folders else ""
+    )
+    ws_hint = (
+        " To inspect workspace projects, approval cards, updates, or agent runs, prefer calling the workspace_list_projects, "
+        "workspace_list_cards, workspace_list_updates, and workspace_list_runs tools directly."
+        if agent.get("id") == "main" else ""
+    )
+    return f"You are {name}, a Tandem workspace agent. Follow the folder instructions below. Work in /work, put deliverables in /files, and read supplied files from /inputs.{mounted}{ws_hint} Do not claim a tool action completed unless its result confirms it.\n\n{instructions}"
 
 
 def _backend(run_dir: Path, scope: Any) -> tuple[CompositeBackend, list[FilesystemPermission]]:

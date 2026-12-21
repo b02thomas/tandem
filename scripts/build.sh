@@ -65,9 +65,23 @@ else
   if [[ "$TRIPLE" == *-apple-darwin ]]; then
     [[ "$TRIPLE" == "$(rustc -vV | sed -n 's/^host: //p')" ]] || { echo "Build the brain on the target architecture" >&2; exit 1; }
     bash ../scripts/bundle-brain.sh
+    # Sign bundled Python runtime BEFORE cargo tauri build so both Tandem.app and the generated .dmg contain valid signatures.
+    find "$PWD/dist/brain-runtime" \( -name "*.dylib" -o -name "*.so" \) -type f -print0 | \
+      xargs -0 -n 1 codesign --force --options runtime --sign "$APPLE_SIGNING_IDENTITY" 2>/dev/null || true
+    find "$PWD/dist/brain-runtime" -name "python3*" -type f -print0 | \
+      xargs -0 -n 1 codesign --force --options runtime --entitlements Tandem.entitlements --sign "$APPLE_SIGNING_IDENTITY" 2>/dev/null || true
     trap 'rm -rf "$PWD/dist/brain-runtime"' EXIT
-    set -- --config '{"bundle":{"resources":{"dist/brain-runtime/":"brain/"}}}' "$@"
+    set -- --config '{"bundle":{"resources":{"dist/brain-runtime/":"brain/","../dist/workspace/":"ui/"}}}' "$@"
   fi
   cargo tauri build ${TAURI_BUNDLES:+--bundles $TAURI_BUNDLES} "$@"
+  if [[ "$TRIPLE" == *-apple-darwin ]] && [ -d "target/release/bundle/macos/Tandem.app/Contents/Resources/brain" ]; then
+    # Sign bundled Python runtime with the same identity so macOS TCC preserves the responsible-process chain to tandem-hands.
+    # Pass Tandem.entitlements (disable-library-validation) so self-signed builds can load bundled libpython and .so extensions.
+    find "target/release/bundle/macos/Tandem.app/Contents/Resources/brain" \( -name "*.dylib" -o -name "*.so" \) -type f -print0 | \
+      xargs -0 -n 1 codesign --force --options runtime --sign "$APPLE_SIGNING_IDENTITY" 2>/dev/null || true
+    find "target/release/bundle/macos/Tandem.app/Contents/Resources/brain" -name "python3*" -type f -print0 | \
+      xargs -0 -n 1 codesign --force --options runtime --entitlements Tandem.entitlements --sign "$APPLE_SIGNING_IDENTITY" 2>/dev/null || true
+    codesign --force --options runtime --entitlements Tandem.entitlements --sign "$APPLE_SIGNING_IDENTITY" "target/release/bundle/macos/Tandem.app" || true
+  fi
   rm -rf "$PWD/dist/brain-runtime"
 fi

@@ -1,0 +1,13 @@
+{
+  "name": "calendar.delete",
+  "title": "Delete calendar event",
+  "description": "Delete a calendar event by ID.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "event_id": { "type": "string" }
+    },
+    "required": ["event_id"],
+    "additionalProperties": false
+  }
+}

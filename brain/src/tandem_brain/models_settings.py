@@ -43,7 +43,7 @@ class ModelSettings:
         self._write(values)
         return values
 
-    def resolve(self, available: Iterable[str], *, has_gemini: bool = False) -> tuple[dict[str, str], list[str]]:
+    def resolve(self, available: Iterable[str], *, has_gemini: bool | None = None) -> tuple[dict[str, str], list[str]]:
         choices = list(available)
         saved = self.roles()
         default = choices[0] if choices else ""
@@ -64,7 +64,7 @@ class ModelSettings:
 
         # Resolve voice role (gemini-live or parakeet+chat).
         voice_saved = saved.get("voice")
-        if voice_saved == "gemini-live" and not has_gemini and choices:
+        if voice_saved == "gemini-live" and has_gemini is False and choices:
             values["voice"] = "parakeet+chat"
             notices.append("voice now uses parakeet+chat because gemini-live requires a Gemini key")
         elif voice_saved in VOICE_MODES:
@@ -86,7 +86,11 @@ class ModelSettings:
                 values[role] = model
 
         if notices:
-            self._write(values)
+            # A chat catalog cannot establish whether a dedicated Live key exists.
+            persisted = values.copy()
+            if has_gemini is None and not voice_saved:
+                persisted.pop("voice")
+            self._write(persisted)
         return values, notices
 
     def resolve_role(self, role: str, available: Iterable[str] | None = None) -> tuple[str | None, str | None]:

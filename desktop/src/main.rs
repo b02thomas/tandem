@@ -7,6 +7,7 @@
 mod fullscreen;
 #[cfg(target_os = "linux")]
 mod linux;
+mod browser;
 mod supervisor;
 #[cfg(target_os = "macos")]
 mod snapshot;
@@ -2013,7 +2014,7 @@ fn main() {
         .manage(HighlightChord(Mutex::new(vec!["control".into(), "command".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_onboarding_open, set_workspace_hotkey, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide])
+        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_onboarding_open, set_workspace_hotkey, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide, browser::browser_navigate, browser::browser_show, browser::browser_bounds, browser::browser_hide_all, browser::browser_close, browser::browser_action, browser::browser_dom])
         .on_menu_event(|app, e| match e.id.as_ref() {
             "quit" => app.exit(0),
             "restart" => spawn_sidecar(app),

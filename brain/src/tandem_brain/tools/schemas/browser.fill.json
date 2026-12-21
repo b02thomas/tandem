@@ -1,0 +1,13 @@
+{
+  "name": "browser.fill",
+  "description": "Fill an input field inside Tandem's integrated Stage Browser by label, placeholder, or CSS selector (never fills password fields).",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "field": { "type": "string", "description": "Field label, placeholder, or CSS selector." },
+      "value": { "type": "string", "description": "Text value to enter." }
+    },
+    "required": ["field", "value"],
+    "additionalProperties": false
+  }
+}

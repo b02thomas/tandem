@@ -55,6 +55,16 @@ export function modelsHandlers({ emit, fail }) {
   const signedIn = (s, how) => { s.on = true; s.who = ACCOUNT; pending = null; emit('auth', { provider: s.k, phase: 'done', text: how }); };
   const stop = () => { clearTimeout(timer); browser?.close(); browser = null; };
   return {
+    'settings.assistant': ({ action, name }) => {
+      if (action === 'wake') st.wake = name;
+      else st.replies = action === 'tts' ? 'voice' : 'text';
+      return { wake: st.wake || 'off', replies: st.replies || 'text' };
+    },
+    'harness.claude_profile': ({ system }) => {
+      const row = st.clis.find(c => c.logo === 'claude-code');
+      if (row) row.systemProfile = system;
+      return { ok: true };
+    },
     'auth.state': () => ({ subs: st.subs }),
     'auth.login': ({ provider }) => {
       const s = find(st.subs, provider, 'provider');

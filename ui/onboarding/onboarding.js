@@ -495,3 +495,5 @@ if (saved.step > 2) await loadIntegrationState().catch(e => showError(e.message)
 setApp('Tandem'); S.step = Math.min(STEPS.length - 1, +(q.get('step') ?? saved.step ?? 0)); S.seen = Math.max(S.step, saved.seen || 0); render(1);
 native('set_onboarding_open', { open: true }).catch(() => {});
 window.addEventListener('resize', () => placePills(false));
+
+window.dispatchEvent(new Event('tandem-ready'));

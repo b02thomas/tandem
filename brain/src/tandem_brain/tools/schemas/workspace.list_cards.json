@@ -1,0 +1,20 @@
+{
+  "name": "workspace.list_cards",
+  "title": "List prepared approval cards",
+  "description": "List Approval-Cards in Prepared for you (open, done, dismissed, snoozed, or all).",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "status": {
+        "type": "string",
+        "description": "Filter by status: open, done, dismissed, snoozed, or all. Defaults to open."
+      },
+      "limit": {
+        "type": "integer",
+        "description": "Maximum number of cards to return (1-100, default 25)."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="de" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>Tandem · Remote</title>
+<style>
+  :root {
+    --sans: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    --mono: "Martian Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --bg:#000; --surface:#0A0A0A; --card:#111; --card2:#161616; --hover:#1A1A1A;
+    --text:#EDEDED; --sub:#A1A1A1; --muted:#71717A;
+    --line:rgba(255,255,255,.10); --line2:rgba(255,255,255,.17);
+    --cta-bg:#fff; --cta-fg:#000;
+    --accent:#0070F3; --accent-soft:rgba(0,112,243,.16);
+    --green:#10B981; --amber:#F59E0B; --red:#EF4444;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; padding:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.5 var(--sans); overflow:hidden; }
+  button, input { font:inherit; color:inherit; }
+  .app { height:100dvh; display:flex; flex-direction:column; max-width:680px; margin:0 auto; background:var(--bg); }
+
+  .top {
+    height:52px; padding:0 14px; padding-top:env(safe-area-inset-top, 0px);
+    display:flex; align-items:center; gap:10px;
+    background:var(--surface); border-bottom:1px solid var(--line); flex:none;
+  }
+  .top b { font-size:14px; letter-spacing:-.015em; display:block; line-height:1.15; }
+  .top small { font-size:10.5px; color:var(--muted); display:block; }
+  .dot { width:7px; height:7px; border-radius:50%; background:var(--muted); display:inline-block; flex:none; }
+  .dot.g { background:var(--green); }
+  .dot.a { background:var(--amber); }
+  .sp { flex:1; min-width:0; }
+
+  .btn {
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    height:32px; padding:0 12px; border:0; border-radius:8px; cursor:pointer;
+    background:var(--card2); color:var(--text); box-shadow:0 0 0 1px var(--line2); font-size:12.5px; font-weight:500;
+  }
+  .btn.p { background:var(--cta-bg); color:var(--cta-fg); box-shadow:none; font-weight:600; }
+  .btn.xs { height:26px; padding:0 9px; font-size:11.5px; border-radius:7px; }
+  .btn:disabled { opacity:.5; cursor:default; }
+  .pill { display:inline-flex; align-items:center; gap:5px; height:21px; padding:0 8px; border-radius:99px; font-size:10.5px; background:var(--card2); color:var(--sub); box-shadow:0 0 0 1px var(--line); }
+  .pill.g { background:rgba(16,185,129,.14); color:var(--green); box-shadow:none; }
+
+  /* Login View */
+  .login-wrap { flex:1; display:flex; align-items:center; justify-content:center; padding:24px; }
+  .login-card { width:100%; max-width:380px; background:var(--surface); border-radius:16px; padding:24px 20px; box-shadow:0 0 0 1px var(--line2); display:flex; flex-direction:column; gap:14px; }
+  .inp { width:100%; height:40px; border:0; border-radius:10px; background:var(--card); box-shadow:0 0 0 1px var(--line2); padding:0 12px; font-size:14px; outline:none; }
+  .inp:focus { box-shadow:0 0 0 1.5px var(--accent); }
+  .err { font-size:12px; color:#FCA5A5; background:rgba(239,68,68,.12); padding:8px 10px; border-radius:8px; display:none; }
+  .err.on { display:block; }
+
+  /* Main body */
+  .body { flex:1; overflow-y:auto; padding:16px 14px; display:flex; flex-direction:column; gap:12px; }
+  .msg-u { align-self:flex-end; background:var(--card2); box-shadow:0 0 0 1px var(--line2); border-radius:18px; padding:9px 14px; font-size:13.5px; max-width:86%; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .msg-a { align-self:flex-start; max-width:94%; font-size:13.5px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .msg-a small { display:block; color:var(--muted); font-size:11px; margin-bottom:3px; }
+  .card { background:var(--card); border-radius:13px; padding:14px; box-shadow:0 0 0 1px var(--line); }
+
+  /* Composer */
+  .comp { padding:8px 12px calc(10px + env(safe-area-inset-bottom, 0px)); background:var(--surface); border-top:1px solid var(--line); flex:none; }
+  .comp-in { display:flex; align-items:center; gap:8px; padding:5px 6px; border-radius:24px; background:var(--card); box-shadow:0 0 0 1px var(--line2); }
+  .comp-in input { flex:1; min-width:0; border:0; background:none; outline:none; font-size:14px; padding:6px 4px; }
+  .orb-sm { width:34px; height:34px; border:0; padding:2px; border-radius:50%; background:#08080a; box-shadow:inset 0 0 0 1px var(--line); cursor:pointer; flex:none; display:grid; place-items:center; }
+  .orb-sm canvas { width:100%; height:100%; border-radius:50%; display:block; }
+
+  /* Bottom tabs */
+  .tabbar { display:grid; grid-template-columns:repeat(4,1fr); padding:6px 8px calc(10px + env(safe-area-inset-bottom, 0px)); background:var(--surface); border-top:1px solid var(--line); flex:none; }
+  .tabbar button { border:0; background:none; color:var(--muted); padding:6px 2px; border-radius:8px; font-size:11px; font-weight:500; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:2px; }
+  .tabbar button.on { color:var(--text); }
+
+  /* Zen Voice Overlay (static dot-sphere in idle; animates only when active) */
+  .voice { position:fixed; inset:0; z-index:40; display:none; flex-direction:column; background:radial-gradient(circle at 50% 42%, rgba(245,165,36,.12), transparent 56%), #000; padding:env(safe-area-inset-top, 12px) 20px calc(24px + env(safe-area-inset-bottom, 0px)); }
+  .voice.on { display:flex; }
+  .voice-head { display:flex; align-items:center; justify-content:space-between; height:44px; font-size:12.5px; color:var(--sub); }
+  .voice-mid { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px; text-align:center; }
+  .voice-orb { width:220px; height:220px; border:0; border-radius:50%; padding:14px; cursor:pointer; background:radial-gradient(circle, rgba(245,165,36,.07), #070709 72%); box-shadow:inset 0 0 0 1px rgba(255,255,255,.10), 0 0 60px rgba(245,165,36,.14); display:grid; place-items:center; }
+  .voice-orb canvas { width:100%; height:100%; border-radius:50%; display:block; }
+  .voice-orb.live { box-shadow:inset 0 0 0 1px rgba(245,165,36,.50), 0 0 80px rgba(245,165,36,.32); }
+  .v-lbl { font-size:13.5px; color:var(--sub); }
+  .v-lbl.live { color:#FBBF24; }
+  .v-dock { display:grid; grid-template-columns:50px 1fr 50px; gap:12px; align-items:center; max-width:360px; width:100%; margin:0 auto; }
+  .v-round { width:50px; height:50px; border-radius:50%; border:0; background:rgba(255,255,255,.07); box-shadow:0 0 0 1px var(--line2); display:grid; place-items:center; cursor:pointer; color:var(--text); }
+  .v-main { height:50px; border-radius:999px; border:0; background:var(--cta-bg); color:var(--cta-fg); font-weight:600; font-size:14px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+  .v-main.live { background:var(--amber); color:#090909; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <span class="dot" id="connDot"></span>
+    <div class="sp">
+      <b>Tandem</b>
+      <small id="hostSub">Verbinde…</small>
+    </div>
+    <a class="btn xs" href="/app/" id="fullAppLink" hidden style="text-decoration:none">Web-App</a>
+    <button class="btn xs" id="logoutBtn" hidden>Abmelden</button>
+  </header>
+
+  <main class="login-wrap" id="loginView">
+    <form class="login-card" id="loginForm">
+      <div style="text-align:center;margin-bottom:4px">
+        <canvas id="loginOrb" width="112" height="112" style="width:56px;height:56px;border-radius:50%"></canvas>
+        <h1 style="font-size:19px;margin:8px 0 4px;letter-spacing:-.025em">Tandem koppeln</h1>
+        <p style="margin:0;font-size:12.5px;color:var(--sub)">Gib deinen Gerätecode einmalig ein. Deine Sitzung bleibt als sicheres Cookie gespeichert.</p>
+      </div>
+      <div class="err" id="loginErr"></div>
+      <input class="inp" id="codeInp" type="password" placeholder="Gerätecode (z. B. tdm-xxxx-xxxx)" autocomplete="off" required>
+      <input class="inp" id="labelInp" placeholder="Gerätename (z. B. iPhone)" value="iPhone · Safari">
+      <button class="btn p" type="submit" style="height:40px;border-radius:10px">Verbinden</button>
+    </form>
+  </main>
+
+  <main class="body" id="mainView" hidden></main>
+
+  <div class="comp" id="compBar" hidden>
+    <form class="comp-in" id="chatForm">
+      <button type="button" class="orb-sm" id="openVoiceOrb" title="Sprachmodus öffnen"><canvas id="compOrb" width="64" height="64"></canvas></button>
+      <input id="chatInp" placeholder="Ask Tandem…" autocomplete="off">
+      <button type="button" class="btn p xs" id="voiceQuickBtn" style="height:30px;border-radius:15px;padding:0 12px">Sprechen</button>
+      <button type="submit" class="btn p xs" id="sendBtn" style="height:30px;border-radius:15px;padding:0 12px" hidden>Send</button>
+    </form>
+  </div>
+
+  <nav class="tabbar" id="tabBar" hidden>
+    <button class="on" data-tab="chat">Chat</button>
+    <button data-tab="cards">Karten</button>
+    <button data-tab="jobs">Jobs</button>
+    <button data-tab="status">Host</button>
+  </nav>
+</div>
+
+<div class="voice" id="voiceOverlay" aria-label="Sprachmodus">
+  <div class="voice-head">
+    <span style="display:flex;align-items:center;gap:6px"><span class="dot g"></span><span id="voiceHost">Tandem Host</span></span>
+    <span class="pill">Tap-to-Talk</span>
+  </div>
+  <div class="voice-mid">
+    <button type="button" class="voice-orb" id="voiceOrbBtn" aria-label="Sprechen">
+      <canvas id="voiceOrb" width="440" height="440"></canvas>
+    </button>
+    <div class="v-lbl" id="voiceLabel">Tippen zum Sprechen</div>
+  </div>
+  <div class="v-dock">
+    <button type="button" class="v-round" id="ttsBtn" title="Vorlesen an/aus" aria-label="Vorlesen an oder aus">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>
+    </button>
+    <button type="button" class="v-main" id="voiceMainBtn">Sprechen</button>
+    <button type="button" class="v-round" id="voiceCloseBtn" title="Zurück zum Chat" aria-label="Zurück zum Chat">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let activeTab = 'chat';
+let hostName = 'Tandem Host';
+let orbState = 'idle'; // idle | listen | think | talk
+let ttsOn = true;
+let recognition = null;
+const messages = [{ who: 'ai', text: 'Verbunden über dein privates Tailnet. Tippe auf „Sprechen“ oder schreib direkt.' }];
+
+// 3D circular dot-sphere: static in idle, distinct kinematics for listen / think / talk
+const mkSphere = (n) => Array.from({ length: n }, (_, i) => {
+  const y = 1 - (2 * (i + 0.5)) / n, r = Math.sqrt(1 - y * y), a = i * Math.PI * (3 - Math.sqrt(5));
+  return [Math.cos(a) * r, y, Math.sin(a) * r];
+});
+const SPH_HI = mkSphere(420), SPH_SM = mkSphere(140);
+function mountOrb(cv, hero) {
+  const ctx = cv.getContext('2d'), sph = hero ? SPH_HI : SPH_SM;
+  let spin = 0.6, t = 0, last = performance.now(), drawnIdle = false;
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const st = hero ? orbState : 'idle';
+    if (st === 'idle' && drawnIdle) { requestAnimationFrame(frame); return; }
+    if (st !== 'idle') { t += dt; drawnIdle = false; } else { drawnIdle = true; }
+    const px = cv.width, cx = px / 2, cy = px / 2, rad = px * 0.40;
+    const syll = Math.max(0, Math.sin(t * 7.8) * 0.55 + Math.sin(t * 13.2 + 1) * 0.35 + Math.sin(t * 3.1) * 0.35);
+    const pause = Math.sin(t * 1.9) > -0.6 ? 1 : 0.14;
+    const amp = st === 'talk' ? Math.min(1, syll * pause * 1.15) : 0;
+    if (st === 'think') spin += 1.45 * dt;
+    else if (st === 'talk') spin += (0.35 + amp * 0.65) * dt;
+    else if (st === 'listen') spin += 0.38 * dt;
+    const cyw = Math.cos(spin), syw = Math.sin(spin), cp = Math.cos(-0.32), sp = Math.sin(-0.32);
+    const pts = [];
+    for (const p of sph) {
+      let X = p[0] * cyw + p[2] * syw, Z = -p[0] * syw + p[2] * cyw;
+      const Y = p[1] * cp - Z * sp; Z = p[1] * sp + Z * cp;
+      const phi = Math.atan2(Z, X);
+      let e = 0.25, rs = 1;
+      if (st === 'listen') { const f = 0.5 + 0.5 * Math.sin(t * 3.2 - Math.abs(Y) * 3.2); rs = 0.94 + 0.05 * f; e = 0.35 + 0.55 * f; }
+      else if (st === 'think') { const arc = Math.pow(Math.max(0, Math.cos(phi - t * 3.6)), 3) * Math.exp(-Y * Y * 5.5); rs = 1 + 0.055 * arc; e = 0.22 + 0.78 * arc; }
+      else if (st === 'talk') { const rp = 0.5 + 0.5 * Math.sin(Y * 6.5 - t * 10.5 + phi * 2); const fm = 0.5 + 0.5 * Math.cos(phi * 3 + t * 6.2); rs = 1 + amp * (0.06 + 0.16 * rp * fm); e = 0.25 + amp * (0.45 + 0.55 * rp); }
+      else { e = 0.22 + 0.28 * Math.max(0, -X * 0.35 - Y * 0.45 + Z * 0.72 + 0.25); }
+      pts.push([cx + X * rad * rs, cy + Y * rad * rs, Z, e]);
+    }
+    pts.sort((a, b) => a[2] - b[2]);
+    ctx.clearRect(0, 0, px, px);
+    if (st === 'talk' && hero && amp > 0.08) {
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad * (0.65 + amp * 0.45));
+      g.addColorStop(0, `rgba(255,210,110,${(0.24 * amp).toFixed(2)})`);
+      g.addColorStop(1, 'rgba(245,158,11,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, rad * 1.15, 0, Math.PI * 2); ctx.fill();
+    }
+    const base = hero ? px / 132 : px / 44;
+    for (const [x, y, z, e] of pts) {
+      const d = (z + 1) * 0.5;
+      const r = base * (0.42 + 0.92 * d) * (0.85 + 0.35 * e) * (st === 'talk' ? 1 + amp * 0.35 * e : 1);
+      const a = z < -0.15 ? 0.10 + 0.14 * d : Math.min(1, 0.32 + 0.68 * d * (0.55 + 0.6 * e));
+      ctx.fillStyle = z < -0.15 ? `rgba(145,86,18,${a.toFixed(2)})` : e > 0.72 && d > 0.48 ? `rgba(255,244,210,${a.toFixed(2)})` : e > 0.5 && d > 0.38 ? `rgba(255,204,96,${a.toFixed(2)})` : `rgba(245,158,11,${a.toFixed(2)})`;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+mountOrb($('#loginOrb'), false);
+mountOrb($('#compOrb'), false);
+mountOrb($('#voiceOrb'), true);
+
+function setOrbState(st, label) {
+  orbState = st;
+  const active = st !== 'idle';
+  $('#voiceOrbBtn').classList.toggle('live', active);
+  $('#voiceLabel').classList.toggle('live', active);
+  $('#voiceLabel').textContent = label || (st === 'listen' ? 'Hört zu …' : st === 'think' ? 'Tandem denkt …' : st === 'talk' ? 'Spricht …' : 'Tippen zum Sprechen');
+  $('#voiceMainBtn').classList.toggle('live', st === 'listen');
+  $('#voiceMainBtn').textContent = st === 'listen' ? 'Stoppen' : 'Sprechen';
+}
+
+function showApp(info) {
+  hostName = info.host || 'Tandem Host';
+  $('#connDot').className = 'dot g';
+  $('#hostSub').textContent = `${hostName} · Online`;
+  $('#voiceHost').textContent = hostName;
+  $('#loginView').hidden = true;
+  $('#mainView').hidden = false;
+  $('#tabBar').hidden = false;
+  $('#compBar').hidden = activeTab !== 'chat';
+  $('#logoutBtn').hidden = false;
+  $('#fullAppLink').hidden = false;
+  renderTab();
+}
+
+function showLogin() {
+  $('#connDot').className = 'dot';
+  $('#hostSub').textContent = 'Anmeldung erforderlich';
+  $('#loginView').hidden = false;
+  $('#mainView').hidden = true;
+  $('#tabBar').hidden = true;
+  $('#compBar').hidden = true;
+  $('#logoutBtn').hidden = true;
+  $('#fullAppLink').hidden = true;
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...opts });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) { showLogin(); throw Error(data.error || 'Login required'); }
+  if (!res.ok) throw Error(data.error || 'Fehler');
+  return data;
+}
+
+async function renderTab() {
+  const main = $('#mainView');
+  $('#compBar').hidden = activeTab !== 'chat';
+  document.querySelectorAll('#tabBar button').forEach((b) => b.classList.toggle('on', b.dataset.tab === activeTab));
+  if (activeTab === 'chat') {
+    main.innerHTML = messages.map((m) => m.who === 'me'
+      ? `<div class="msg-u">${esc(m.text)}</div>`
+      : `<div class="msg-a"><small>Tandem</small>${esc(m.text)}</div>`).join('');
+    main.scrollTop = main.scrollHeight;
+  } else if (activeTab === 'cards') {
+    main.innerHTML = '<div class="card">Lade Karten…</div>';
+    try {
+      const data = await api('/cards');
+      const cards = data.cards || data || [];
+      main.innerHTML = cards.length ? cards.map((c) => `<div class="card"><b style="display:block;margin-bottom:4px">${esc(c.title || c.id)}</b><div style="font-size:12.5px;color:var(--sub)">${esc(c.why || c.kind || '')}</div></div>`).join('') : '<div class="card" style="color:var(--sub)">Keine offenen Karten.</div>';
+    } catch (e) { main.innerHTML = `<div class="card">${esc(e.message)}</div>`; }
+  } else if (activeTab === 'jobs') {
+    main.innerHTML = '<div class="card">Lade Jobs…</div>';
+    try {
+      const data = await api('/jobs');
+      const jobs = data.jobs || data || [];
+      main.innerHTML = jobs.length ? jobs.map((j) => `<div class="card"><b style="display:block">${esc(j.name || j.id)}</b><div style="font-size:12px;color:var(--sub)">${esc(j.status || '')}</div></div>`).join('') : '<div class="card" style="color:var(--sub)">Keine laufenden Jobs.</div>';
+    } catch (e) { main.innerHTML = `<div class="card">${esc(e.message)}</div>`; }
+  } else {
+    try {
+      const s = await api('/status');
+      main.innerHTML = `<div class="card"><b style="display:block;margin-bottom:4px">${esc(hostName)}</b><div style="font-size:12.5px;color:var(--sub)">Uptime: ${s.uptime} s · ${s.busy ? 'Beschäftigt' : 'Bereit'}</div></div>`;
+    } catch (e) { main.innerHTML = `<div class="card">${esc(e.message)}</div>`; }
+  }
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function sendPrompt(text, fromVoice = false) {
+  const clean = text.trim();
+  if (!clean) return;
+  messages.push({ who: 'me', text: clean });
+  if (fromVoice) setOrbState('think', 'Tandem denkt …');
+  renderTab();
+  try {
+    const key = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
+    const r = await api('/talk', { method: 'POST', headers: { 'Idempotency-Key': key }, body: clean });
+    const reply = r.text || 'Erledigt.';
+    messages.push({ who: 'ai', text: reply });
+    renderTab();
+    if (fromVoice && ttsOn && window.speechSynthesis) {
+      // Half-duplex gate: stop any mic capture before TTS speaks so Tandem never hears itself.
+      if (recognition) { try { recognition.abort(); } catch {} recognition = null; }
+      setOrbState('talk', 'Spricht …');
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(reply);
+      u.lang = 'de-DE';
+      u.onend = () => setOrbState('idle');
+      u.onerror = () => setOrbState('idle');
+      window.speechSynthesis.speak(u);
+    } else if (fromVoice) {
+      setOrbState('idle');
+    }
+  } catch (e) {
+    messages.push({ who: 'ai', text: e.message });
+    if (fromVoice) setOrbState('idle', e.message);
+    renderTab();
+  }
+}
+
+function toggleVoiceCapture() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { setOrbState('idle', 'Spracherkennung in diesem Browser nicht verfügbar'); return; }
+  if (orbState === 'listen' && recognition) { try { recognition.stop(); } catch {} return; }
+  // Half-duplex: cancel any ongoing speech before opening the mic.
+  if (window.speechSynthesis) window.speechSynthesis.cancel();
+  const rec = new SR();
+  rec.lang = 'de-DE';
+  rec.interimResults = false;
+  recognition = rec;
+  setOrbState('listen', 'Hört zu …');
+  rec.onresult = (e) => {
+    recognition = null;
+    const t = e.results?.[0]?.[0]?.transcript || '';
+    if (t.trim()) sendPrompt(t, true);
+    else setOrbState('idle');
+  };
+  rec.onerror = () => { recognition = null; setOrbState('idle', 'Mikrofon nicht verfügbar'); };
+  rec.onend = () => { if (orbState === 'listen') { recognition = null; setOrbState('idle'); } };
+  rec.start();
+}
+
+$('#loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  $('#loginErr').classList.remove('on');
+  try {
+    const res = await fetch('/auth/pair', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: $('#codeInp').value.trim(), label: $('#labelInp').value.trim() || 'Browser' }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Error(data.error || 'Anmeldung fehlgeschlagen');
+    $('#codeInp').value = '';
+    showApp(data);
+  } catch (err) {
+    $('#loginErr').textContent = err.message;
+    $('#loginErr').classList.add('on');
+  }
+};
+
+$('#logoutBtn').onclick = async () => {
+  await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+  showLogin();
+};
+
+$('#chatInp').oninput = () => {
+  const hasText = !!$('#chatInp').value.trim();
+  $('#sendBtn').hidden = !hasText;
+  $('#voiceQuickBtn').hidden = hasText;
+};
+
+$('#chatForm').onsubmit = (e) => {
+  e.preventDefault();
+  const v = $('#chatInp').value;
+  $('#chatInp').value = '';
+  $('#sendBtn').hidden = true;
+  $('#voiceQuickBtn').hidden = false;
+  sendPrompt(v, false);
+};
+
+// Always open Voice Overlay in calm IDLE state (never auto-listens or auto-speaks)
+const openVoice = () => { setOrbState('idle'); $('#voiceOverlay').classList.add('on'); };
+$('#openVoiceOrb').onclick = openVoice;
+$('#voiceQuickBtn').onclick = openVoice;
+$('#voiceOrbBtn').onclick = toggleVoiceCapture;
+$('#voiceMainBtn').onclick = toggleVoiceCapture;
+$('#voiceCloseBtn').onclick = () => {
+  if (recognition) { try { recognition.abort(); } catch {} recognition = null; }
+  if (window.speechSynthesis) window.speechSynthesis.cancel();
+  setOrbState('idle');
+  $('#voiceOverlay').classList.remove('on');
+};
+$('#ttsBtn').onclick = () => { ttsOn = !ttsOn; $('#ttsBtn').style.opacity = ttsOn ? '1' : '0.45'; };
+
+document.querySelectorAll('#tabBar button').forEach((b) => {
+  b.onclick = () => { activeTab = b.dataset.tab; renderTab(); };
+});
+
+api('/auth/me').then(showApp).catch(showLogin);
+</script>
+</body>
+</html>

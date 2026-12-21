@@ -35,6 +35,7 @@ try {
       return;
     }
     const replies = {
+      '/voice/mode': { voiceMode: 'classic' },
       '/composio/execute': { messages: [{ messageId: 'm1', threadId: 't1', subject: 'Proof agenda', sender: 'Pat', snippet: 'Monday meeting', labelIds: ['UNREAD'] }] },
       '/auth/state': { subs: [] }, '/keys/list': [], '/models/local': [],
       '/v1/models': { data: [{ id: 'proof:local' }] },
@@ -73,6 +74,33 @@ try {
     } } };
   }, { port, token });
   const url = 'http://127.0.0.1:' + server.address().port + '/?page=';
+  if (bundled) {
+    await page.goto(url + 'apps');
+    const gmail = page.locator('[data-provider=gmail] [data-act="provider-open"]');
+    await gmail.click();
+    const install = page.getByRole('button', {name:'Install',exact:true});
+    await expect(install).toHaveCount(3);
+    await install.first().click();
+    await page.locator('[data-act="dlg-ok"]').click();
+    const remove = page.getByRole('button', {name:'Uninstall',exact:true});
+    await expect(remove).toBeVisible();
+    assert.match(await readFile(join(home, 'Skills/gmail-inbox-triage/SKILL.md'),'utf8'), /Inbox triage/);
+    await page.reload();
+    await gmail.click();
+    await expect(remove).toBeVisible();
+    await page.locator('[data-tab="Tools"]').click();
+    await expect(page.locator('.providers code')).toHaveCount(15);
+    await page.locator('[data-tab="Skills"]').click();
+    await remove.click();
+    await page.locator('[data-act="dlg-ok"]').click();
+    await expect(install).toHaveCount(3);
+    await assert.rejects(readFile(join(home, 'Skills/gmail-inbox-triage/SKILL.md')), {code:'ENOENT'});
+    await page.goto(url+'chat');
+    await expect(page.locator('.chat-h')).toBeVisible();
+    assert.doesNotMatch(await page.locator('.chat-h').innerText(),/deep ?agents/i);
+    await expect(page.locator('#page-h [data-act="open-browser"]')).toBeVisible();
+    console.log('PASS real skill install, reload, 15 tools, removal, main chat header');
+  }
   await page.goto(url + 'settings');
   await page.click('[data-act="set-tab"][data-v="models"]');
   await expect(page.locator('.mcard').nth(1)).toContainText('Hermes', { timeout: 12000 });

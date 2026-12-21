@@ -15,7 +15,7 @@ export function updatesHandlers({ table, insert, changed, fail }) {
     'updates.act': ({ id }) => {
       const n = row(id), action = n.action;
       if (!action) fail('bad_args', 'This update has no follow-up');
-      if (action.kind === 'go') return { go: action.go || n.go || 'updates' };
+      if (action.kind === 'go') return action.agent ? { go: action.go || n.go || 'updates', agent: action.agent } : { go: action.go || n.go || 'updates' };
       const card = updateCardId(n.id);
       if (table('card').some((c) => c.id === card)) return { card, created: false };
       insert('card', { ...(action.payload || {}), id: card, kind: action.card_kind || 'action', app: 'tandem', status: 'open', agent: action.payload?.agent || 'main', goal: 'From an update', cta: action.payload?.cta || 'Review', why: action.payload?.why || '' }, 'agent');

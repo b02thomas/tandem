@@ -30,8 +30,10 @@ export function brainClient({ port, token }) {
     voiceContext: (page = '') => get(page ? `/voice/context?page=${encodeURIComponent(page)}` : '/voice/context'),
     /** Execute a Tandem brain tool (or tandem.delegate) from Gemini Live (CONTRACTS §12). */
     voiceTool: (name, args = {}, timeoutMs = 120_000) => post('/voice/tool', { name, args }, timeoutMs),
-    /** Persist a completed voice turn into main chat + Memory/buffer.md (CONTRACTS §12). */
-    voiceTurn: ({ user = '', assistant = '', via = 'gemini-live' }) => post('/voice/turn', { user, assistant, via }),
+    /** Persist a completed voice turn into main chat (or collapsible live card when sessionId is set) + Memory/buffer.md. */
+    voiceTurn: ({ user = '', assistant = '', via = 'gemini-live', sessionId = '' }) => post('/voice/turn', { user, assistant, via, ...(sessionId ? { sessionId } : {}) }),
+    /** Finalize a collapsible live-session card on hang-up. */
+    voiceSessionEnd: ({ sessionId, summary = '', tasks = null, via = 'gemini-live' }) => post('/voice/session/end', { sessionId, ...(summary ? { summary } : {}), ...(tasks ? { tasks } : {}), via }),
     /** Run a spoken turn through main chat on Claude/ChatGPT/Ollama (parakeet+chat, CONTRACTS §12). */
     voiceChat: ({ agent = 'main', text, via = 'voice' }, timeoutMs = 120_000) => post('/voice/chat', { agent, text, via }, timeoutMs),
     /** Publish unified voice.state event (listening | thinking | executing | speaking | idle). */

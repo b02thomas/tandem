@@ -45,11 +45,15 @@ export function healthSection({ composioKey }) {
   </div>`;
 }
 
-const desktop = !!globalThis.__TAURI__;
+const isLive = () => !!J.isLive;
 async function connectComposio(kind, alias = '') {
   const link = await request('wearables.connect', { kind, alias });
-  if (link?.redirect_url && desktop && globalThis.__TAURI__?.core?.invoke) {
-    await globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'open_link', url: link.redirect_url } }).catch(() => {});
+  if (link?.redirect_url && isLive()) {
+    if (globalThis.__TAURI__?.core?.invoke) {
+      await globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'open_link', url: link.redirect_url } }).catch(() => {});
+    } else {
+      window.open(link.redirect_url, '_blank', 'noopener,noreferrer');
+    }
   }
   J.toast({ title: `Finish signing in to ${J.APPS[APP_OF[kind]].name}`, body: link?.already_connected ? 'This account is already connected.' : 'Your browser opened. The source appears here once you signed in.' });
   await refresh('wearable_source');

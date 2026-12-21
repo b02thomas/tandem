@@ -34,7 +34,9 @@ const refresh = async () => { // refreshAuthNow's sign-in check, sidekick.mjs
   oauthOn.anthropic = await auth.hasClaudeCodeLogin();
   oauthOn.openai = await auth.hasCredentials(dualAuthProvider('openai')?.oauthKey ?? 'openai');
 };
-assert.match(side, /Promise\.all\(\[auth\.hasClaudeCodeLogin\(\), claudeCodeAuthStatus\(\)\]\)/, 'reads Claude account details without changing the saved sign-in marker');
+assert.match(side, /claudeCodeAuthStatus\(claudeLoginOptions\(\)\)/, 'checks the same binary as sign-in');
+assert.match(side, /signOutOfClaudeCode\(auth, claudeLoginOptions\(\)\)/, 'signs out the same Tandem profile');
+assert.match(side, /auth\.hasClaudeCodeLogin\(\)/, 'also reads the saved sign-in marker');
 const claudeOpts = (signal) => ({ signal, binary: process.execPath, binaryArgs: [fakeClaude], home: path.join(tmp, 'cc'), browserWaitMs: 2_000 });
 const callbacks = (log) => ({ onOpenUrl: (u) => log.push(['open', u]), onStatus: (m) => log.push(['status', m]), onPromptCode: async () => { log.push(['code']); return ''; } });
 

@@ -5,7 +5,7 @@
 // with {code: 'disconnected'} and never re-sent.
 const tauriInfo = () => globalThis.__TAURI__.core.invoke('bridge_info');
 
-export function wsAdapter({ info = tauriInfo, WebSocket = globalThis.WebSocket, backoff = [500, 1000, 2000, 5000, 10000] } = {}) {
+export function wsAdapter({ info = tauriInfo, url = null, authMode = 'token', WebSocket = globalThis.WebSocket, backoff = [500, 1000, 2000, 5000, 10000] } = {}) {
   const listeners = new Map(), pending = new Map();
   let sock = null, nextId = 1, tries = 0, stopped = false, timer = null, opened = 0, hello = null, ready;
   const commands = new Set();
@@ -40,12 +40,17 @@ export function wsAdapter({ info = tauriInfo, WebSocket = globalThis.WebSocket, 
 
   async function connect() {
     if (stopped) return;
-    let port, token;
-    try { ({ port, token } = await info()); } catch (e) { console.error('bridge: no bridge_info', e); return dropped(); }
-    const s = new WebSocket(`ws://127.0.0.1:${port}/bridge`);
+    let targetUrl = url;
+    let token = null;
+    if (!targetUrl) {
+      let port;
+      try { ({ port, token } = await info()); } catch (e) { console.error('bridge: no bridge_info', e); return dropped(); }
+      targetUrl = `ws://127.0.0.1:${port}/bridge`;
+    }
+    const s = new WebSocket(targetUrl);
     sock = s;
     s.onopen = async () => {
-      s.send(JSON.stringify({ token }));
+      if (authMode !== 'cookie' && token) s.send(JSON.stringify({ token }));
       try {
         const h = await send('hello', {});
         hello = h; tries = 0;

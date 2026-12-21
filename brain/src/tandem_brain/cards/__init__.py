@@ -210,6 +210,8 @@ class Cards:
             self.store.apply({"entity": "card", "op": "delete", "id": card_id}, by="agent")
 
     async def _finish_send(self, card_id: str, pending_token: str) -> None:
+        from tandem_brain.action_journal import ActionJournal
+
         with self._lock:
             try:
                 card, path = self._required(card_id)
@@ -218,11 +220,27 @@ class Cards:
             if card.get("status") != "pending" or card.get("pending_token") != pending_token or card_id in self._processing:
                 return
             self._processing.add(card_id)
+        journal = ActionJournal(self.root)
+        jkey = f"card:{card_id}"
+        gate = journal.begin(
+            jkey,
+            tool=str(card.get("tool") or card.get("kind") or "card"),
+            target=str(card.get("thread") or card.get("title") or card_id),
+            run_id=str(card.get("run") or ""),
+        )
         try:
-            outcome = self.resume_run(card)
-            if inspect.isawaitable(outcome):
-                outcome = await outcome
+            if gate["decision"] == "skip":
+                outcome = {"status": "already_completed", "prior": gate["entry"].get("result")}
+            elif gate["decision"] == "blocked":
+                raise CommandError("uncertain_action", gate["reason"])
+            else:
+                outcome = self.resume_run(card)
+                if inspect.isawaitable(outcome):
+                    outcome = await outcome
+                journal.complete(jkey, _outcome_text(outcome))
         except Exception as error:
+            if gate.get("decision") == "proceed":
+                journal.fail(jkey, str(error))
             with self._lock:
                 card, path = self._required(card_id)
                 if card.get("status") == "pending" and card.get("pending_token") == pending_token:
@@ -251,6 +269,50 @@ class Cards:
             path.unlink(missing_ok=True)
             self._index(archive)
             self._processing.discard(card_id)
+
+    def recover_pending(self) -> list[dict[str, Any]]:
+        """Recover cards left in `pending` status after a crash/restart during the 5s undo window (P4.02)."""
+        from tandem_brain.action_journal import ActionJournal
+
+        journal = ActionJournal(self.root)
+        recovered: list[dict[str, Any]] = []
+        with self._lock:
+            for path in list(self._files()):
+                if "done" in path.relative_to(self.folder).parts:
+                    continue
+                try:
+                    card, body = self._read(path)
+                except Exception:
+                    continue
+                if card.get("status") != "pending":
+                    continue
+                card_id = str(card.get("id") or path.stem)
+                prior = journal.get(f"card:{card_id}")
+                card.pop("pending_token", None)
+                card.pop("pending_until", None)
+                if prior and prior.get("status") == "succeeded":
+                    card["status"] = "done"
+                    new_body = body.rstrip() + "\n\n## Outcome\nRecovered after restart: already completed.\n"
+                    archive = self.folder / "done" / str(card.get("created", self._now().isoformat()))[:7] / path.name
+                    archive.parent.mkdir(parents=True, exist_ok=True)
+                    card["file"] = str(archive.relative_to(self.root))
+                    self._write(archive, card, new_body)
+                    path.unlink(missing_ok=True)
+                    self._index(archive)
+                    recovered.append({"cardId": card_id, "outcome": "archived_done"})
+                elif prior and prior.get("status") == "started":
+                    card["status"] = "open"
+                    card["blocked_reason"] = "Send was in flight during restart; verify before retrying."
+                    new_body = body.rstrip() + "\n\n## Outcome\nInterrupted by restart while sending; verify external state before retrying.\n"
+                    self._write(path, card, new_body)
+                    self._index(path)
+                    recovered.append({"cardId": card_id, "outcome": "blocked_open"})
+                else:
+                    card["status"] = "open"
+                    self._write(path, card, body)
+                    self._index(path)
+                    recovered.append({"cardId": card_id, "outcome": "reopened"})
+        return recovered
 
     def _now(self) -> datetime:
         now = self.clock.now()

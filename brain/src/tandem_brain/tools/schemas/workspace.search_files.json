@@ -1,0 +1,13 @@
+{
+  "name": "workspace.search_files",
+  "description": "Search full text across project folders (Markdown, text, code, PDF, DOCX, XLSX, PPTX) and return matching file paths and snippets.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "query": { "type": "string", "description": "Search query" },
+      "project": { "type": "string", "description": "Optional project ID or name to restrict the search" },
+      "limit": { "type": "integer", "description": "Maximum number of matching files (default 20)" }
+    },
+    "required": ["query"]
+  }
+}

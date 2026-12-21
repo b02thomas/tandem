@@ -4,7 +4,7 @@ import { watchErrors } from './helpers.mjs';
 test('open @mentions update when workspace agents are added or removed', async ({ page }) => {
   const errs = watchErrors(page);
   await page.goto('/?page=chat');
-  await expect(page.locator('#page-h')).toContainText('Main agent');
+  await expect(page.locator('#page-h h1')).toHaveText('Tandem');
   const input = page.locator('#ask-in');
   const suggestions = page.locator('#mention');
   await input.fill('@');

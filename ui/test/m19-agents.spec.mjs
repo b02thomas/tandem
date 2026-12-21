@@ -47,7 +47,10 @@ test('spawn a Claude Code agent for Verein: dialog, sidebar row, scope chips, St
   await expect(chips.locator('[data-chip="harness"]')).toContainText('Claude Code');
   await expect(chips.locator('[data-chip="model"]')).toHaveText('claude-sonnet-4-6');
   await expect(chips.locator('[data-chip="folder"]')).toContainText('Verein/');
-  await expect(chips.locator('[data-chip="network"]')).toContainText('no network');
+  await page.locator('#page-h [data-act="chat-access"]').click();
+  await expect(page.locator('.chat-access [data-chip="network"]')).toHaveText('Gesperrt');
+  await expect(page.locator('.chat-access [data-chip="terminal"]')).toHaveText('Gesperrt');
+  await page.locator('.chat-access button').click();
 
   // A run shows the running dot and Stop; Stop cancels it (runs.cancel) and no reply arrives.
   await page.locator('#ask-in').fill('Was steht in der Satzung zum Beitrag?');
@@ -114,8 +117,9 @@ test('a project file becomes the context of a new project agent', async ({ page 
 
   // Now that Verein has a spawned agent, pinning another file goes through agents.set_context.
   await page.locator('#side [data-act="proj-nav"]').click();
-  await page.locator('[data-act="p-dir"][data-dir="research/"]').click();
-  await page.locator('[data-act="p-file"][data-file="research/vereinsfest-2027.md"]').click();
+  const researchFile = page.locator('[data-act="p-file"][data-file="research/vereinsfest-2027.md"]');
+  if (!(await researchFile.isVisible())) await page.locator('[data-act="p-dir"][data-dir="research/"]').click();
+  await researchFile.click();
   await page.locator('[data-act="p-ctx"]').click();
   await expect(page.locator('#dlg h2')).toHaveText('Use as agent context');
   await page.locator('#dlg [data-k="agent"]').selectOption('satzung-helper');

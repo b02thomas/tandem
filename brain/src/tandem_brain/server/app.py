@@ -85,10 +85,11 @@ def create_app(
     scheduler: Any = None,
     memory: Any = None,
     voice: Any = None,
+    approval_gate: Any = None,
 ) -> ASGIApp:
     """`events`, when given, is read for the app's lifetime; each event it yields goes to every signed-in socket."""
     run_tokens = run_tokens if run_tokens is not None else RunTokens()
-    mcp = create_mcp(run_tokens, tool_functions or ())
+    mcp = create_mcp(run_tokens, tool_functions or (), approval_gate=approval_gate)
     mcp_routes = mcp.streamable_http_app(streamable_http_path="/mcp").routes
     table: dict[str, Handler] = dict(commands or {})
     # The brain's agents module registers the v2 commands (§18); these are the fallback without it.
@@ -177,10 +178,29 @@ def create_app(
                 user=str(body.get("user") or ""),
                 assistant=str(body.get("assistant") or ""),
                 via=str(body.get("via") or "gemini-live"),
+                session_id=str(body.get("sessionId") or "").strip() or None,
             )
             return JSONResponse(result)
         except (ValueError, TypeError, CommandError) as error:
             return JSONResponse({"ok": False, "error": str(error) or "expected {user, assistant}"}, status_code=400)
+
+    async def voice_session_end(request: Request) -> JSONResponse:
+        if voice is None:
+            return JSONResponse({"error": "voice bridge unavailable"}, status_code=503)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError
+            tasks = body.get("tasks")
+            result = voice.end_session(
+                session_id=str(body.get("sessionId") or ""),
+                summary=str(body.get("summary") or "").strip() or None,
+                tasks=[str(t) for t in tasks] if isinstance(tasks, list) else None,
+                via=str(body.get("via") or "gemini-live"),
+            )
+            return JSONResponse(result)
+        except (ValueError, TypeError, CommandError) as error:
+            return JSONResponse({"ok": False, "error": str(error) or "expected {sessionId}"}, status_code=400)
 
     async def voice_chat(request: Request) -> JSONResponse:
         if voice is None:
@@ -267,6 +287,8 @@ def create_app(
         try:
             if harness:
                 await harness.open()
+                if hasattr(harness, "recover_interrupted"):
+                    await harness.recover_interrupted(getattr(voice, "store", None))
             if memory:
                 memory.import_legacy()
             if scheduler:
@@ -286,14 +308,37 @@ def create_app(
             if harness:
                 await harness.close()
 
+    async def jobs_list(_request: Request) -> JSONResponse:
+        store_ref = getattr(voice, "store", None)
+        if store_ref is not None:
+            runs = store_ref.read({"entity": "run"})
+        elif "store.read" in table:
+            runs = await _run(table["store.read"], {"entity": "run"})
+        else:
+            runs = []
+        return JSONResponse({"ok": True, "jobs": runs})
+
+    async def cards_list(_request: Request) -> JSONResponse:
+        store_ref = getattr(voice, "store", None)
+        if store_ref is not None:
+            cards_rows = store_ref.read({"entity": "card"})
+        elif "store.read" in table:
+            cards_rows = await _run(table["store.read"], {"entity": "card"})
+        else:
+            cards_rows = []
+        return JSONResponse({"ok": True, "cards": cards_rows})
+
     routes = [
         Route("/health", health),
+        Route("/jobs", jobs_list),
+        Route("/cards", cards_list),
         Route("/workspace/snapshot", workspace_snapshot),
         Route("/memory/note", memory_note, methods=["POST"]),
         Route("/memory/recall", memory_recall),
         Route("/voice/context", voice_context),
         Route("/voice/tool", voice_tool, methods=["POST"]),
         Route("/voice/turn", voice_turn, methods=["POST"]),
+        Route("/voice/session/end", voice_session_end, methods=["POST"]),
         Route("/voice/chat", voice_chat, methods=["POST"]),
         Route("/voice/state", voice_state_endpoint, methods=["POST"]),
         WebSocketRoute("/bridge", bridge),

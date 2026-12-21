@@ -7,7 +7,7 @@ test('Mission Control uses empty Store states without sample totals', async ({ p
   await expect(page.locator('#stage')).not.toBeEmpty();
   await page.evaluate(async () => {
     const { apply, read } = await import('/brain.js');
-    const entities = ['event', 'health', 'workout', 'fitness_goals', 'fitness_profile', 'meal_item', 'invoice', 'subscription', 'thread', 'card', 'run', 'automation_suggestion', 'recent_file'];
+    const entities = ['event', 'health', 'health_daily', 'workout', 'fitness_goals', 'fitness_profile', 'meal_item', 'invoice', 'subscription', 'thread', 'card', 'run', 'automation_suggestion', 'recent_file'];
     for (const entity of entities) for (const row of [...read(entity)]) await apply({ entity, op: 'delete', id: row.id });
     const { J } = await import('/core.js');
     J.go('home');

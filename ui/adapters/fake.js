@@ -101,6 +101,66 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       return { ...SETTINGS, ...saved };
     },
     'memory.note': () => ({ id: uid() }),
+    'workspace.health': () => ({ ok: true, brain: true, senses: true, modelsCount: 3, composioKey: true, gitAvailable: true, issues: [] }),
+    'screen.abort': () => ({ ok: true, aborted: true }),
+    'screen.reset': () => ({ ok: true, aborted: false, paused: false }),
+    'voice.catalog': () => ({
+      providers: [
+        { id: 'gemini', name: 'Gemini TTS & Live', count: 30, hasKey: true, local: false, voices: [{ id: 'Sulafat', name: 'Sulafat', style: 'Warm', lang: 'multi' }, { id: 'Charon', name: 'Charon', style: 'Informative', lang: 'multi' }, { id: 'Puck', name: 'Puck', style: 'Upbeat', lang: 'multi' }] },
+        { id: 'openai', name: 'OpenAI TTS (gpt-4o-mini-tts)', count: 11, hasKey: true, local: false, voices: [{ id: 'coral', name: 'Coral', style: 'Clear · Friendly', lang: 'multi' }, { id: 'sage', name: 'Sage', style: 'Calm · Thoughtful', lang: 'multi' }] },
+        { id: 'fish', name: 'Fish Audio', count: 4, hasKey: false, local: false, customId: true, voices: [{ id: 'e13fa398a7f445a68e1f4dbaa79272f1', name: 'JARVIS', style: 'Calm · Butler', lang: 'multi' }] },
+        { id: 'elevenlabs', name: 'ElevenLabs', count: 6, hasKey: false, local: false, customId: true, voices: [{ id: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel', style: 'Calm · Multilingual', lang: 'multi' }] },
+        { id: 'kokoro', name: 'Kokoro-82M (Lokal)', count: 7, hasKey: true, local: true, voices: [{ id: 'af_heart', name: 'Heart (Kokoro)', style: 'Local ONNX · Clearest', lang: 'en' }] },
+      ],
+      config: { ...fakeVoiceCfg },
+      beats: { de: ['Einen Moment.', 'Ich schau kurz nach.', 'Alles klar, Sekunde.', 'Bin dran.'], en: ['One sec.', 'Checking.', 'On it.'] },
+    }),
+    'voice.configure': (patch) => {
+      Object.assign(fakeVoiceCfg, patch || {});
+      return { ok: true, config: { ...fakeVoiceCfg } };
+    },
+    'voice.preview': ({ provider = 'macos', voice = 'Anna' }) => ({ ok: true, provider, voice, played: 'mock' }),
+    'workspace.tools': () => ({
+      count: 6,
+      tools: [
+        { name: 'workspace.list_projects', description: 'List all workspace projects.', reach: 'local', requiresApproval: false, category: 'Workspace & Projects' },
+        { name: 'workspace.list_cards', description: 'List prepared approval cards.', reach: 'local', requiresApproval: false, category: 'Workspace & Projects' },
+        { name: 'create_project', description: 'Create a project folder on disk and in the store.', reach: 'local', requiresApproval: false, category: 'Workspace & Projects' },
+        { name: 'agent.spawn', description: 'Create and optionally start a folder or worktree agent.', reach: 'local', requiresApproval: false, category: 'Agents & Multi-Agent' },
+        { name: 'mail_search', description: 'Search connected mailboxes.', reach: 'network', requiresApproval: false, category: 'Mail & Inbox' },
+        { name: 'mail_send', description: 'Send a new email after approval.', reach: 'network', requiresApproval: true, category: 'Mail & Inbox' },
+      ],
+    }),
+    'workspace.skill_list': () => ({
+      catalog: Object.fromEntries(['gmail','outlook'].map(app => [app + '-inbox-triage', { app, name: 'Inbox triage', description: 'Group unread messages by urgency and propose replies.' }])),
+      installed: saved.previewSkills || [], protected: [], read: ['mail_search'], write: ['mail_reply'],
+    }),
+    'workspace.skill_change': ({ id, install }) => {
+      const ids = new Set(saved.previewSkills || []);
+      if (install) ids.add(id); else ids.delete(id);
+      handlers['settings.set']({ values: { previewSkills: [...ids] } });
+      return handlers['workspace.skill_list']();
+    },
+    'workspace.read_asset': ({ project, path = '', base = '' }) => {
+      const norm = (p) => {
+        const parts = [];
+        for (const seg of String(p || '').replace(/^\/+/, '').split('/')) {
+          if (!seg || seg === '.') continue;
+          if (seg === '..') { if (!parts.length) fail('forbidden', 'Asset path must stay inside the project folder'); parts.pop(); }
+          else parts.push(seg);
+        }
+        return parts.join('/');
+      };
+      const baseDir = String(base || '').includes('/') ? String(base).slice(0, String(base).lastIndexOf('/')) : '';
+      const candidates = [...new Set([baseDir ? norm(`${baseDir}/${path}`) : '', norm(path)].filter(Boolean))];
+      const rows = table('project_file').filter((r) => r.project === project && r.k === 'img');
+      const hit = rows.find((r) => candidates.includes(r.path));
+      if (!hit) fail('not_found', `Asset not found: ${path}`);
+      const label = hit.path.split('/').pop();
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0b1528"/><stop offset="100%" stop-color="#172554"/></linearGradient></defs><rect width="800" height="420" fill="url(#g)"/><rect x="44" y="44" width="712" height="332" rx="18" fill="rgba(10,14,24,0.62)" stroke="rgba(148,163,184,0.28)"/><text x="80" y="130" fill="#93c5fd" font-family="ui-monospace,monospace" font-size="14">PROJECT ASSET</text><text x="80" y="182" fill="#f8fafc" font-family="-apple-system,sans-serif" font-size="30" font-weight="600">${label.replace(/[<>&]/g, '')}</text><text x="80" y="224" fill="#94a3b8" font-family="-apple-system,sans-serif" font-size="16">${hit.path.replace(/[<>&]/g, '')}</text></svg>`;
+      const b64 = typeof Buffer !== 'undefined' ? Buffer.from(svg, 'utf8').toString('base64') : btoa(unescape(encodeURIComponent(svg)));
+      return { mime: 'image/svg+xml', dataUrl: `data:image/svg+xml;base64,${b64}`, size: svg.length, sizeLabel: `${Math.max(1, Math.round(svg.length / 1024))} KB`, name: label, path: hit.path };
+    },
     'workspace.profile': () => {
       const merged = { ...SETTINGS, ...saved };
       const hasAlnum = (s) => /[\p{L}\p{N}]/u.test(String(s || ''));
@@ -212,15 +272,106 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       if (agent) { setStatus(agent, 'idle'); chatRuns.delete(runId); emit('run', { runId, agent, thread: agent, kind: 'result', data: { status: 'cancelled' } }); }
       return { runId, state: 'cancelled' };
     },
+    'runs.diff': ({ runId }) => ({ runId, hasWorktree: false, status: '', diff: '' }),
+    'runs.merge_worktree': ({ runId }) => ({ runId, merged: false, hasWorktree: false }),
+    'runs.discard_worktree': ({ runId }) => ({ runId, removed: false }),
+    'files.preview': ({ project, path }) => ({
+      ok: true, project, projectName: project, path,
+      kind: String(path || '').split('.').pop()?.toLowerCase() || 'pdf',
+      name: String(path || '').split('/').pop() || 'document',
+      pages: [{ page: 1, heading: 'Vorschau', text: 'Beispieldokument (Fake-Adapter).' }],
+      slides: [{ index: 1, title: 'Beispielfolie', bullets: ['Punkt 1', 'Punkt 2'], notes: 'Notizen' }],
+      sheets: [{ name: 'Übersicht', rows: [['Position', 'Betrag'], ['Gesamt', '100']], formulas: {} }],
+    }),
+    'files.open': ({ project, path }) => ({ ok: true, project, path }),
+    'workspace.audit': () => ({ count: 0, entries: [] }),
+    'workspace.backup': () => ({ ok: true, name: 'tandem-backup-demo.zip', path: '~/Tandem/Backups/tandem-backup-demo.zip', filesCount: 4, sizeLabel: '12 KB' }),
+    'cards.dismiss_low_priority': () => {
+      let n = 0;
+      table('card').forEach((c) => {
+        if (c.status === 'open' && /bulk\/newsletter|\(fyi,|\(noise,/i.test(c.why || '')) { c.status = 'dismissed'; n++; }
+      });
+      if (n) changed('card', 'bulk');
+      return { ok: true, dismissed: n };
+    },
+    'cards.dismiss_mail_cards': ({ include_finance = true } = {}) => {
+      let n = 0;
+      table('card').forEach((c) => {
+        if (c.status === 'open' && (['email', 'reply'].includes(c.kind) || (include_finance && c.kind === 'file'))) { c.status = 'dismissed'; n++; }
+      });
+      if (n) changed('card', 'bulk');
+      return { ok: true, dismissed: n };
+    },
+    'connectors.trash_mail': ({ id }) => {
+      db.thread = (db.thread || []).filter((t) => t.id !== id);
+      changed('thread', id, 'you');
+      return { ok: true, id };
+    },
+    'connectors.trash_mail_batch': ({ ids = [] }) => {
+      const set = new Set(ids);
+      db.thread = (db.thread || []).filter((t) => !set.has(t.id));
+      changed('thread', 'batch', 'you');
+      return { ok: true, trashed: ids.length };
+    },
+    'connectors.load_older': () => ({ ok: true, synced: 0 }),
+    'mail.draft_with_context': ({ id }) => ({ ok: true, cardId: `card_${id}`, threadId: id, cites: [], styleNotes: [], priorCount: 0 }),
+    'mail.cleanup_propose': () => ({ ok: true, proposed: 0, groups: [] }),
+    'remote.status': () => ({ serveActive: false, port: 18765, pairingCode: '000000', devices: [], autostart: false, caffeinate: false, screenStream: false }),
+    'remote.enable': () => ({ serveActive: true, port: 18765, pairingCode: '000000', devices: [] }),
+    'remote.disable': () => ({ serveActive: false, port: 18765, pairingCode: '000000', devices: [] }),
+    'remote.rotate_code': () => ({ pairingCode: '123456', status: { serveActive: false, port: 18765, pairingCode: '123456', devices: [] } }),
+    'remote.revoke_device': () => ({ status: { serveActive: false, port: 18765, pairingCode: '000000', devices: [] } }),
+    'remote.set_autostart': ({ enabled }) => ({ serveActive: false, port: 18765, autostart: !!enabled, devices: [] }),
+    'remote.set_caffeinate': ({ enabled }) => ({ serveActive: false, port: 18765, caffeinate: !!enabled, devices: [] }),
+    'remote.set_screen_stream': ({ enabled }) => ({ serveActive: false, port: 18765, screenStream: !!enabled, devices: [] }),
     // Your message is stored at once; the agent answers a moment later (canned replies, or a handoff to the agent
     // named with @). The brain streams the same rows as `changed` events.
     'chat.clear': ({ agent }) => {
-      const rows = (data.message || []).filter((m) => m.agent === agent);
-      data.message = (data.message || []).filter((m) => m.agent !== agent);
-      for (const r of rows) emit('changed', { entity: 'message', op: 'delete', id: r.id, rev: ++rev });
+      const rows = (db.message || []).filter((m) => m.agent === agent);
+      db.message = (db.message || []).filter((m) => m.agent !== agent);
+      for (const r of rows) changed('message', r.id, 'you');
       return { ok: true, agent, cleared: rows.length };
     },
+    'chat.new_with_context': ({ agent, pinnedFacts = [] }) => {
+      const rows = (db.message || []).filter((m) => m.agent === agent);
+      const archiveId = `arch_${uid()}`;
+      const archivePath = `Memory/chats/${new Date().toISOString().slice(0, 10)}-${agent}-${archiveId.slice(-6)}.md`;
+      const openTasks = (db.card || []).filter((c) => c.status === 'open').slice(0, 5).map((c) => `Prepared: ${c.title || c.subj || c.id}`);
+      const summary = `Archiviert: ${rows.length} Einträge.`;
+      db.message = (db.message || []).filter((m) => m.agent !== agent);
+      for (const r of rows) changed('message', r.id, 'you');
+      const contextCard = { archiveId, archivePath, messageCount: rows.length, summary, openTasks, pinnedFacts };
+      insert('message', { agent, who: agent, t: now(), text: '', contextCard }, 'agent');
+      return { ok: true, agent, archiveId, archivePath, archived: rows.length, contextCard };
+    },
     'memory.dream': () => ({ ok: true, summary: 'Consolidated recent notes into Memory/topics/.' }),
+    'chat.threads_list': ({ agent }) => {
+      const list = (fakeThreads[agent] ||= [{ id: `thr_${agent}_default`, agent, title: 'Haupt-Thread', created_at: new Date().toISOString(), updated_at: new Date().toISOString(), archived: false }]);
+      const activeThreadId = fakeActiveThreads[agent] || list[0].id;
+      return { agent, activeThreadId, threads: list.filter((t) => !t.archived) };
+    },
+    'chat.thread_create': ({ agent, title = 'Neuer Thread', folder = null, worktreeBranch = null, switch: sw = true }) => {
+      const list = (fakeThreads[agent] ||= [{ id: `thr_${agent}_default`, agent, title: 'Haupt-Thread', created_at: new Date().toISOString(), updated_at: new Date().toISOString(), archived: false }]);
+      const row = { id: `thr_${agent}_${uid()}`, agent, title, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), archived: false, ...(folder ? { folder } : {}), ...(worktreeBranch ? { worktree_branch: worktreeBranch } : {}) };
+      list.unshift(row);
+      if (sw !== false) fakeActiveThreads[agent] = row.id;
+      emit('chat.thread', { action: 'created', agent, thread: row, active: sw !== false });
+      return { ok: true, thread: row, activeThreadId: fakeActiveThreads[agent] || row.id };
+    },
+    'chat.thread_switch': ({ agent, threadId }) => {
+      fakeActiveThreads[agent] = threadId;
+      emit('chat.thread', { action: 'switched', agent, threadId });
+      return { ok: true, agent, activeThreadId: threadId };
+    },
+    'chat.thread_rename': ({ threadId, title }) => {
+      for (const arr of Object.values(fakeThreads)) { const r = arr.find((x) => x.id === threadId); if (r) { r.title = title; return { ok: true, threadId, title }; } }
+      return { ok: true, threadId, title };
+    },
+    'chat.thread_archive': ({ threadId, archived = true }) => {
+      for (const [agent, arr] of Object.entries(fakeThreads)) { const r = arr.find((x) => x.id === threadId); if (r) { r.archived = !!archived; return { ok: true, threadId, archived: !!archived, activeThreadId: fakeActiveThreads[agent] }; } }
+      return { ok: true, threadId, archived: !!archived };
+    },
+    'chat.thread_messages': ({ agent, threadId }) => ({ agent, threadId: threadId || fakeActiveThreads[agent], messages: table('message').filter((m) => m.agent === agent) }),
     'chat.send': ({ agent, text, via = 'workspace' }) => {
       const a = table('agent').find((x) => x.id === agent) || fail('not_found', `No agent ${agent}`);
       if (a.archived) fail('agent_archived', `${a.name} is archived; restore it to start a run`);
@@ -286,6 +437,8 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       return setCard(c, { status: 'open' });
     },
     'cards.note': ({ id, reason }) => setCard(card(id), { reason }),
+    'connectors.poll_mail': () => ({ changed: 0 }),
+    'connectors.file_mail': () => ({ path: 'Demo · no file written' }),
     'gmail.sync': () => fail('not_connected', 'Gmail requires a linked account'),
     'connectors.link': ({ toolkit, alias }) => ({ redirect_url: `https://backend.composio.dev/oauth/${toolkit}`, request_id: `req_${uid()}`, toolkit, alias: alias || '' }),
     'connectors.status': ({ request_id }) => ({ status: 'ACTIVE', connected_account_id: `ca_${request_id || uid()}` }),
@@ -295,6 +448,33 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     'connectors.drive_search': () => ({ files: [] }),
     'cards.snooze': ({ id, until }) => setCard(card(id, ['open']), { status: 'snoozed', snooze_until: until }),
     'cards.reopen': ({ id }) => setCard(card(id, ['snoozed']), { status: 'open', snooze_until: null }),
+    'remote.status': () => fakeRemoteState,
+    'remote.enable': () => { fakeRemoteState = { ...fakeRemoteState, serveActive: true }; return fakeRemoteState; },
+    'remote.disable': () => { fakeRemoteState = { ...fakeRemoteState, serveActive: false }; return fakeRemoteState; },
+    'remote.rotate_code': () => {
+      const p = () => Math.random().toString(36).slice(2, 6);
+      fakeRemoteState = { ...fakeRemoteState, pairingCode: `tdm-${p()}-${p()}` };
+      return { pairingCode: fakeRemoteState.pairingCode, status: fakeRemoteState };
+    },
+    'remote.revoke_device': ({ id }) => {
+      fakeRemoteState = {
+        ...fakeRemoteState,
+        devices: fakeRemoteState.devices.map((d) => (d.id === id ? { ...d, revoked: true } : d)),
+      };
+      return { device: fakeRemoteState.devices.find((d) => d.id === id), status: fakeRemoteState };
+    },
+    'remote.set_autostart': ({ enabled }) => {
+      fakeRemoteState = { ...fakeRemoteState, autostart: !!enabled };
+      return fakeRemoteState;
+    },
+    'remote.set_caffeinate': ({ enabled }) => {
+      fakeRemoteState = { ...fakeRemoteState, caffeinate: !!enabled };
+      return fakeRemoteState;
+    },
+    'remote.set_screen_stream': ({ enabled }) => {
+      fakeRemoteState = { ...fakeRemoteState, screenStream: !!enabled };
+      return fakeRemoteState;
+    },
     ...modelsHandlers({ emit, fail }),
     ...automationHandlers({ table, insert, changed, fail, emit, tick,
       models: () => handlers['models.list'](),
@@ -305,6 +485,20 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
   };
 
   const pending = new Map(); // card id -> undo timer
+  const fakeThreads = {};
+  const fakeActiveThreads = {};
+  const fakeVoiceCfg = { voiceMode: 'classic', tts: 'gemini', voice: 'Sulafat', liveVoice: 'Sulafat', customVoiceId: '', speechLang: 'de-DE', speechSpeed: 1.0, beatsEnabled: true, bargeInSensitivity: 'normal', replies: 'voice' };
+  let fakeRemoteState = {
+    tailscale: { installed: true, running: true, dnsName: 'macbook-air.tailnet.ts.net', url: 'https://macbook-air.tailnet.ts.net', ip: '100.64.0.10', hostname: 'MacBook Air' },
+    serveActive: false,
+    port: 18765,
+    url: 'https://macbook-air.tailnet.ts.net',
+    serviceHome: '~/Tandem-Server',
+    pairingCode: 'tdm-demo-29qx',
+    devices: [{ id: 'dev_demo1', label: 'iPhone · Safari Mobile', userAgent: 'Safari/iOS', createdAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(), revoked: false }],
+    autostart: false,
+    funnelBlocked: true,
+  };
   function card(id, states) {
     const c = table('card').find((x) => x.id === id) || fail('not_found', `No card ${id}`);
     if (states && !states.includes(c.status)) fail('bad_state', `Card ${id} is ${c.status}`);

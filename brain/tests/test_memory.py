@@ -55,3 +55,11 @@ def test_memory_tools_are_namespaced_and_share_module_functions(tmp_path):
     first = funcs[0]("Remember this", "test")
     assert funcs[1]("Remember")["results"][0]["text"] == "Remember this"
     assert first["id"]
+
+
+def test_memory_tools_register_with_langchain():
+    from langchain_core.tools import tool
+    from tandem_brain.memory import TOOL_SCHEMAS, create_tools
+
+    registered = [tool(fn) for fn in create_tools(None)]
+    assert {t.name: t.description for t in registered} == {s["name"]: s["description"] for s in TOOL_SCHEMAS}

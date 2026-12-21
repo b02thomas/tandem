@@ -1,0 +1,20 @@
+{
+  "name": "workspace.list_updates",
+  "title": "List workspace updates",
+  "description": "List recent updates and notifications across Fitness, Health, Finance, Agents, and System.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "area": {
+        "type": "string",
+        "description": "Optional filter: fitness, health, finance, agents, or system."
+      },
+      "limit": {
+        "type": "integer",
+        "description": "Maximum number of updates to return (1-100, default 20)."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}

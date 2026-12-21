@@ -1,0 +1,16 @@
+{
+  "name": "mail.triage_batch",
+  "title": "Inspect and cluster a batch of emails for project assignment",
+  "description": "Read synced Gmail/Outlook emails in paginated batches (offset/limit), grouped by sender domain and existing route so Tandem, Codex, or Claude Code can process hundreds or thousands of emails cleanly, extract facts, create projects, and assign context.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "offset": { "type": "integer", "description": "Start index in the inbox list (default 0)." },
+      "limit": { "type": "integer", "description": "Batch size (default 25, max 100)." },
+      "filter": { "type": "string", "description": "Optional filter: all, unrouted, priority, gmail, or outlook." },
+      "query": { "type": "string", "description": "Optional keyword filter across subject, sender, and snippet." }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}

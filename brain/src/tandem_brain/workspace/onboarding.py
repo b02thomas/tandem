@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -12,6 +13,7 @@ from typing import Any
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import CONFIG, CONTEXT, LEGACY, PROJECT_SLOTS, RESEARCH, SLOT_NAMES, SOURCES, TEMPLATES, config_file, in_read_only
 from tandem_brain.store import Store
+from tandem_brain.workspace import provider_skills
 
 TEMPLATE_ROOT = Path(__file__).resolve().parents[4] / "templates" / "workspace"
 
@@ -37,6 +39,9 @@ def workspace_commands(
     return {
         "workspace.create": lambda args: create_workspace(home, store, args, template_root=template_root),
         "workspace.profile": lambda _args: load_profile(home, store),
+        "workspace.read_asset": lambda args: read_project_asset(home, store, args),
+        "workspace.skill_list": lambda _: provider_skills.listing(home),
+        "workspace.skill_change": lambda args: provider_skills.change(home, args),
         "onboarding.finish": finish,
     }
 
@@ -261,15 +266,117 @@ def _project_mono(name: str) -> str:
     return name.strip()[:2].upper() or "PR"
 
 
+_IMAGE_MIME: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+}
+_MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB safety cap for base64 preview over bridge
+
+
+def _fmt_bytes(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.0f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
 def _file_kind(path: Path) -> str:
     if path.name == "SKILL.md":
         return "skill"
     ext = path.suffix.lower()
     if ext == ".pdf":
         return "pdf"
+    if ext == ".docx":
+        return "docx"
+    if ext == ".xlsx":
+        return "xlsx"
+    if ext == ".pptx":
+        return "pptx"
+    if ext in _IMAGE_MIME:
+        return "img"
     if ext in {".md", ".markdown", ".txt"}:
         return "md"
     return "code"
+
+
+def _projects_root(home: str | Path, store: Store) -> Path:
+    home_path = Path(home).expanduser().resolve()
+    store_settings = store.settings_get()
+    file_settings = _read_json_dict(home_path / "Data" / "settings.json")
+    raw_sb = store_settings.get("secondBrain") or file_settings.get("secondBrain")
+    sb_projects = ""
+    if isinstance(raw_sb, str) and raw_sb.strip():
+        sb_projects = raw_sb.strip()
+    elif isinstance(raw_sb, dict):
+        for key in ("projects", "root"):
+            val = raw_sb.get(key)
+            if isinstance(val, str) and val.strip():
+                sb_projects = val.strip()
+                break
+    if not sb_projects:
+        override = _pick_str((store_settings, file_settings), "secondBrainRoot")
+        if override:
+            sb_projects = override
+    if sb_projects:
+        return Path(sb_projects).expanduser().resolve()
+    return (home_path / "Projekte").resolve()
+
+
+def read_project_asset(home: str | Path, store: Store, args: dict[str, Any]) -> dict[str, Any]:
+    """Read an image file inside a project folder as a base64 data URL (scoped to that project directory)."""
+    project_id = args.get("project")
+    raw_path = args.get("path")
+    base_file = args.get("base")
+    if not isinstance(project_id, str) or not project_id.strip():
+        raise CommandError("bad_args", "Missing project id")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise CommandError("bad_args", "Missing asset path")
+    proj_rows = store.read({"entity": "project", "id": project_id})
+    if not proj_rows:
+        raise CommandError("not_found", f"Unknown project {project_id!r}")
+    root = _projects_root(home, store)
+    proj_name = str(proj_rows[0].get("name") or "")
+    project_dir = (root / proj_name).resolve()
+    if not project_dir.is_relative_to(root) or not project_dir.is_dir():
+        raise CommandError("not_found", "Project folder does not exist on disk")
+
+    rel = raw_path.strip().lstrip("/")
+    candidates: list[Path] = []
+    if isinstance(base_file, str) and base_file.strip():
+        base_dir = (project_dir / base_file.strip()).parent
+        candidates.append((base_dir / rel).resolve())
+    candidates.append((project_dir / rel).resolve())
+
+    target: Path | None = None
+    for candidate in candidates:
+        if not candidate.is_relative_to(project_dir):
+            raise CommandError("forbidden", "Asset path must stay inside the project folder")
+        if candidate.is_file():
+            target = candidate
+            break
+    if target is None:
+        raise CommandError("not_found", f"Asset not found: {raw_path}")
+
+    mime = _IMAGE_MIME.get(target.suffix.lower())
+    if not mime:
+        raise CommandError("bad_args", "Only image assets can be previewed")
+    size = target.stat().st_size
+    if size > _MAX_IMAGE_BYTES:
+        raise CommandError("bad_args", f"Image exceeds the {_fmt_bytes(_MAX_IMAGE_BYTES)} preview limit")
+    encoded = base64.b64encode(target.read_bytes()).decode("ascii")
+    return {
+        "mime": mime,
+        "dataUrl": f"data:{mime};base64,{encoded}",
+        "size": size,
+        "sizeLabel": _fmt_bytes(size),
+        "name": target.name,
+        "path": target.relative_to(project_dir).as_posix(),
+    }
 
 
 def sync_second_brain_projects(root: Path, store: Store) -> None:
@@ -278,7 +385,8 @@ def sync_second_brain_projects(root: Path, store: Store) -> None:
         return
     existing_projects = {row["id"]: row for row in store.read({"entity": "project"})}
     existing_by_name = {row["name"].casefold(): row["id"] for row in existing_projects.values()}
-    existing_files = {row["id"] for row in store.read({"entity": "project_file"})}
+    existing_file_rows = {row["id"]: row for row in store.read({"entity": "project_file"})}
+    existing_files = set(existing_file_rows)
 
     for entry in sorted(root.iterdir(), key=lambda p: p.name.casefold()):
         if not entry.is_dir() or entry.name.startswith(".") or entry.name in _SKIP_PROJECT_DIRS:
@@ -323,11 +431,32 @@ def sync_second_brain_projects(root: Path, store: Store) -> None:
                 item = current_dir / fname
                 rel = item.relative_to(entry).as_posix()
                 file_id = f"{project_id}:{rel}"
-                if file_id in existing_files:
-                    continue
                 kind = _file_kind(item)
-                if kind == "pdf":
-                    text = f"PDF file on disk: {item.name}"
+                if file_id in existing_files:
+                    prev = existing_file_rows.get(file_id)
+                    if kind == "img" and prev and prev.get("k") != "img":
+                        try:
+                            meta = f"Image file on disk: {item.name} ({_fmt_bytes(item.stat().st_size)})"
+                        except OSError:
+                            meta = f"Image file on disk: {item.name}"
+                        store.apply({"entity": "project_file", "op": "update", "id": file_id, "data": {"k": "img", "t": meta}}, by="system")
+                    elif kind in {"pdf", "docx", "xlsx", "pptx"} and prev and prev.get("k") != kind:
+                        try:
+                            meta = f"{kind.upper()} file on disk: {item.name} ({_fmt_bytes(item.stat().st_size)})"
+                        except OSError:
+                            meta = f"{kind.upper()} file on disk: {item.name}"
+                        store.apply({"entity": "project_file", "op": "update", "id": file_id, "data": {"k": kind, "t": meta}}, by="system")
+                    continue
+                if kind in {"pdf", "docx", "xlsx", "pptx"}:
+                    try:
+                        text = f"{kind.upper()} file on disk: {item.name} ({_fmt_bytes(item.stat().st_size)})"
+                    except OSError:
+                        text = f"{kind.upper()} file on disk: {item.name}"
+                elif kind == "img":
+                    try:
+                        text = f"Image file on disk: {item.name} ({_fmt_bytes(item.stat().st_size)})"
+                    except OSError:
+                        text = f"Image file on disk: {item.name}"
                 else:
                     try:
                         text = item.read_text(encoding="utf-8", errors="replace")[:64_000]

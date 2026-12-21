@@ -161,6 +161,10 @@ class Fitness:
             today = self.today()
             # From Friday on the plan is for next week, so it does not start in the past.
             monday = today - timedelta(days=today.weekday()) + timedelta(days=7 if today.weekday() >= 4 else 0)
+            # Supersede any open workout_plan cards so re-running setup does not pile up duplicate proposals.
+            for existing in self.store.read({"entity": "card"}):
+                if existing.get("kind") == "workout_plan" and existing.get("status") in ("open", "pending"):
+                    self.cards.decide(existing["id"], "dismiss")
             return self.cards.prepare({
                 "kind": "workout_plan", "app": "tandem", "agent": COACH, "cta": "Accept",
                 "title": "Your week plan" if not note else "Your week plan (template)",
@@ -292,3 +296,68 @@ class Fitness:
                 "wk": calendar_week(when), "day": when.weekday(), "start": WORKOUT_HOUR,
                 "dur": round(int(w["dur"]) / 60, 2), "title": str(w["title"])[:80], "cat": "fitness"})
         return {"status": "added", "events": len(rows)}
+
+
+def _norm_workout_title(title: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9äöüß]+", " ", str(title or "").lower())).strip()
+
+
+def _is_rest_day_workout(row: dict[str, Any]) -> bool:
+    dur = int(row.get("dur") or 0)
+    norm = _norm_workout_title(row.get("title") or "")
+    return dur <= 0 and bool(re.match(r"^(rest(\s+day)?|ruhetag|no\s+(time|workout|training))", norm))
+
+
+def cleanup_workouts(store: Any, *, apply: bool = False) -> dict[str, Any]:
+    """Identify (and optionally delete) 0-min rest-day workouts and duplicate sessions on the same date & sport.
+    Completed workouts (`done=True`) are always kept over planned duplicates."""
+    rows = list(store.read({"entity": "workout"}))
+    rest_ids: list[str] = []
+    duplicate_ids: list[str] = []
+    missing_date_ids: list[str] = []
+
+    kept_by_date_sport: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    # Sort so completed rows and `plan:` rows are evaluated first and kept over duplicates.
+    ordered = sorted(
+        rows,
+        key=lambda r: (
+            0 if r.get("done") else 1,
+            0 if str(r.get("id") or "").startswith("plan:") else 1,
+            str(r.get("id") or ""),
+        ),
+    )
+    for row in ordered:
+        wid = str(row.get("id") or "")
+        if not row.get("date"):
+            missing_date_ids.append(wid)
+        if _is_rest_day_workout(row):
+            rest_ids.append(wid)
+            continue
+        when = str(row.get("date") or f"day:{row.get('day')}")
+        sport = str(row.get("sport") or "").strip().lower()
+        norm = _norm_workout_title(row.get("title") or "")
+        bucket = kept_by_date_sport.setdefault((when, sport), [])
+        is_dup = False
+        for existing in bucket:
+            ex_norm = _norm_workout_title(existing.get("title") or "")
+            if norm and ex_norm and (norm == ex_norm or norm.startswith(ex_norm) or ex_norm.startswith(norm)):
+                is_dup = True
+                break
+        if is_dup and not row.get("done"):
+            duplicate_ids.append(wid)
+        else:
+            bucket.append(row)
+
+    to_delete = list(dict.fromkeys([*rest_ids, *duplicate_ids]))
+    if apply:
+        for wid in to_delete:
+            store.apply({"entity": "workout", "op": "delete", "id": wid}, by="you")
+
+    return {
+        "applied": bool(apply),
+        "total_workouts": len(rows),
+        "rest_days": rest_ids,
+        "duplicates": duplicate_ids,
+        "missing_date": missing_date_ids,
+        "deleted": len(to_delete) if apply else 0,
+    }

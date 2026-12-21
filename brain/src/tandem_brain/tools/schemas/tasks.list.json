@@ -1,0 +1,14 @@
+{
+  "name": "tasks.list",
+  "title": "List tasks / to-dos",
+  "description": "List persistent workspace to-do tasks (filter by status: open, done, or all, and optional project ID).",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "status": { "type": "string" },
+      "project": { "type": "string" }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}

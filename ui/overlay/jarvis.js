@@ -14,7 +14,7 @@
 
   const normState = (st) => {
     const m = st.mode;
-    if (m === 'alert' || st.act === 'upset') return 'alert';
+    if (m === 'alert' || m === 'error' || m === 'concerned' || st.act === 'upset') return 'alert';
     if (m === 'execute' || m === 'executing') return 'execute';
     if (m === 'done' || st.act === 'hype' || st.act === 'wave') return 'done';
     if (m === 'talk' || m === 'speaking') return 'talk';
