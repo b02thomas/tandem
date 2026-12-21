@@ -1,152 +1,117 @@
-## Origin
-
-Tandem is built from [EricTechPro/jarvis](https://github.com/EricTechPro/jarvis) at commit `af7465f`, which is based on Roamies by Ken Kai. It is licensed under AGPL-3.0 (see `LICENSE` and `THIRD_PARTY_NOTICES.md`).
-
----
-
 <div align="center">
 
-<img src="docs/art/jarvis-orb.gif" width="180" alt="JARVIS, a glowing orb of light that ripples as it speaks">
+<img src="docs/art/jarvis-orb.gif" width="160" alt="Tandem orb">
 
 <h1>Tandem</h1>
 
-<p><strong>Talk to your computer.</strong></p>
+<p><strong>Local-first AI desktop workspace &amp; voice agent.</strong></p>
 
-<p>It sees your screen, points, draws, clicks and calls tools, all grounded in your second brain.</p>
+<p>It sees your screen, points, draws, clicks, manages projects, and calls tools—grounded in your local folders.</p>
 
 <p>
+<a href="https://github.com/b02thomas/tandem/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.2.15-0070F3?style=flat-square"></a>
 <img alt="Platforms" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1f883d?style=flat-square">
 <img alt="Models" src="https://img.shields.io/badge/Gemini%20%C2%B7%20Claude%20%C2%B7%20ChatGPT%20%C2%B7%20local-models-d97757?style=flat-square">
 <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-0969da?style=flat-square">
 </p>
 
-<p>⭐ Star it · <a href="https://www.skool.com/erictech">Join the community →</a></p>
-
-<p>🎤 DevFest Vancouver 2026 talk: <a href="slides/Gemini%20Live%20Agents.pdf"><strong>Gemini Live Agents slides (PDF)</strong></a> · <a href="slides/">deck folder</a></p>
-
-<p><a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#second-brain">Second brain</a> · <a href="#models">Models</a> · <a href="#safety">Safety</a></p>
+<p><a href="#install">Install</a> · <a href="#features">Features</a> · <a href="#project-onboarding">Project Onboarding</a> · <a href="#cli">CLI</a> · <a href="#safety">Safety</a></p>
 
 </div>
 
 ## Install
 
-macOS and Linux:
+Download the latest macOS build (Apple silicon, macOS 13.5+):
+- [Tandem v0.2.15 DMG](https://github.com/b02thomas/tandem/releases/download/v0.2.15/Tandem_0.2.15_aarch64.dmg)
+
+Or install via script:
 
 ```bash
+# macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/b02thomas/tandem/main/get.sh | bash
 ```
 
-Windows (PowerShell):
-
 ```powershell
+# Windows (PowerShell)
 curl.exe -fsSL https://raw.githubusercontent.com/b02thomas/tandem/main/get.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
 ```
 
-Build from source instead:
+Build from source:
 
 ```bash
 git clone https://github.com/b02thomas/tandem.git
 cd tandem
 (cd senses && npm ci && npm test)
+(cd brain && uv run pytest)
 ./scripts/build.sh
 ```
 
-- Needs Rust, Node.js 22+, [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+- Requirements: Rust, Node.js 22+, Python (`uv`), [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
-## How it works
+## Features
 
-```md
-# how-it-works.md
+- **Voice & Screen Overlay**: Hold `⌃ + ⌥` (`Ctrl + Alt`) and speak. Tandem answers out loud and can point, draw, or click on screen.
+- **Prepared for you (Approval Cards)**: Risky actions—sending replies, onboarding projects, updating workout plans—wait for your approval before running.
+- **Project Folders as Memory**: Ground agents directly in your local `projects/` directory with `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), and read-only `sources/`.
+- **Fitness Coach**: Deterministic goals, idempotent workout logging (no duplicates, no 0-minute rest days), and weekly planning.
+- **Multi-Provider Models**: Gemini, Claude, ChatGPT/Codex, and local models (Ollama, LM Studio).
 
-1. Hold ⌃ + ⌥ and talk
-2. Tandem reads your notes
-3. It answers out loud
-4. It points, draws or clicks
-```
+## Project Onboarding
 
-<p align="center"><img src="docs/art/jarvis-shows-you-how.gif" width="49%" alt="Tandem rings the button to click"> <img src="docs/art/jarvis-explains.gif" width="49%" alt="Tandem sketches an answer on screen"></p>
-
-## Second brain
-
-Your notes folder is the memory.
+Every project lives under `projects/<slug>/` with one source of truth shared across Tandem Chat, Claude Code, Codex, and Gemini CLI:
 
 ```
-your-notes/
-├── AGENTS.md
-├── context/
-│   └── index.md
-├── sources/
-├── research/
-├── projects/
-│   └── index.md
-└── .agents/
+projects/<slug>/
+├── AGENTS.md      # Goal, folder structure, and working rules
+├── CLAUDE.md      # @AGENTS.md import (prevents drift)
+├── CONTEXT.md     # Short project status & overview
+├── sources/       # Read-only material (never modified by agents)
+├── research/      # Drafts, findings, and outputs
+└── notes/         # Working notes
 ```
 
-```md
-# AGENTS.md
+- Existing files are never overwritten without `--force`.
+- From **Tandem Chat**, `project.onboard` always creates an approval card in **Prepared for you** before writing anything to disk.
 
-- Read context first
-- Cite sources, never edit them
-- Put outputs in research
+## CLI
+
+```bash
+# Onboard a new project
+tandem project onboard "Client Portal" --type client --goal "Customer dashboard" --dry-run
+tandem project onboard "Client Portal" --type client --goal "Customer dashboard"
+
+# Clean up legacy duplicate or 0-minute rest-day workouts
+tandem fitness cleanup
+tandem fitness cleanup --apply
 ```
-
-- Every chat starts with your `AGENTS.md`
 
 ## Shortcuts
 
-```md
-# shortcuts.md
-
-talk       ⌃ + ⌥        Ctrl + Alt
-highlight  ⌃ + ⌘        (Mac: hold and circle)
-type       ⌥ + ⌘        Ctrl + Shift
-show       ⌃ + ⌥ + S    Ctrl + Shift + S
-```
-
-## Models
-
-```md
-# models.md
-
-- Gemini    free key, AI Studio
-- Claude    subscription
-- ChatGPT   subscription
-- Local     Ollama, LM Studio
-```
-
-- Free Gemini key: [AI Studio](https://aistudio.google.com/apikey)
-- Local models need vision, tool calls, **32k+ context**
+| Action | macOS | Windows / Linux |
+| :--- | :--- | :--- |
+| Talk | `⌃ + ⌥` | `Ctrl + Alt` |
+| Highlight | `⌃ + ⌘` | — |
+| Type | `⌥ + ⌘` | `Ctrl + Shift` |
+| Show / Hide | `⌃ + ⌥ + S` | `Ctrl + Shift + S` |
 
 ## Safety
 
-Risky things start off. Defaults:
+Risky actions start disabled and require explicit approval:
 
 ```jsonc
-// Change them in the panel. Fixed rules can't be turned off.
 {
   "allowActions": false, // file edits, commands, app control
-  "skipAllow":    false, // risky steps ask you first
+  "skipAllow":    false, // risky steps ask first
   "rawReadOnly":  true,  // fixed: sources/ is never written
-  "telemetry":    false  // fixed: nothing goes to the developer
+  "telemetry":    false  // fixed: nothing leaves to the developer
 }
 ```
 
-- Data goes only to the model you pick ([PRIVACY.md](PRIVACY.md))
+- Data goes only to the model/provider you choose (see [PRIVACY.md](PRIVACY.md)).
+- Report security issues via [SECURITY.md](SECURITY.md).
 
-## Settings
+## License & Credits
 
-- Starters to copy into `~/Tandem/Data/settings.json` (keys stay in the keychain): [Classic](docs/settings.classic.example.json), [Live](docs/settings.live.example.json)
-
----
-
-## Credits
-
-- Based on [Roamies](https://github.com/KenKaiii/Roamies) by Ken Kai
-- Agent: Ken Kai's [gg-framework](https://github.com/KenKaiii/gg-framework)
-- Modified by Eric Tech, 2026-11-22: renamed, second brain, updater off
-- License: [AGPL-3.0](LICENSE). Share source if you ship changes
-- Other licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-
-<sub>Art by Ken Kai. Not affiliated with Marvel, Disney or Valve. [Takedown request](https://github.com/EricTechPro/jarvis/issues)</sub>
-
-<p align="center"><sub>Made by Eric Tech</sub></p>
+- Licensed under [AGPL-3.0](LICENSE). Share source if you distribute modifications.
+- Built from [EricTechPro/jarvis](https://github.com/EricTechPro/jarvis) (`af7465f`), based on [Roamies](https://github.com/KenKaiii/Roamies) by Ken Kai and `gg-framework`.
+- Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
