@@ -33,6 +33,12 @@ __pycache__/
 
 # Local planning docs (kept on disk, not pushed to public GitHub)
 docs/phase-*/
+docs/art/jarvis-*.gif
+docs/jarvis-*.html
+docs/jarvis-*.md
+docs/tandem-step1-plan.md
+docs/project-structure.html
+docs/tandem-agent-architecture-v2.html
 
 # Any other build output
 dist/

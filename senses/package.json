@@ -5,7 +5,7 @@
   "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
-    "url": "https://github.com/EricTechPro/jarvis.git",
+    "url": "https://github.com/b02thomas/tandem.git",
     "directory": "senses"
   },
   "type": "module",
@@ -35,6 +35,8 @@
   "overrides": {
     "undici": "7.30.1",
     "@huggingface/transformers": "4.3.2",
-    "@anthropic-ai/sandbox-runtime": { "zod": "$zod" }
+    "@anthropic-ai/sandbox-runtime": { "zod": "$zod" },
+    "glob": ">=14.0.6",
+    "minimatch": ">=11.0.8"
   }
 }

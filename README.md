@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/art/jarvis-orb.gif" width="160" alt="Tandem orb">
+<img src="ui/assets/tandem.svg" width="84" alt="Tandem logo">
 
 <h1>Tandem</h1>
 
@@ -50,11 +50,11 @@ cd tandem
 
 ## Features
 
+- **Open Workspace Harness**: Plug in any coding or reasoning harness—Claude Code, Codex, Gemini CLI, DeepAgents, or local models (Ollama, LM Studio)—all sharing the same local `projects/` folders (`AGENTS.md`, `CLAUDE.md` `@AGENTS.md`, read-only `sources/`).
+- **Computer Use (built like Skydive)**: Screen & window inspection, accessibility/OCR targeting, pointer/click/type/draw/hotkey actions, closed-loop verification, and explicit approval gates before risky actions.
 - **Voice & Screen Overlay**: Hold `⌃ + ⌥` (`Ctrl + Alt`) and speak. Tandem answers out loud and can point, draw, or click on screen.
 - **Prepared for you (Approval Cards)**: Risky actions—sending replies, onboarding projects, updating workout plans—wait for your approval before running.
-- **Project Folders as Memory**: Ground agents directly in your local `projects/` directory with `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), and read-only `sources/`.
 - **Fitness Coach**: Deterministic goals, idempotent workout logging (no duplicates, no 0-minute rest days), and weekly planning.
-- **Multi-Provider Models**: Gemini, Claude, ChatGPT/Codex, and local models (Ollama, LM Studio).
 
 ## Project Onboarding
 
