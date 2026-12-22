@@ -302,17 +302,26 @@ class Automations:
         """Launch missed scheduled automations for today once (e.g. Mac booted after 07:30)."""
         now = self.now()
         started = 0
+        today_iso = now.date().isoformat()
+        settings = self.store.settings_get()
+        last_dates = dict(settings.get("automation.last_run_dates") or {})
+        nl_cfg = settings.get("newsletter.config") if isinstance(settings.get("newsletter.config"), dict) else {}
+        br_cfg = settings.get("briefing.config") if isinstance(settings.get("briefing.config"), dict) else {}
         for row in self.store.read({"entity": "automation"}):
-            if not is_catchup_due(row, now):
+            catch_up = row.get("catchUp", True)
+            if row.get("id") in ("auto-newsletter-morning", "auto-newsletter-evening"):
+                catch_up = bool(nl_cfg.get("catchUp", True))
+            elif row.get("id") == "auto-morning-brief":
+                catch_up = bool(br_cfg.get("catchUp", True))
+            effective = {**row, "catchUp": catch_up, "lastRunDate": row.get("lastRunDate") or last_dates.get(row["id"])}
+            if not is_catchup_due(effective, now):
                 continue
             if not row.get("model") or self.busy(row["id"]):
                 continue
-            today_iso = now.date().isoformat()
-            last_dates = dict(self.store.settings_get().get("automation.last_run_dates") or {})
             last_dates[row["id"]] = today_iso
             self.store.settings_set({"automation.last_run_dates": last_dates}, by="system")
             try:
-                self._launch({**row, "lastRunDate": today_iso}, catch_up=True)
+                self._launch({**row, "lastRunDate": today_iso, "_catchUp": True}, catch_up=True)
                 started += 1
             except RuntimeError:
                 # No running event loop (e.g. synchronous unit test)

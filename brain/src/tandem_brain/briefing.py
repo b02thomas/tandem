@@ -67,6 +67,18 @@ def save_config(store: Store, patch: dict[str, Any]) -> dict[str, Any]:
             if sk in patch["sections"]:
                 cfg["sections"][sk] = bool(patch["sections"][sk])
     store.settings_set({SETTINGS_KEY: cfg}, by="you")
+    existing = store.read({"entity": "automation", "id": "auto-morning-brief"})
+    if existing:
+        store.apply({
+            "entity": "automation",
+            "op": "update",
+            "id": "auto-morning-brief",
+            "data": {
+                "on": bool(cfg.get("enabled", True)),
+                "tl": str(cfg.get("schedule") or f"every day {cfg.get('time') or '07:30'}"),
+                "model": "code",
+            },
+        }, by="you")
     return cfg
 
 

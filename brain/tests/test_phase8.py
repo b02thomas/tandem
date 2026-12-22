@@ -53,6 +53,58 @@ def test_catchup_triggers_once_when_booted_late():
     assert is_catchup_due(row, early) is False
 
 
+def test_morning_brief_and_newsletter_automations_arm_and_catchup_once(tmp_path: Path):
+    from tandem_brain.main import _ensure_starter_automations
+    from tandem_brain.newsletter import save_config as save_nl_cfg
+
+    store = _make_store(tmp_path)
+    try:
+        _ensure_starter_automations(store)
+        rows = {r["id"]: r for r in store.read({"entity": "automation"})}
+        assert rows["auto-morning-brief"]["model"] == "code"
+        assert rows["auto-newsletter-morning"]["model"] == "code"
+        assert rows["auto-newsletter-evening"]["model"] == "code"
+
+        # Configuring morning & evening newsletter syncs both automation rows
+        save_nl_cfg(store, {"time": "07:45", "morningEnabled": True, "eveningTime": "19:30", "eveningEnabled": True})
+        rows = {r["id"]: r for r in store.read({"entity": "automation"})}
+        assert rows["auto-newsletter-morning"]["tl"] == "every day 07:45"
+        assert rows["auto-newsletter-evening"]["tl"] == "every day 19:30"
+
+        # Morning briefing automation executes via code action and catch-up fires only once per day
+        fired: list[str] = []
+
+        async def _run_test():
+            svc = BriefingService(tmp_path, store, clock=lambda: datetime(2026, 12, 22, 10, 0).astimezone())
+            auto = Automations(
+                tmp_path,
+                store,
+                start_run=lambda *_a, **_k: None,
+                models=lambda: asyncio.sleep(0, result=[]),
+                now=lambda: datetime(2026, 12, 22, 10, 0).astimezone(),
+                code_actions={
+                    "auto-morning-brief": lambda r: (fired.append(f"brief:{bool(r.get('_catchUp'))}"), svc.run(catch_up=bool(r.get("_catchUp")))["id"])[1],
+                    "auto-newsletter-morning": lambda _r: (fired.append("nl-morning"), "ok")[1],
+                    "auto-newsletter-evening": lambda _r: (fired.append("nl-evening"), "ok")[1],
+                },
+            )
+            scheduled: list[tuple[datetime, dict]] = []
+            auto.schedule = lambda due, payload: scheduled.append((due, payload))
+            assert auto.arm_all() >= 3
+            assert auto.run_catchup() == 2  # morning brief (07:30) + morning newsletter (07:45), NOT evening (19:30)
+            await auto.drain()
+            # Calling run_catchup() a second time on the same day must NOT re-fire!
+            assert auto.run_catchup() == 0
+            return fired
+
+        out = asyncio.run(_run_test())
+        assert "brief:True" in out
+        assert "nl-morning" in out
+        assert "nl-evening" not in out
+    finally:
+        store.close()
+
+
 # --- M35: Morning Briefing ----------------------------------------------------------------------------------------
 
 def test_morning_briefing_config_generate_and_ack(tmp_path: Path):

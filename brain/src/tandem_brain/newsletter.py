@@ -41,7 +41,10 @@ DEFAULT_SECTIONS: list[dict[str, Any]] = [
 
 DEFAULT_NEWSLETTER_CONFIG: dict[str, Any] = {
     "title": "Die Morgenausgabe",
+    "morningEnabled": True,
     "time": "08:00",
+    "eveningEnabled": True,
+    "eveningTime": "20:00",
     "days": [1, 1, 1, 1, 1, 1, 0],
     "schedule": "every day 08:00",
     "catchUp": True,
@@ -272,13 +275,15 @@ def get_config(store: Store) -> dict[str, Any]:
     cfg["watchlist"] = list(DEFAULT_NEWSLETTER_CONFIG["watchlist"])
     cfg["days"] = list(DEFAULT_NEWSLETTER_CONFIG["days"])
     if isinstance(raw, dict):
-        for k in ("title", "schedule", "catchUp", "project", "style"):
+        for k in ("title", "schedule", "catchUp", "project", "style", "morningEnabled", "eveningEnabled"):
             if k in raw and raw[k] is not None:
                 cfg[k] = raw[k]
         if "time" in raw and raw["time"] is not None:
             cfg["time"] = _normalize_time(raw["time"], cfg["time"])
         elif raw.get("schedule"):
             cfg["time"] = _normalize_time(raw["schedule"], cfg["time"])
+        if "eveningTime" in raw and raw["eveningTime"] is not None:
+            cfg["eveningTime"] = _normalize_time(raw["eveningTime"], cfg["eveningTime"])
         if "days" in raw:
             cfg["days"] = _normalize_days(raw.get("days"))
         if "sections" in raw:
@@ -300,7 +305,7 @@ def get_config(store: Store) -> dict[str, Any]:
 
 def save_config(store: Store, patch: dict[str, Any]) -> dict[str, Any]:
     cfg = get_config(store)
-    for k in ("title", "schedule", "catchUp", "project", "style"):
+    for k in ("title", "schedule", "catchUp", "project", "style", "morningEnabled", "eveningEnabled"):
         if k in patch and patch[k] is not None:
             cfg[k] = patch[k]
     if "time" in patch and patch["time"] is not None:
@@ -308,6 +313,8 @@ def save_config(store: Store, patch: dict[str, Any]) -> dict[str, Any]:
         cfg["schedule"] = f"every day {cfg['time']}"
     elif "schedule" in patch and patch["schedule"] is not None:
         cfg["time"] = _normalize_time(patch["schedule"], cfg["time"])
+    if "eveningTime" in patch and patch["eveningTime"] is not None:
+        cfg["eveningTime"] = _normalize_time(patch["eveningTime"], cfg["eveningTime"])
     if "days" in patch:
         cfg["days"] = _normalize_days(patch.get("days"))
     if isinstance(patch.get("sections"), list):
@@ -332,6 +339,22 @@ def save_config(store: Store, patch: dict[str, Any]) -> dict[str, Any]:
     if isinstance(patch.get("watchlist"), list):
         cfg["watchlist"] = [str(x).strip()[:40] for x in patch["watchlist"] if str(x).strip()][:12]
     store.settings_set({SETTINGS_KEY: cfg}, by="you")
+    # Sync scheduled Morning & Evening Newsletter automations so Einrichten directly drives the scheduler.
+    for auto_id, enabled_key, time_val in (
+        ("auto-newsletter-morning", "morningEnabled", cfg["time"]),
+        ("auto-newsletter-evening", "eveningEnabled", cfg["eveningTime"]),
+    ):
+        if store.read({"entity": "automation", "id": auto_id}):
+            store.apply({
+                "entity": "automation",
+                "op": "update",
+                "id": auto_id,
+                "data": {
+                    "on": bool(cfg.get(enabled_key, True)),
+                    "tl": f"every day {time_val}",
+                    "model": "code",
+                },
+            }, by="you")
     return cfg
 
 

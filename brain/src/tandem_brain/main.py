@@ -178,6 +178,11 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     user_tools = user_mcp_tools(senses) if senses else ()
     mail = mail_tools(store, SensesComposioClient(store, senses), cards=cards) if senses else ()
     newsletter_code = NewsletterService(config.home, store, updates=updates)
+    briefing_code = BriefingService(config.home, store)
+
+    def _run_morning_brief(row: dict[str, Any]) -> str:
+        brief = briefing_code.run(catch_up=bool(row.get("_catchUp")))
+        return f"Published Morning Briefing ({brief.get('dateLabel', 'today')}) to Chat"
 
     async def _run_newsletter_morning(_row: dict[str, Any]) -> str:
         edition = await newsletter_code.run_now({"editionType": "morning", "fetchLive": True})
@@ -194,6 +199,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         default_model=lambda: automation_default_model(),
         publish=hub.publish,
         code_actions={
+            "auto-morning-brief": _run_morning_brief,
             "auto-newsletter-morning": _run_newsletter_morning,
             "auto-newsletter-evening": _run_newsletter_evening,
         },
@@ -533,7 +539,7 @@ def seed_demo() -> None:
 
 
 _STARTER_AUTOMATIONS = (
-    {"id": "auto-morning-brief", "n": "Morning Brief", "tk": "schedule", "tl": "every day 07:30", "act": "Workflows/daily-brief — Calendar, Inbox & Goals summary", "ap": "None (read-only)", "box": "Workspace read-only", "last": "Ready", "on": True, "category": "system"},
+    {"id": "auto-morning-brief", "n": "Morning Brief", "tk": "schedule", "tl": "every day 07:30", "act": "Build daily Morning Briefing card (Calendar, Inbox, Prepared, Tasks & Health) into Chat", "ap": "None (read-only)", "box": "Workspace read-only", "last": "Ready", "on": True, "category": "system", "model": "code"},
     {"id": "auto-inbox-triage", "n": "Inbox Triage", "tk": "heartbeat", "tl": "every 30 min", "act": "Workflows/inbox-triage — BM25 scoring & cited drafts", "ap": "Approval-Card for sends", "box": "Inbox read + draft", "last": "Ready", "on": True, "category": "mail"},
     {"id": "auto-nightly-dreaming", "n": "Nightly Dreaming", "tk": "schedule", "tl": "every day 02:30", "act": "Consolidate Memory/buffer.md into Memory/topics/ & conflict diffs", "ap": "None (memory-only)", "box": "Memory sandbox", "last": "Ready", "on": True, "category": "system"},
     {"id": "auto-weekly-fitness", "n": "Weekly Fitness Review", "tk": "schedule", "tl": "Sun 18:00", "act": "Workflows/weekly-fitness-review — Deterministic workout & goal recap", "ap": "None (read-only)", "box": "Fitness read-only", "last": "Ready", "on": True, "category": "fitness"},
@@ -552,13 +558,18 @@ _STARTER_SUGGESTIONS = (
 
 
 def _ensure_starter_automations(store: Store) -> None:
-    existing = {row["id"] for row in store.read({"entity": "automation"})}
-    if not existing:
+    rows_by_id = {row["id"]: row for row in store.read({"entity": "automation"})}
+    if not rows_by_id:
         for row in _STARTER_AUTOMATIONS:
             store.apply({"entity": "automation", "op": "insert", "data": row}, by="system")
-            existing.add(row["id"])
+            rows_by_id[row["id"]] = row
+    elif "auto-morning-brief" in rows_by_id and not rows_by_id["auto-morning-brief"].get("model"):
+        store.apply(
+            {"entity": "automation", "op": "update", "id": "auto-morning-brief", "data": {"model": "code"}},
+            by="system",
+        )
     for row in _NEWSLETTER_AUTOMATIONS:
-        if row["id"] not in existing:
+        if row["id"] not in rows_by_id:
             store.apply({"entity": "automation", "op": "insert", "data": row}, by="system")
 
 
