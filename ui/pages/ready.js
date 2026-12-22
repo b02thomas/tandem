@@ -135,12 +135,13 @@ function cardHtml(c, cls = '') {
     <footer class="ac-f">
       <button class="ac-x" data-act="ac-dismiss" data-c="${esc(c.id)}" title="Dismiss (⌫)">${ic('x', 16)}</button>
       <button class="btn ac-chat" data-act="ac-chat" data-c="${esc(c.id)}" title="Mit Tandem im Chat besprechen">${ic('chat', 14)}Chat</button>
-      ${c.draft ? `<button class="btn ac-edit ${R.edit === c.id ? 'on' : ''}" data-act="ac-edit" data-c="${esc(c.id)}" title="Edit (E)">${ic('pencil', 14)}${R.edit === c.id ? 'Done' : 'Edit'}</button>` : ''}
+      ${c.draft ? `<button class="btn ac-edit ${R.edit === c.id ? 'on' : ''}" data-act="ac-edit" data-c="${esc(c.id)}" title="${J.t('Bearbeiten (E)', 'Edit (E)')}">${ic('pencil', 14)}${R.edit === c.id ? J.t('Fertig', 'Done') : J.t('Bearbeiten', 'Edit')}</button>` : ''}
       <button class="ac-cta" data-act="ac-send" data-c="${esc(c.id)}">${ctaTile}<span>${esc(c.cta)}</span><span class="kbd">⌘↵</span></button>
     </footer>
     <div class="ac-tool">${ic('shield', 11)} Runs <code>${esc(c.tool)}</code> only after you press the button · 5 s to undo<span class="sp"></span><span class="ac-file" title="Each card is a Markdown file in your workspace; the parked run waits in agent-state.db">${ic('doc', 11)}${esc(c.file)}</span></div>
   </article>`;
 }
+J.renderApprovalCard = cardHtml;
 
 /* ---------- page ---------- */
 J.page('ready', {
@@ -223,7 +224,18 @@ J.act['ac-prev'] = () => { if (R.i > 0) { R.i--; go('in-l'); } };
 J.act['ac-expand'] = (el) => { R.open[el.dataset.c] = !R.open[el.dataset.c]; J.renderStage(true); };
 J.act['ac-orig'] = (el) => { R.open[el.dataset.c + 'd'] = !R.open[el.dataset.c + 'd']; J.renderStage(true); };
 J.act['ac-expand-mig'] = (el) => { R.open[el.dataset.c + 'm'] = !R.open[el.dataset.c + 'm']; J.renderStage(true); };
-J.act['ac-edit'] = (el) => { const c = card(el.dataset.c); if (R.edit === c.id) { R.edit = null; } else { R.edit = c.id; edit(c.id, { updated: null }); } J.renderStage(true); };
+J.act['ac-edit'] = (el) => {
+  const c = card(el.dataset.c);
+  if (!c) return;
+  if (R.edit === c.id) { R.edit = null; } else { R.edit = c.id; edit(c.id, { updated: null }); }
+  J.renderStage(true);
+  if (R.edit === c.id) {
+    requestAnimationFrame(() => {
+      const ta = document.querySelector(`.acard[data-card="${CSS.escape(c.id)}"] .ac-ta`);
+      if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); ta.style.height = ta.scrollHeight + 'px'; }
+    });
+  }
+};
 J.act['ac-chat'] = async (el) => {
   const c = card(el.dataset.c);
   if (!c) return;

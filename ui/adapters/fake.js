@@ -523,10 +523,20 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       emit('voice.state', { state: 'thinking', runId, agent, via });
       chatRuns.set(runId, agent); setStatus(agent, 'running');
       const response = reply(a, text);
+      const stepList = Array.isArray(response.steps) ? response.steps : [];
+      if (stepList.length) {
+        stepList.forEach((stepName, idx) => {
+          setTimeout(() => cancelled.has(runId) || emit('run', {
+            runId, agent, thread: agent, via, kind: 'step',
+            data: { label: stepName, status: 'done', result: idx === 0 ? 'bereit' : '' },
+          }), 40 + idx * 45);
+        });
+      }
       const pieces = response.text.match(/.{1,24}(?:\s|$)/g) || [response.text];
+      const streamStart = stepList.length ? 160 : 100;
       pieces.forEach((piece, index) => setTimeout(() => cancelled.has(runId) || emit('run', {
         runId, agent, thread: agent, via, kind: 'progress', data: { text: pieces.slice(0, index + 1).join('') },
-      }), 100 + index * 90));
+      }), streamStart + index * 90));
       setTimeout(() => {
         if (cancelled.has(runId)) return;
         chatRuns.delete(runId); setStatus(agent, 'idle');
