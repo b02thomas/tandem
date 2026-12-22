@@ -20,7 +20,7 @@ def handlers(store):
 
 def test_all_committed_tool_schemas_are_valid_and_match_callable_inputs(store):
     registry = create_registry(store)
-    assert len(registry.schemas) == 57
+    assert len(registry.schemas) == 56
     assert {"workspace.list_projects", "workspace.list_cards", "workspace.list_updates", "workspace.list_runs",
             "workspace.search_files", "doc.create_pdf", "doc.create_docx", "doc.create_xlsx", "doc.create_pptx", "doc.read",
             "project.onboard",
@@ -76,7 +76,6 @@ WRITE_CASES = [
     ("log_workout", {"day": 2, "sport": "run", "title": "Easy run", "duration_min": 30, "distance_km": 5.2}, "workout"),
     ("save_week_template", {"name": "Mixed week"}, "workout_template"),
     ("set_weekly_goals", {"sessions": 4, "distance_km": 20, "volume_kg": 10000, "active_min": 250, "protein_g": 140}, "fitness_goals"),
-    ("spawn_agent", {"name": "Researcher", "role": "Research", "model": "codex", "avatar": "R", "scopes": ["Projects"], "sandbox_policy": "read-only"}, "agent"),
 ]
 
 

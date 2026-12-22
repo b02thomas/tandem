@@ -40,7 +40,7 @@ REACH.update(dict.fromkeys((
     "calendar.read", "calendar.update", "calendar.delete",
     "create_automation", "create_event", "create_file", "create_folder", "create_project", "draft_message",
     "export_accounting", "import_bank_csv", "import_health", "inbox.draft", "log_meal", "log_sleep", "log_vitals",
-    "log_weight", "log_workout", "mail.assign_project", "mail.triage_batch", "save_week_template", "set_weekly_goals", "spawn_agent",
+    "log_weight", "log_workout", "mail.assign_project", "mail.triage_batch", "save_week_template", "set_weekly_goals",
     "tasks.create", "tasks.list", "tasks.complete",
     "doc.create_pdf", "doc.create_docx", "doc.create_xlsx", "doc.create_pptx", "doc.read",
     "project.onboard",
@@ -349,8 +349,6 @@ def _invoke(
         for row in store.read({"entity": "invoice"}):
             writer.writerow([row["vendor"], row["amt"], row["date"], row["due"], row["cat"], str(row["tax"]).lower(), row["status"]])
         return {"filename": f"accounting-{_slug(args['period'])}.csv", "mime_type": "text/csv", "content": stream.getvalue()}
-    if name == "spawn_agent":
-        return _insert(store, "agent", {"id": _slug(args["name"]), "name": args["name"], "role": args["role"], "model": args["model"], "av": "AG", "scopes": args.get("scopes", []), "sandbox": args["sandbox_policy"], "color": args.get("avatar")})
     if name == "draft_message":
         return _insert(store, "message", {"id": _id(), "agent": "main", "day": date.today().isoformat(), "who": "main", "text": f"Draft to {args['to']} via {args['channel']}\n{args.get('subject', '')}\n{args['body']}"})
     if name == "add_triage_rule":

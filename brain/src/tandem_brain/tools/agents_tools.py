@@ -17,7 +17,9 @@ import json
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from tandem_brain.errors import CommandError
 from tandem_brain.harness.context import CURRENT_RUN
@@ -40,6 +42,16 @@ def _caller_agent_id(harness: Any) -> str:
         if run is not None and isinstance(run.agent, dict):
             return str(run.agent.get("id") or "")
     return "main"
+
+
+def _harness_id(root: Path, said: str) -> str:
+    """The harness folder a model means: people and models write "Codex" for codex."""
+    known = {str(item["id"]): str(item.get("name") or item["id"]) for item in load_workspace(root).harnesses if not item.get("error")}
+    wanted = said.strip().casefold()
+    match = next((key for key, name in known.items() if wanted in (key.casefold(), name.casefold())), None)
+    if match is None:
+        raise CommandError("unknown_harness", f"There is no harness {said!r}. Use one of: {', '.join(sorted(known))}")
+    return match
 
 
 def _worktree_stat(run_dir: Path) -> str:
@@ -100,19 +112,19 @@ def create_tools(
     agent_list.__name__ = agent_list.__qualname__ = "agent.list"
 
     async def agent_spawn(
-        name: str,
-        role: str,
-        harness_id: str = "deepagents",
-        project: str = "",
-        folder: str = "",
-        worktree: bool = False,
-        model: str = "",
-        network: bool = False,
-        terminal: bool = False,
-        task: str = "",
-        write_mode: str = "",
+        name: Annotated[str, Field(description="Short display name; it must not be taken yet")],
+        role: Annotated[str, Field(description="What the agent is for, one or two sentences; it becomes its instructions")],
+        harness_id: Annotated[str, Field(description="What runs the agent: codex (OpenAI Codex), claude-code, gemini-cli or deepagents (Tandem's own, the default). Use the one the user names")] = "deepagents",
+        project: Annotated[str, Field(description="Project id from workspace_list_projects the agent may read. Leave out if none was named")] = "",
+        folder: Annotated[str, Field(description="Absolute path of a code folder outside the projects it works in. Not together with project")] = "",
+        worktree: Annotated[bool, Field(description="Work on a separate Git copy of the folder instead of the folder itself")] = False,
+        model: Annotated[str, Field(description="Model id as provider:model, only if the user names one. Otherwise leave it out")] = "",
+        network: Annotated[bool, Field(description="Internet access, only if the user asked for it")] = False,
+        terminal: Annotated[bool, Field(description="Shell commands, only if the user asked for them")] = False,
+        task: Annotated[str, Field(description="First task, started right away. Leave out to only create the agent")] = "",
+        write_mode: Annotated[str, Field(description="folder: may write in the whole project or folder. research_only: only in its research folder. Leave out for the safe default")] = "",
     ) -> str:
-        """Create a real folder-backed agent (Agents/<id>/AGENT.md) targeting a project, arbitrary folder, or Git worktree, and optionally start a background task immediately (similar to orca cli)."""
+        """Create a new agent that appears in the app's sidebar, run by Codex, Claude Code, Gemini CLI or Tandem itself, and optionally start its first task."""
         depth = _run_depth(harness, CURRENT_RUN.get())
         if depth >= 2:
             raise CommandError("depth_limit", "Maximum subagent nesting depth (2) reached")
@@ -123,10 +135,14 @@ def create_tools(
         payload: dict[str, Any] = {
             "name": name,
             "role": role,
-            "harness": harness_id or "deepagents",
+            "harness": _harness_id(root, harness_id or "deepagents"),
             "network": bool(network),
             "terminal": bool(terminal),
         }
+        if not model and payload["harness"] == "deepagents":
+            configured = getattr(harness, "default_model", None)
+            configured = configured({"id": "main"}) if callable(configured) else configured
+            model = (configured.get("model") if isinstance(configured, dict) else configured) or ""
         if model:
             payload["model"] = model
         if project:
@@ -137,9 +153,14 @@ def create_tools(
             payload["worktree"] = True
         if write_mode:
             payload["write_mode"] = write_mode
-        created = create_fn(payload)
-        if asyncio.iscoroutine(created):
-            created = await created
+        try:
+            created = create_fn(payload)
+            if asyncio.iscoroutine(created):
+                created = await created
+        except CommandError as error:
+            if error.code == "harness_missing" and error.data.get("install"):
+                raise CommandError(error.code, f"{error}. The user can install it with: {error.data['install']}", **error.data) from None
+            raise
         agent_id = created["id"]
         result: dict[str, Any] = {"ok": True, "agent_id": agent_id, "created": created}
         if task and task.strip():
