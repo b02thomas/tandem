@@ -12,9 +12,9 @@ Users click **Update** inside the floating `UpdateCard` (`ui/app-update.js`) ins
 
 ## Current Status in This Repo
 
-- **UI & Bridge**: Ready (`ui/app-update.js`, `ui/app-update.css`, `desktop/src/main.rs` `to_workspace` + `app_update` + progress streaming).
-- **CI Workflows**: Present at `.github/workflows/release.yml` and `.github/workflows/update-feed.yml`.
-- **Switch**: Currently **OFF** (`UPDATES_ENABLED = false` in `desktop/src/main.rs`, `createUpdaterArtifacts: false` in `desktop/tauri.conf.json`, updater plugin not yet registered in `main()`).
+- **UI & Bridge**: Active (`ui/app-update.js`, `ui/app-update.css`, `desktop/src/main.rs` `to_workspace` + `app_update` + progress streaming).
+- **CI Workflows**: Active at `.github/workflows/release.yml` and `.github/workflows/update-feed.yml` (runs on `release: [published]`).
+- **Switch**: **ON** (`UPDATES_ENABLED = true`, `createUpdaterArtifacts: true`, `tauri_plugin_updater` registered, signing secrets set in GitHub Actions).
 
 ## Part 1: One-Time Activation Checklist
 

@@ -11,7 +11,7 @@ const card = (id) => J.cards.find((x) => x.id === id);
 const edit = (id, data) => { edits[id] = { ...edits[id], ...data }; };
 const decided = async (call) => { const result = await call; await refresh('card'); return result; }; // re-read after a cards.* command
 const appName = (id) => J.APPS[id]?.name || id || 'Tandem';
-const orig = (c) => { const t = c.thread && th(c.thread); return t ? { from: t.from, meta: `${appName(t.src)}${t.acct ? ' · ' + t.acct : ''}${t.time ? ' · ' + t.time : ''}`, text: t.body } : null; };
+const orig = (c) => { const t = c.thread && th(c.thread); return t ? { from: t.from, meta: `${appName(t.src)}${t.acct ? ' · ' + t.acct : ''}${t.time ? ' · ' + J.fmtMailTime(t.time, { full: true }) : ''}`, text: t.body } : null; };
 const actionError = (title, e) => J.toast({ kind: 'warn', title, body: e?.message || 'The brain did not confirm this action. Try again.' });
 // Use the local calendar at picker time, including after the window stays open overnight.
 const weekday = (date) => date.toLocaleDateString('en-US', { weekday: 'short' });
@@ -28,7 +28,7 @@ const live = () => J.cards.filter((c) => c.status === 'open' && (R.filter === 'a
 const cur = () => { const l = live(); if (R.i >= l.length) R.i = Math.max(0, l.length - 1); return l[R.i]; };
 
 /* ---------- card parts ---------- */
-const kindLbl = { email: 'Email', reply: 'Reply', 'shift+reply': 'Calendar + reply', file: 'Filing', shift: 'Calendar change', automation: 'New automation', folder_migration: 'Folders', wearable_reconnect: 'Reconnect',
+const kindLbl = { email: 'Email', reply: 'Reply', post: 'Post', 'shift+reply': 'Calendar + reply', file: 'Filing', shift: 'Calendar change', automation: 'New automation', folder_migration: 'Folders', wearable_reconnect: 'Reconnect',
   workout_plan: 'Week plan', plan_adjust: 'Lighter session', subscription_add: 'Subscription', scope_grant: 'Agent access', harness_install: 'Install CLI' };
 // §22: each card kind with its own body; a kind without one shows its fields as before.
 const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -47,9 +47,15 @@ function draftBlock(c) {
   if (!c.draft) return '';
   const edited = c.edited != null && c.edited !== c.draft, updated = c.updated;
   const body = c.edited ?? c.draft;
+  const isPost = c.kind === 'post';
+  const charLimit = isPost ? (c.src === 'x' ? 280 : c.src === 'linkedin' ? 3000 : 0) : 0;
+  const overLimit = charLimit > 0 && body.length > charLimit;
+  const headerIcon = isPost ? 'send' : 'reply';
+  const headerTitle = isPost ? `Post to ${appName(c.src)}` : `Reply to ${esc(c.to)}`;
+  const countPill = charLimit > 0 ? `<span class="pill ${overLimit ? 'r' : ''}" style="font-family:var(--mono)">${body.length}/${charLimit}</span>` : '';
   return `<div class="ac-blk ac-draft ${R.edit === c.id ? 'editing' : ''}">
-    <div class="ac-bh">${ic('reply', 14)}<b>Reply to ${esc(c.to)}</b><span class="tiny muted">${appName(c.src)}${c.acct ? ' · ' + c.acct : ''}</span><span class="sp"></span>${updated ? '<span class="ac-tag up">Updated</span>' : edited ? '<span class="ac-tag ed">Edited</span>' : '<span class="ac-tag">Draft</span>'}</div>
-    <div class="ac-to"><span class="muted">To</span>${esc(c.to)}</div>
+    <div class="ac-bh">${ic(headerIcon, 14)}<b>${headerTitle}</b><span class="tiny muted">${appName(c.src)}${c.acct ? ' · ' + c.acct : ''}</span><span class="sp"></span>${countPill}${updated ? '<span class="ac-tag up">Updated</span>' : edited ? '<span class="ac-tag ed">Edited</span>' : '<span class="ac-tag">Draft</span>'}</div>
+    ${c.to ? `<div class="ac-to"><span class="muted">To</span>${esc(c.to)}</div>` : ''}
     ${R.edit === c.id ? `<textarea class="ac-ta" data-in="ac-edit" data-c="${esc(c.id)}" spellcheck="false">${esc(body)}</textarea><div class="tiny muted" style="margin-top:6px">${ic('brain', 11)} Your changes become a style note for the next draft · <span class="kbd">⌘↵</span> send</div>`
       : `<div class="ac-body">${updated ? esc(body).replace(esc(updated), `<mark>${esc(updated)}</mark>`) : esc(body)}</div>`}
     ${edited || updated ? `<button class="ac-link" data-act="ac-orig" data-c="${esc(c.id)}">${R.open[c.id + 'd'] ? 'Hide' : 'See'} original draft</button>${R.open[c.id + 'd'] ? `<div class="ac-body ac-old">${esc(c.draft)}</div>` : ''}` : ''}

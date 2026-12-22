@@ -133,6 +133,9 @@ J.APPS = {
   notion: { name: 'Notion', bg: '#FFFFFF', fg: '#111', g: 'N', cat: 'Docs' },
   dropbox: { name: 'Dropbox', bg: '#0061FF', fg: '#fff', g: 'D', cat: 'Files' },
   drive: { name: 'Google Drive', bg: '#FFFFFF', fg: '#188038', g: '▲', cat: 'Files' },
+  linkedin: { name: 'LinkedIn', bg: '#0A66C2', fg: '#fff', g: 'in', cat: 'Social' },
+  x: { name: 'X', bg: '#111111', fg: '#fff', g: 'X', cat: 'Social' },
+  vercel: { name: 'Vercel', bg: '#000000', fg: '#fff', g: '▲', cat: 'Deploy' },
 };
 // Cards Tandem prepares itself (folders, week plan, agent access) carry the app id `tandem`, which is no connected app.
 const OWN_TILES = { tandem: { bg: 'var(--accent)', fg: '#fff', g: 'T' } };
@@ -522,6 +525,21 @@ J.dialog = (key, data = {}) => {
     if (f.type === 'hidden') return `<input type="hidden" ${attrs} value="${esc(v)}">`;
     let ctl;
     if (f.type === 'select') ctl = `<select ${attrs}>${f.opts.map((o) => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`; }).join('')}</select>`;
+    else if (f.type === 'searchable_select') {
+      const opts = (f.opts || []).map((o) => Array.isArray(o) ? [String(o[0]), String(o[1])] : [String(o), String(o)]);
+      const curLabel = opts.find(([val]) => val === String(v))?.[1] || (v ? String(v) : (f.empty || 'None selected'));
+      ctl = `<div class="ss-wrap" data-ss-wrap="${esc(f.k)}">
+        <input type="hidden" ${attrs} value="${esc(v)}">
+        <div class="ss-bar">
+          <input type="search" class="ss-search" data-ss-for="${esc(f.k)}" placeholder="${esc(f.ph || 'Search…')}" autocomplete="off" aria-label="Search ${esc(f.label || f.k)}">
+          <span class="pill ss-cur" data-ss-cur="${esc(f.k)}" title="${esc(curLabel)}">${esc(curLabel)}</span>
+        </div>
+        <div class="ss-list" role="listbox" aria-label="${esc(f.label || f.k)}" data-ss-list="${esc(f.k)}">
+          ${opts.length ? opts.map(([val, lab]) => `<button type="button" role="option" class="ss-opt ${val === String(v) ? 'on' : ''}" aria-selected="${val === String(v)}" data-act="ss-pick" data-ss-k="${esc(f.k)}" data-v="${esc(val)}" data-lab="${esc(lab)}"><span class="ss-label">${esc(lab)}</span>${val === String(v) ? J.ic('check', 12) : ''}</button>`).join('') : `<div class="ss-empty">${esc(f.empty || 'No options available')}</div>`}
+          <div class="ss-empty ss-nomatch" hidden>No matching options</div>
+        </div>
+      </div>`;
+    }
     else if (f.type === 'textarea') ctl = `<textarea ${attrs} placeholder="${esc(f.ph || '')}">${esc(v)}</textarea>`;
     else if (f.type === 'seg') ctl = `<div class="seg ${f.cls || ''}" ${attrs} data-type="seg">${f.opts.map((o) => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<button type="button" data-v="${esc(val)}" class="${String(val) === String(v) ? 'on' : ''}">${lab}</button>`; }).join('')}</div>`;
     else if (f.type === 'checks') { const arr = Array.isArray(v) ? v : (f.val || []); ctl = `<div class="chips" ${attrs} data-type="checks">${f.opts.map((o) => `<button type="button" class="chip ${arr.includes(o) ? 'on' : ''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`; }
@@ -554,6 +572,99 @@ J.dlgVals = () => {
 function updateLive() { if (curDlg?.d.live) { const el = $('#dlg-live'); if (el) el.innerHTML = curDlg.d.live({ ...curDlg.data, ...J.dlgVals() }); } }
 J.closeDlg = () => { $('#modal').classList.remove('open'); curDlg = null; };
 J.act['dlg-x'] = J.closeDlg;
+J.lang = () => {
+  const v = setting('ui.lang');
+  return v === 'de' ? 'de' : 'en';
+};
+const SUGG_DE = {
+  'sug-nl-cleanup': {
+    title: 'Newsletter aufräumen',
+    why: 'Newsletter gesammelt archivieren und vor jeder Verschiebung nachfragen.',
+    ev: ['12 archiviert', '3 Absender'],
+    tl: 'Fr 17:00',
+    act: 'Skill newsletter-cleanup ausführen',
+  },
+  'sug-member-replies': {
+    title: 'Mitglieder-Fragen',
+    why: 'Antworten auf wiederkehrende Beitragsfragen anhand deiner Unterlagen entwerfen.',
+    ev: ['4 Antworten', 'Satzung §7'],
+    tl: 'Mail von einem Vereinsmitglied',
+    act: 'Antwort mit antwort-mitglied entwerfen',
+  },
+  'sug-tax-export': {
+    title: 'Monatlicher Steuer-Export',
+    why: 'Belege regelmäßig bündeln und nach research/exports/ exportieren.',
+    ev: ['2 Exporte', '42 Belege'],
+    tl: 'Mo 09:00',
+    act: 'Belege nach research/exports/ exportieren',
+  },
+};
+J.suggText = (s) => {
+  if (J.lang() === 'de' && s?.id && SUGG_DE[s.id]) return { ...s, ...SUGG_DE[s.id] };
+  return s;
+};
+J.fmtMailTime = (raw, { full = false } = {}) => {
+  const str = String(raw ?? '').trim();
+  if (!str) return '';
+  let d = null;
+  if (/^\d{10,13}$/.test(str)) {
+    const n = Number(str);
+    d = new Date(str.length === 10 ? n * 1000 : n);
+  } else if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(str) || /^[A-Za-z]{3},\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{4}\s+\d{2}:\d{2}/.test(str)) {
+    d = new Date(str);
+  }
+  if (!d || Number.isNaN(d.getTime())) return str;
+  const de = J.lang() === 'de';
+  const loc = de ? 'de-DE' : 'en-GB';
+  const now = new Date();
+  const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  const yest = new Date(now); yest.setDate(now.getDate() - 1);
+  const hhmm = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
+  if (full) {
+    const dayStr = d.toLocaleDateString(loc, { day: '2-digit', month: 'short', year: 'numeric' });
+    return `${dayStr} · ${hhmm}`;
+  }
+  if (sameDay(d, now)) return de ? `Heute ${hhmm}` : `Today ${hhmm}`;
+  if (sameDay(d, yest)) return de ? `Gestern ${hhmm}` : `Yesterday ${hhmm}`;
+  if (d.getFullYear() === now.getFullYear()) {
+    const dm = d.toLocaleDateString(loc, { day: 'numeric', month: 'short' });
+    return `${dm} · ${hhmm}`;
+  }
+  return d.toLocaleDateString(loc, { day: '2-digit', month: '2-digit', year: 'numeric' });
+};
+J.act['ss-pick'] = (el) => {
+  const k = el.dataset.ssK, val = el.dataset.v ?? '', lab = el.dataset.lab ?? val;
+  const wrap = el.closest('[data-ss-wrap]');
+  if (!wrap) return;
+  const hidden = wrap.querySelector(`[data-k="${k}"]`);
+  if (hidden) hidden.value = val;
+  const cur = wrap.querySelector(`[data-ss-cur="${k}"]`);
+  if (cur) { cur.textContent = lab; cur.title = lab; }
+  J.$$('.ss-opt', wrap).forEach((b) => {
+    const on = b === el;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+    const oldCheck = b.querySelector('svg');
+    if (oldCheck) oldCheck.remove();
+    if (on) b.insertAdjacentHTML('beforeend', J.ic('check', 12));
+  });
+  updateLive();
+};
+document.addEventListener('input', (e) => {
+  const inp = e.target;
+  if (!inp?.classList?.contains('ss-search')) return;
+  const wrap = inp.closest('[data-ss-wrap]');
+  if (!wrap) return;
+  const q = inp.value.trim().toLowerCase();
+  let shown = 0;
+  J.$$('.ss-opt', wrap).forEach((b) => {
+    const match = !q || `${b.dataset.v || ''} ${b.dataset.lab || ''}`.toLowerCase().includes(q);
+    b.hidden = !match;
+    if (match) shown += 1;
+  });
+  const nm = wrap.querySelector('.ss-nomatch');
+  if (nm) nm.hidden = shown > 0;
+});
 // ok() may be async (it writes through the brain): the dialog stays open until it settles, and false keeps it open.
 J.act['dlg-ok'] = async () => { if (!curDlg) return; const v = J.dlgVals(); const r = await (curDlg.d.ok ? curDlg.d.ok(v, curDlg.data) : null); if (r === false) return; J.closeDlg(); };
 J.confirm = ({ title, body, tool, ok_label = 'Approve', ok, danger }) => {

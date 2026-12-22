@@ -3,8 +3,10 @@
 # raw files and the API kept working). Runs when a release is published, or by hand.
 name: Update feed
 
-# Neutralized for Jarvis: in-app updates are off, so this only runs by hand and nothing reads the feed.
+# Mirror latest.json to the `updates` branch whenever a release is published, or by hand.
 on:
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
