@@ -21,6 +21,7 @@ from tandem_brain.automations import Automations
 from tandem_brain.fitness import Fitness
 from tandem_brain.updates import ROUTE as UPDATES_ROUTE, TICK as UPDATES_TICK, Updates
 from tandem_brain.connectors.composio import SensesComposioClient, connector_commands
+from tandem_brain.evals import benchmark
 from tandem_brain.events import Hub
 from tandem_brain.folders import config_file
 from tandem_brain.harness.detection import detection_commands
@@ -682,6 +683,7 @@ def main() -> None:
     except Exception:  # the brain still starts; the card comes on the next start
         log.exception("folder migration plan failed")
     commands.update(_run_commands(modules.harness))
+    commands.update(benchmark.commands(config.home, modules.harness))
     commands.update(modules.automations.commands())
     task_module = Tasks(store, modules.chat.send)
     commands.update(task_module.commands())

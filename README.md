@@ -83,6 +83,12 @@ tandem project onboard "Client Portal" --type client --goal "Customer dashboard"
 # Clean up legacy duplicate or 0-minute rest-day workouts
 tandem fitness cleanup
 tandem fitness cleanup --apply
+
+# Measure how well Tandem picks its tools, and turn real failures into new test cases (stays in Data/evals/)
+tandem eval learn
+tandem eval add --from real-1a2b3c4d --tool workspace_list_projects
+tandem eval run
+tandem eval history
 ```
 
 ## Shortcuts

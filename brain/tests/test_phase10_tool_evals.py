@@ -1,8 +1,8 @@
-"""M41 T41.4: the 20 benchmark requests, replayed without a model."""
+"""M41 T41.4: the benchmark requests, replayed without a model."""
 
 import pytest
 
-from tandem_brain.evals.tool_calling import CASES, Case, run_case, stand_ins
+from tandem_brain.evals.tool_calling import CASES, Case, run_case, stand_ins, tool_names
 from tandem_brain.store import Store
 
 
@@ -18,14 +18,16 @@ async def test_a_wrong_or_failed_choice_does_not_count():
     failing = Case("failing", "Termin löschen", ("calendar_delete",), (("calendar_delete", {}),))
     result = await run_case(failing)
     assert result["failed"] and not result["right"]
+    other = Case("other", "Codex-Agent anlegen", ("agent_spawn",), (("agent_spawn", {"name": "Scout", "role": "Code", "harness_id": "gemini-cli"}),), args={"harness_id": "codex"})
+    assert not (await run_case(other))["right"], "the right tool with the wrong choice in it"
 
 
 def test_cases_name_real_tools_and_nothing_real_can_run(tmp_path):
     store = Store(":memory:")
     try:
         tools = stand_ins(tmp_path, store)
-        names = {fn.__name__.replace(".", "_") for fn in tools} | {"ls", "glob", "grep", "read_file"}
-        assert len(CASES) == 20
+        names = tool_names()
+        assert len({case.id for case in CASES}) == len(CASES) >= 20
         for case in CASES:
             assert {*case.one_of, *case.never, *case.also, *(name for name, _ in case.recorded)} <= names, case.id
         assert {fn.__code__.co_qualname for fn in tools} == {"_stand_in.<locals>.call"}

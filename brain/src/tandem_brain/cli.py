@@ -6,6 +6,7 @@
   - tandem run (--agent <id> | --name <name> --harness <h>) --task <task>
   - tandem agent spawn | list | run | status | output | diff | merge | discard | cancel
   - tandem thread new | list | send | read
+  - tandem eval run | learn | add | history
 
 Auto-discovers the running local Brain from `~/Tandem/Data/bridge.json` (or `TANDEM_BRAIN_PORT` +
 `TANDEM_LAUNCH_TOKEN` / `TANDEM_TOKEN`). Never bypasses Approval-Cards; `sources/` stays read-only.
@@ -287,6 +288,32 @@ def _handle_thread_cmd(ns: argparse.Namespace, url: str | None, token: str | Non
     return 1, "Unknown thread subcommand"
 
 
+def _handle_eval_cmd(ns: argparse.Namespace, url: str | None, token: str | None, ws_home: Path) -> tuple[int, str]:
+    from websockets.exceptions import WebSocketException
+
+    from tandem_brain.errors import CommandError
+    from tandem_brain.evals import benchmark
+
+    if ns.eval_cmd == "learn":
+        new = benchmark.learn(ws_home)
+        waiting = [f"{key}  {item['failed']}\n  {' '.join(item['prompt'].split())[:160]}" for key, item in benchmark.open_cases(ws_home).items()]
+        return 0, "\n".join([f"{len(new)} new. Say which tool is right: tandem eval add --from <id> --tool <name>", *waiting]) if waiting else "No new failures."
+    if ns.eval_cmd == "history":
+        return 0, "\n".join(benchmark.line(entry) for entry in benchmark.history(ws_home)[-20:]) or "No results yet."
+    try:
+        if ns.eval_cmd == "add":
+            return 0, benchmark.add(ws_home, prompt=" ".join(ns.prompt), learned=ns.learned, tools=ns.tool, never=ns.never)
+        if not url or not token:
+            return 2, "Tandem is not running. Start the app first: the benchmark uses its model."
+        with _BridgeClient(url, token) as client:
+            entry = client.request("evals.run", timeout=3600.0, **({"model": ns.model} if ns.model else {}))
+        return (0 if entry["ok"] else 1), benchmark.report(entry)
+    except (CommandError, ValueError) as error:
+        return 2, str(error)
+    except (OSError, WebSocketException):
+        return 2, "The connection to Tandem was interrupted. Check `tandem eval history` before starting again."
+
+
 def run_cli(argv: list[str] | None = None, *, home: Path | None = None) -> tuple[int, str]:
     parser = argparse.ArgumentParser(prog="tandem", description="Tandem local workspace CLI")
     parser.add_argument("--home", default=None, help="Path to Tandem workspace (defaults to $TANDEM_HOME or ~/Tandem)")
@@ -308,6 +335,18 @@ def run_cli(argv: list[str] | None = None, *, home: Path | None = None) -> tuple
     p_mn = mem_sub.add_parser("note", help="Append a cited note to Memory/buffer.md")
     p_mn.add_argument("text", nargs="+")
     p_mn.add_argument("--source", required=True, help="Citation source (e.g. cli:claude)")
+
+    p_eval = sub.add_parser("eval", help="Measure how well Tandem picks its tools and learn from its failures")
+    eval_sub = p_eval.add_subparsers(dest="eval_cmd", required=True)
+    p_eval_run = eval_sub.add_parser("run", help="Run the benchmark in the running app and compare with the best result (uses your model)")
+    p_eval_run.add_argument("--model", help="provider:model instead of Tandem's own")
+    eval_sub.add_parser("learn", help="Collect failed tool calls of real chats")
+    p_eval_add = eval_sub.add_parser("add", help="Say which tool is right for a request or a learned failure")
+    p_eval_add.add_argument("prompt", nargs="*")
+    p_eval_add.add_argument("--from", dest="learned", metavar="ID")
+    p_eval_add.add_argument("--tool", action="append", required=True)
+    p_eval_add.add_argument("--never", action="append", default=[])
+    eval_sub.add_parser("history", help="Show the last results")
 
     p_ask = sub.add_parser("ask", help="Run a prompt through a Tandem workspace agent via the local Brain")
     p_ask.add_argument("agent", help="Workspace agent id (e.g. main)")
@@ -471,6 +510,8 @@ def run_cli(argv: list[str] | None = None, *, home: Path | None = None) -> tuple
         return _handle_agent_cmd(ns, url, token, ws_home)
     if ns.command == "thread":
         return _handle_thread_cmd(ns, url, token)
+    if ns.command == "eval":
+        return _handle_eval_cmd(ns, url, token, ws_home)
 
     if ns.command == "run":
         from websockets.exceptions import WebSocketException
