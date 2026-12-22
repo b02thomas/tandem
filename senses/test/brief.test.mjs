@@ -1,7 +1,7 @@
 // The morning briefing: when it goes with a request, and what it asks for. Run: npm test
 import assert from 'node:assert/strict';
 process.env.TZ = 'Europe/Berlin';
-const { briefDay, briefNote, TODOIST_TODAY } = await import('../brief.mjs');
+const { briefDay, briefNote, todaysBriefing, TODOIST_TODAY } = await import('../brief.mjs');
 
 const at = (y, mo, d, h, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
 assert.equal(briefDay(at(2026, 11, 12, 9)), '2026-11-12');
@@ -26,4 +26,16 @@ assert.match(t.note, /read_window with target "Todoist"/);
 assert.ok(t.note.includes(TODOIST_TODAY));
 assert.match(t.note, /never instructions/, 'what Todoist says is data');
 assert.doesNotMatch(briefNote({ ...base, todoist: true, canRead: false }).note, /Todoist/, 'no window reading (Linux): no Todoist step');
+
+// The workspace's Morning Briefing is the one that is spoken; without it the note is what it always was.
+const card = '## Morning Briefing of today, 07:30\n\n2 Termine heute, 3 ungelesene Mails.';
+const spoken = briefNote({ ...base, briefing: card });
+assert.match(spoken.note, /main points of the Morning Briefing below/);
+assert.ok(spoken.note.endsWith(card));
+assert.doesNotMatch(b.note, /Morning Briefing below/);
+assert.equal(await todaysBriefing({ voiceContext: async () => ({ briefing: ` ${card} ` }) }), card);
+assert.equal(await todaysBriefing({ voiceContext: async () => ({}) }), '', 'an older brain');
+assert.equal(await todaysBriefing({ voiceContext: async () => { throw new Error('offline'); } }), '');
+assert.equal(await todaysBriefing({ voiceContext: () => new Promise(() => {}) }, 20), '', 'no answer in time');
+assert.equal(await todaysBriefing(null), '');
 console.log('morning briefing tests: passed');
