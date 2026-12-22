@@ -1068,13 +1068,23 @@ function scopeChips(a) {
 J.act['chat-access'] = () => {
   const a = current();
   if (!a) return;
-  const scope = a.scope || {};
+  const scope = { ...(a.scope || {}) };
   const sb = sandboxProfileOf(a);
   const row = (key, label, value) => `<dt>${label}</dt><dd data-chip="${key}">${esc(value)}</dd>`;
   const paths = value => Array.isArray(value) ? value.join(', ') : value;
   const dlg = document.createElement('dialog');
   dlg.className = 'chat-access';
   dlg.setAttribute('aria-label', 'Zugriff');
+  const controls = a.pinned ? '' : `<div class="chat-access-edit" role="group" aria-label="Zugriff anpassen">
+      <label class="chat-access-toggle">
+        <input type="checkbox" data-scope-toggle="network"${scope.network === true ? ' checked' : ''}>
+        <span><b>Netzwerk erlauben</b><small>Web- und externe Tools. Terminal-Netzwerk nur über die Allowlist.</small></span>
+      </label>
+      <label class="chat-access-toggle">
+        <input type="checkbox" data-scope-toggle="terminal"${scope.terminal === true ? ' checked' : ''}>
+        <span><b>Terminal erlauben</b><small>Auf macOS Dateien in freigegebenen Ordnern erstellen und verschieben</small></span>
+      </label>
+    </div>`;
   dlg.innerHTML = `<h2>${esc(a.name)} · Zugriff</h2>
     <dl>${row('sandbox', 'Sandbox', `${sb.label} (${sb.desc})`)}
     ${row('protection', 'Schutz', '~/.ssh, ~/.aws, Keychains & sources/ gesperrt')}
@@ -1082,8 +1092,40 @@ J.act['chat-access'] = () => {
     ${row('write', 'Schreiben', paths(scope.write) || '–')}
     ${a.pinned ? '' : row('network', 'Netzwerk', scope.network === true ? 'Egress-Proxy (Allowlist)' : 'Gesperrt') +
       row('terminal', 'Terminal', scope.terminal === true ? 'Erlaubt' : 'Gesperrt')}</dl>
-    <p>${a.pinned ? 'Externe Aktionen erfordern eine Freigabe.' : 'Diese Rechte gelten für die Werkzeuge des Agenten. Du kannst den Browser selbst öffnen.'}</p>
+    ${controls}
+    <p>${a.pinned ? 'Externe Aktionen erfordern eine Freigabe.' : 'Diese Rechte gelten für die Werkzeuge des Agenten ab dem nächsten Lauf. Du kannst den Browser selbst öffnen.'}</p>
     <form method="dialog"><button class="btn sm p">Schließen</button></form>`;
+  const updateSummary = (nextScope) => {
+    const nextSb = sandboxProfileOf({ ...a, scope: nextScope });
+    const set = (key, text) => { const el = dlg.querySelector(`[data-chip="${key}"]`); if (el) el.textContent = text; };
+    set('sandbox', `${nextSb.label} (${nextSb.desc})`);
+    set('network', nextScope.network === true ? 'Egress-Proxy (Allowlist)' : 'Gesperrt');
+    set('terminal', nextScope.terminal === true ? 'Erlaubt' : 'Gesperrt');
+  };
+  dlg.querySelectorAll('[data-scope-toggle]').forEach((input) => {
+    input.addEventListener('change', async () => {
+      const key = input.dataset.scopeToggle;
+      const desired = input.checked;
+      const prev = scope[key] === true;
+      const inputs = [...dlg.querySelectorAll('[data-scope-toggle]')];
+      inputs.forEach((el) => { el.disabled = true; });
+      try {
+        const res = await request('agents.set_scope', { id: a.id, [key]: desired });
+        const nextScope = res?.scope || { ...scope, [key]: desired };
+        Object.assign(scope, nextScope);
+        a.scope = nextScope;
+        updateSummary(nextScope);
+        await refresh('agent');
+        J.render();
+        J.toast({ kind: 'ok', title: 'Zugriff aktualisiert', body: `${a.name}: ${key === 'network' ? 'Netzwerk' : 'Terminal'} ${desired ? 'erlaubt' : 'gesperrt'} (ab nächstem Lauf).` });
+      } catch (error) {
+        input.checked = prev;
+        J.toast({ kind: 'warn', title: 'Zugriff konnte nicht geändert werden', body: error?.message || String(error) });
+      } finally {
+        inputs.forEach((el) => { el.disabled = false; });
+      }
+    });
+  });
   dlg.addEventListener('close', () => dlg.remove(), { once: true });
   dlg.addEventListener('keydown', e => e.stopPropagation());
   document.body.append(dlg);

@@ -75,6 +75,32 @@ test('spawn a Claude Code agent for Verein: dialog, sidebar row, scope chips, St
   expect(errs).toEqual([]);
 });
 
+test('access changes for an existing agent can be granted and revoked independently', async ({ page }) => {
+  await page.goto('/?page=chat');
+  await spawn(page, { name: 'Scope Probe', harness: 'claude-code', project: 'verein' });
+  await page.locator('[data-act="dlg-ok"]').click();
+  const access = page.locator('#page-h [data-act="chat-access"]');
+  await access.click();
+  const dialog = page.getByRole('dialog', { name: 'Zugriff' });
+  const network = dialog.getByRole('checkbox', { name: /Netzwerk erlauben/ });
+  const terminal = dialog.getByRole('checkbox', { name: /Terminal erlauben/ });
+  await expect(network).not.toBeChecked();
+  await expect(terminal).not.toBeChecked();
+  await terminal.check();
+  await expect(dialog.locator('[data-chip=terminal]')).toHaveText('Erlaubt');
+  await expect(network).not.toBeChecked();
+  await network.check();
+  await expect(dialog.locator('[data-chip=network]')).toContainText('Allowlist');
+  await dialog.getByRole('button', { name: 'Schließen' }).click();
+  await access.click();
+  await expect(network).toBeChecked();
+  await expect(terminal).toBeChecked();
+  await network.uncheck();
+  await expect(dialog.locator('[data-chip=network]')).toHaveText('Gesperrt');
+  await terminal.uncheck();
+  await expect(dialog.locator('[data-chip=terminal]')).toHaveText('Gesperrt');
+});
+
 test('archive pauses the agent, its DM reads only, restore brings it back', async ({ page }) => {
   const errs = watchErrors(page);
   await page.goto('/?page=chat');

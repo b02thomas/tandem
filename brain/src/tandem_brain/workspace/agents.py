@@ -235,9 +235,26 @@ def agent_commands(
         set_frontmatter(Path(entry["path"]), "model", model)
         return {"id": entry["id"], "model": model}
 
+    async def set_scope(args: dict[str, Any]) -> dict[str, Any]:
+        if args.get("id") == "main":
+            raise CommandError("bad_args", "Tandem itself cannot be restricted or widened here")
+        entry = agent(args.get("id"))
+        if "network" not in args and "terminal" not in args:
+            raise CommandError("bad_args", "Provide network and/or terminal")
+        current = dict(entry.get("scope") or {})
+        next_scope = dict(current)
+        for key in ("network", "terminal"):
+            if key in args:
+                val = args[key]
+                if not isinstance(val, bool):
+                    raise CommandError("bad_args", f"{key} must be a boolean")
+                next_scope[key] = val
+        set_frontmatter(Path(entry["path"]), "scope", next_scope)
+        return {"id": entry["id"], "scope": next_scope}
+
     return {
         "agents.create": create, "agents.list": listing, "agents.archive": archive, "agents.restore": restore,
-        "agents.set_context": set_context, "agents.set_model": set_model,
+        "agents.set_context": set_context, "agents.set_model": set_model, "agents.set_scope": set_scope,
     }
 
 
