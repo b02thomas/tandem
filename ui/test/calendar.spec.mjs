@@ -241,3 +241,136 @@ test('a meeting link can be opened, a place cannot', async ({ page, context }) =
   await page.click('.ev[data-e="ev_2"]');
   await expect(page.locator('.pn [data-act="hop-in"]')).toHaveCount(0);
 });
+
+/* ---------- typing, live changes and clicks at the same moment ---------- */
+// What an agent or a sync does: the store changes and the window repaints.
+const poke = (page) => page.evaluate(async () => {
+  await (await import('/brain.js')).apply({ entity: 'event', op: 'insert', data: { id: `x${Math.random()}`, title: 'Neu', wk: 2, day: 0, start: 9, dur: 1, cat: 'work', src: 'tandem', att: 0, hopTo: [] } });
+  (await import('/core.js')).J.refresh();
+});
+const retype = async (page, field, text) => { await page.locator(field).click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type(text); };
+
+test('what was just typed is part of the approval that is clicked next', async ({ page }) => {
+  await open(page, { events: [google()] });
+  await page.click('.ev'); await page.click('.pn [data-m="30"]');
+  await retype(page, '.pn [data-ek="title"]', 'Neuer Name');
+  await page.click('[data-act="cal-approve"]');
+  await expect.poll(async () => (await cardsNow(page)).map((c) => c.args)).toEqual([{ event_id: `${GOOGLE}:g1`, start: '14:30', title: 'Neuer Name' }]);
+  await expect(page.locator('.cal-undo')).toHaveText(/wird in Google geändert/);
+  await page.clock.runFor(8000);
+  await expect.poll(async () => { const e = await row(page, `${GOOGLE}:g1`); return [e.title, e.start]; }).toEqual(['Neuer Name', 14.5]);
+});
+
+test('a button and another event work right after typing', async ({ page }) => {
+  await open(page, { events: [ev(), google({ day: 3 }), google({ id: `${GOOGLE}:g2`, title: 'Anderer', day: 4 })] });
+  await page.click('.ev[data-e="ev_1"]');
+  await page.locator('.pn [data-ek="start"]').fill('16:00');
+  await page.click('.pn [data-m="30"]');
+  await expect.poll(async () => (await row(page, 'ev_1')).start).toBe(16.5);
+  await page.click('.ev[data-e$="g1"]');
+  await retype(page, '.pn [data-ek="title"]', 'X');
+  await page.click('.ev[data-e$="g2"]');
+  await expect(page.locator('.pn')).toHaveAttribute('data-ev', `${GOOGLE}:g2`);
+  await expect(page.locator('.cal-undo', { hasText: 'verworfen' })).toBeVisible();
+});
+
+test('a typed date counts when the field is left, and undo goes back to the old one', async ({ page }) => {
+  await open(page, { events: [ev({ day: 0 })] });
+  await page.click('.ev');
+  const field = page.locator('.pn [data-ek="date"]'), us = await page.evaluate(() => /^en/.test(navigator.language));
+  await field.click({ position: { x: 14, y: 10 } });
+  for (const part of us ? ['12', '24'] : ['24', '12']) { await page.keyboard.type(part, { delay: 60 }); expect(await row(page, 'ev_1')).toMatchObject({ wk: 2, day: 0 }); }
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => { const e = await row(page, 'ev_1'); return [e.wk, e.day]; }).toEqual([2, 3]);
+  await page.click('.cal-undo button');
+  await expect.poll(async () => { const e = await row(page, 'ev_1'); return [e.wk, e.day]; }).toEqual([2, 0]);
+});
+
+test('half-typed text survives a live change and is saved when the field is left', async ({ page }) => {
+  await open(page, { events: [ev()] });
+  await page.click('.ev');
+  await retype(page, '.pn [data-ek="start"]', '1');
+  await poke(page);
+  expect((await row(page, 'ev_1')).start).toBe(14);
+  await page.keyboard.type('7:15');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await row(page, 'ev_1')).start).toBe(17.25);
+  await page.locator('.pn [data-ek="notes"]').click();
+  await page.keyboard.type('Vertrag mitnehmen');
+  await poke(page);
+  await page.click('.pn [data-act="cal-close"]'); // nothing more was typed after the repaint
+  await expect.poll(async () => (await row(page, 'ev_1')).notes).toBe('Vertrag mitnehmen');
+});
+
+test('Escape in the side pane keeps what was typed', async ({ page }) => {
+  await open(page, { events: [ev()] });
+  await page.click('.ev');
+  await page.locator('.pn [data-ek="notes"]').click();
+  await page.keyboard.type('Vertrag');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.pn')).toHaveCount(0);
+  await expect.poll(async () => (await row(page, 'ev_1')).notes).toBe('Vertrag');
+});
+
+test('a started pop-up takes another time and survives the agenda; Enter twice adds one event', async ({ page }) => {
+  await open(page, { events: [] });
+  await page.click('.page-h [data-dlg="event"]');
+  await page.locator('#cp [data-cp="title"]').fill('Langer Titel');
+  await page.mouse.click(...(await at(page, '2026-12-25', 10)));
+  await expect(page.locator('#cp [data-cp="title"]')).toHaveValue('Langer Titel');
+  await expect(page.locator('#cp [data-cp="start"]')).toHaveValue('10:00');
+  await page.click('[data-act="cal-view"][data-v="agenda"]');
+  await expect(page.locator('#cp [data-cp="title"]')).toHaveValue('Langer Titel');
+  await page.locator('#cp [data-cp="title"]').focus();
+  await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
+  await expect(page.locator('#cp')).toHaveCount(0);
+  await page.clock.runFor(1000);
+  expect(await page.evaluate(async () => (await import('/brain.js')).read('event').map((e) => [e.title, e.day, e.start]))).toEqual([['Langer Titel', 4, 10]]);
+});
+
+test('a second change leaves the undo of the first one alone', async ({ page }) => {
+  await open(page, { events: [google(), ev({ day: 3 })] });
+  await page.click('.ev[data-e$="g1"]'); await page.click('.pn [data-m="30"]'); await page.click('[data-act="cal-approve"]');
+  await expect(page.locator('.cal-undo')).toHaveCount(1);
+  await page.click('.ev[data-e="ev_1"]'); await page.click('.pn [data-act="ag-done"]');
+  await expect(page.locator('.cal-undo')).toHaveCount(2);
+  await page.locator('.cal-undo', { hasText: 'Google' }).locator('button').click();
+  await page.clock.runFor(8000);
+  expect((await row(page, `${GOOGLE}:g1`)).start).toBe(14);
+  expect((await row(page, 'ev_1')).done).toBe(true);
+});
+
+test('after a restart a card shows the edited time it would really write', async ({ page }) => {
+  await open(page, { events: [google()], cards: [proposal('update', {}, { edited_args: { date: '2026-12-24', start: '18:00', duration_min: 60 }, outcome: { state: 'failed', code: 'not_connected', reason: 'raw' } })] });
+  await page.click('.ev.wait');
+  await expect(page.locator('#right .cc-w').last()).toContainText('18:00');
+});
+
+test('a weekly event stays in the other weeks while a change to it waits', async ({ page }) => {
+  await open(page, { events: [ev({ id: 'w', rep: true, wk: 0, title: 'Weekly' })],
+    cards: [proposal('update', { title: 'Weekly', calendar: 'tandem', weekly: true, from: { date: '2026-12-09', start: '14:00', end: '15:00', minutes: 60 }, to: { date: '2026-12-09', start: '16:00', end: '17:00', minutes: 60 } }, { args: { event_id: 'w', start: '16:00' } })] });
+  await expect(page.locator('.ev', { hasText: 'Weekly' })).toHaveCount(1);
+});
+
+test('the pane keeps its place on a live change, and a run that starts swallows no click', async ({ page }) => {
+  await open(page, { events: [ev()] });
+  await page.setViewportSize({ width: 1200, height: 560 });
+  await page.click('.ev');
+  await page.locator('.pn [data-ek="followup"]').click(); await page.keyboard.type('abc');
+  const top = () => page.evaluate(() => document.querySelector('.right-b').scrollTop);
+  const before = await top(); expect(before).toBeGreaterThan(0);
+  await poke(page);
+  expect(await top()).toBe(before);
+  const button = await page.locator('.pn [data-act="ag-done"]').boundingBox();
+  await page.mouse.move(button.x + 10, button.y + 10); await page.mouse.down();
+  await page.evaluate(async () => { await (await import('/brain.js')).request('runs.start', { name: 'n', agent: 'main', note: 'x' }); });
+  await page.waitForTimeout(150); await page.mouse.up();
+  await expect.poll(async () => (await row(page, 'ev_1')).done).toBe(true);
+});
+
+test('a bare meeting link from Google is not shown as something related', async ({ page }) => {
+  await open(page, { events: [google({ hopTo: ['https://meet.google.com/a'], hopIn: { url: 'https://meet.google.com/a', l: 'Meet' } })] });
+  await page.click('.ev');
+  await expect(page.locator('.pn [data-act="hop-in"]')).toBeVisible();
+  await expect(page.locator('.pn .hopto')).toHaveCount(0);
+});

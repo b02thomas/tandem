@@ -250,12 +250,14 @@ const runDone = new Map();
 J.addLane = async (name, agent, note, { done, onDone } = {}) => { const { runId } = await request('runs.start', { name, agent, note, done }); if (onDone) runDone.set(runId, onDone); await refresh('run'); renderRight(); };
 // Leaving a text field saves it, often with the mouse already down on the next button. A repaint before the button is
 // released would replace it, and the click would be lost.
-let pressed = false, dirty = false;
+let pressed = false, dirty = false, heldUntil = 0;
+const busy = () => pressed || Date.now() < heldUntil;
+J.hold = (ms) => { heldUntil = Date.now() + ms; }; // a half-typed date cannot be put back, so a repaint waits for it
 addEventListener('pointerdown', () => { pressed = true; }, true);
 for (const type of ['pointerup', 'pointercancel', 'blur']) addEventListener(type, (e) => { if (type !== 'blur' || e.target === window) pressed = false; }, true);
-J.released = () => new Promise((done) => { (function wait() { setTimeout(() => (pressed ? wait() : done()), pressed ? 30 : 0); })(); });
+J.released = () => new Promise((done) => { (function wait() { setTimeout(() => (busy() ? wait() : done()), busy() ? 30 : 0); })(); });
 function liveRefresh() {
-  if (!pressed) return J.refresh();
+  if (!busy()) return J.refresh();
   if (dirty) return;
   dirty = true; J.released().then(() => { dirty = false; J.refresh(); });
 }
@@ -282,7 +284,7 @@ J.watchRuns = () => {
     if (entity !== 'run') { liveRefresh(); return; }
     // Progress ticks move the bars in place; the pane is redrawn only when a run starts or ends.
     const now = J.lanes.map((l) => l.id + l.status).join();
-    if (now !== shown) { shown = now; renderRight(); if (['chat', 'tasks'].includes(J.S.page)) J.renderStage(true); return; }
+    if (now !== shown) { shown = now; J.released().then(() => { renderRight(); if (['chat', 'tasks'].includes(J.S.page)) J.renderStage(true); }); return; }
     J.lanes.forEach((l) => { const el = document.getElementById('lane-' + l.id); if (el) el.querySelector('.bar i').style.width = l.pct + '%'; });
   });
 };
@@ -403,6 +405,9 @@ function renderHead() {
   $('#page-h').innerHTML = `<div class="pt"><span class="pic">${J.ic(p.icon, 17)}</span><div style="min-width:0"><h1>${t}</h1>${sub ? `<p>${sub}</p>` : ''}</div></div>
     <div class="pa">${p.actions ? p.actions() : ''}</div>`;
 }
+/** Replaces what an element shows. Removing a field somebody types in fires `change`, as if the typing was finished; `J.painting` tells the two apart. */
+J.painting = false;
+J.paint = (el, html) => { J.painting = true; try { el.innerHTML = html; } finally { J.painting = false; } };
 J.renderStage = (keepScroll, anim) => {
   const p = J.pages[J.S.page], st = $('#stage');
   // Streaming and Stop update the stage independently of the rest of the shell.
@@ -410,14 +415,14 @@ J.renderStage = (keepScroll, anim) => {
   const scroller = keepScroll ? J.$$('#stage, #stage [data-keep]').map((e) => [e.dataset.keep || 'stage', e.scrollTop]) : [];
   const flush = typeof p.flush === 'function' ? p.flush() : p.flush;
   st.className = 'stage' + (flush ? ' flush' : '') + (anim ? ' enter' : '');
-  st.innerHTML = p.render();
+  J.paint(st, p.render());
   if (p.after) p.after(st);
   scroller.forEach(([k, y]) => { const e = k === 'stage' ? st : st.querySelector(`[data-keep="${k}"]`); if (e) e.scrollTop = y; });
   if (anim) setTimeout(() => st.classList.remove('enter'), 260);
 };
 // A page can need the pane for what is selected (`needsRight`); it opens for that long, also when it is turned off.
 const needsRight = () => !!J.pages[J.S.page].needsRight?.();
-let doneRunsOpen = false;
+let doneRunsOpen = false, rightShows = '';
 J.act['toggle-done-runs'] = () => { doneRunsOpen = !doneRunsOpen; renderRight(); };
 function renderRight() {
   const p = J.pages[J.S.page];
@@ -443,14 +448,17 @@ function renderRight() {
   const ctxHtml = p.context ? p.context() : `<p class="n-hint">${J.t('Tandem sieht diese Seite, wenn du unten fragst.', 'Tandem sees this page when you ask below.')}</p>`;
   const need = needsRight(), app = $('#app');
   app.classList.toggle('right-need', need); app.classList.toggle('right-off', J.S.rightOff && !need);
-  $('#right').innerHTML = `<div class="right-h"><span class="semi" style="font-size:13px">${J.t('Kontext', 'Context')}</span><button class="ib sm" data-act="toggle-right" title="${J.t('Seitenleiste schließen', 'Hide pane')}" aria-label="${J.t('Seitenleiste schließen', 'Hide pane')}">${J.ic('x', 14)}</button></div>
+  const shows = `${J.S.page}:${J.ctx?.selection?.id ?? ''}`, scrolled = shows === rightShows ? $('#right .right-b')?.scrollTop : 0;
+  rightShows = shows;
+  J.paint($('#right'), `<div class="right-h"><span class="semi" style="font-size:13px">${J.t('Kontext', 'Context')}</span><button class="ib sm" data-act="toggle-right" title="${J.t('Seitenleiste schließen', 'Hide pane')}" aria-label="${J.t('Seitenleiste schließen', 'Hide pane')}">${J.ic('x', 14)}</button></div>
     <div class="right-b">
       ${ctxHtml}
       <div class="row" style="justify-content:space-between;margin-top:4px"><span class="lbl">${J.t('Läuft gerade', 'Running now')}${activeRuns.length ? ` · ${activeRuns.length}` : ''}</span><button class="btn xs" data-act="run-sub">${J.ic('play', 11)}${J.t('Starten', 'Run')}</button></div>
       ${activeRuns.length ? activeRuns.slice(0, 6).map(lane).join('') : `<p class="n-hint tiny">${J.t('Gerade läuft kein Hintergrund-Agent.', 'No background agent running right now.')}</p>`}
       ${pastRuns.length ? `<button class="n-fold" data-act="toggle-done-runs" aria-expanded="${doneRunsOpen}">${J.ic('check', 13, 2.4)}<span>${J.t(`${pastRuns.length} ${pastRuns.length === 1 ? 'Lauf' : 'Läufe'} abgeschlossen`, `${pastRuns.length} ${pastRuns.length === 1 ? 'run' : 'runs'} finished`)}</span>${J.ic('chevd', 13)}</button>${doneRunsOpen ? `<div class="col" style="gap:8px">${pastRuns.slice(0, 6).map(lane).join('')}</div>` : ''}` : ''}
       <details class="ctxjson"><summary><span class="lbl">${J.t('Seitenkontext → Agent', 'Live in-app context → agent')}</span>${J.ic('chevd', 13)}</summary><pre id="ctxpre">${esc(JSON.stringify(J.ctx, null, 2))}</pre></details>
-    </div>`;
+    </div>`);
+  if (scrolled) $('#right .right-b').scrollTop = scrolled;
 }
 J.act['run-diff'] = async (el) => {
   const runId = el.dataset.id;

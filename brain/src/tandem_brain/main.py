@@ -190,6 +190,8 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         if (card.get("fields") or {}).get("mcp_approval") and (released := cli_approvals.approve(card)) is not None:
             return released
         if not card.get("run") and card.get("tool") in calendar_writes:
+            if card.get("kind") != "calendar_change":  # only the calendar's own card shows what it will do
+                raise CommandError("not_allowed", "This card does not show the calendar change it would make")
             return run_from_card(card, calendar_writes[card["tool"]])
         return resume_from_card(harness_runner, card, retry={**calendar_writes, **{fn.__name__: fn for fn in mail if fn.__name__ in MAIL_WRITE_TOOLS}})
 
@@ -334,7 +336,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         notes_search_tool, notes_create_tool, reminders_create_tool,
     )
 
-    functions = (*registry_functions, *reach("local", (cards_tool(cards), news_podcast_tool, *phase9_local, *memory_tools(memory), *fs_tools(run_tokens))),
+    functions = (*registry_functions, *reach("local", (cards_tool(cards, CALENDAR_WRITE_TOOLS), news_podcast_tool, *phase9_local, *memory_tools(memory), *fs_tools(run_tokens))),
                  *reach("network", (*user_tools, *mail)))
     harness_runner = harness.Harness(
         config.home,

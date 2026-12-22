@@ -48,6 +48,7 @@ export async function loadCalendars() {
   try { next = await request('calendar.calendars'); } catch { return; } // keep what is known; Tandem's own calendar always works
   if (JSON.stringify(next) === JSON.stringify(calendars)) return;
   calendars = next;
+  await J.released();
   if (J.S.page === 'calendar') J.refresh();
 }
 on('changed', ({ entity }) => { if (entity === 'connection') loadCalendars(); });
@@ -99,16 +100,19 @@ export const REASONS = {
 };
 const failed = (title, e) => J.toast({ kind: 'warn', title, body: REASONS[e?.code] ? J.t(...REASONS[e.code]) : e?.message || J.t('Bitte versuch es noch einmal.', 'Please try again.') });
 
-let bar = null;
-function hideUndo() { clearTimeout(bar?.timer); bar?.el.remove(); bar = null; }
-export function showUndo(text, undo, ms = 7000) {
-  hideUndo();
+const bars = new Map(); // {key: {el, timer}}
+function hideUndo(key) { const bar = bars.get(key); clearTimeout(bar?.timer); bar?.el.remove(); bars.delete(key); }
+/** A bar replaces the one with the same `key`. What waits for Google and a dropped draft have their own: nothing else takes them back. */
+export function showUndo(text, undo, { ms = 7000, key = 'saved' } = {}) {
+  hideUndo(key);
   const el = document.createElement('div');
   el.className = 'cal-undo'; el.setAttribute('role', 'status');
   el.innerHTML = `<span>${esc(text)}</span><button type="button">${J.t('Rückgängig', 'Undo')}</button>`;
-  el.querySelector('button').onclick = () => { hideUndo(); undo(); };
-  document.body.append(el);
-  bar = { el, timer: setTimeout(hideUndo, ms) };
+  el.querySelector('button').onclick = () => { hideUndo(key); undo(); };
+  let stack = document.querySelector('.cal-undos');
+  if (!stack) { stack = document.createElement('div'); stack.className = 'cal-undos'; document.body.append(stack); }
+  stack.append(el);
+  bars.set(key, { el, timer: setTimeout(() => hideUndo(key), ms) });
 }
 
 const mine = new Set(); // cards of this window's own clicks; one that comes back open has failed
@@ -116,7 +120,7 @@ on('card', ({ id, status }) => {
   if (!mine.has(id) || status === 'pending') return;
   mine.delete(id);
   if (status !== 'open') return;
-  refresh('card').then(() => {
+  refresh('card').then(J.released).then(() => {
     J.refresh();
     const outcome = read('card').find((c) => c.id === id)?.fields?.outcome;
     failed(J.t('Der Kalender wurde nicht geändert', 'The calendar was not changed'), { code: outcome?.code, message: outcome?.reason });
@@ -143,7 +147,7 @@ export async function change(action, id, event, text) {
       try { await request('cards.undo', { id: answer.card }); await request('cards.decide', { id: answer.card, decision: 'dismiss' }); }
       catch (e) { failed(J.t('Zu spät zum Zurücknehmen', 'Too late to undo'), e); }
       await refresh('event', 'card'); J.refresh();
-    }, 5000);
+    }, { ms: 5000, key: answer.card });
   } else showUndo(text, () => takeBack(action, row, event, answer));
   return answer;
 }
@@ -158,10 +162,26 @@ async function takeBack(action, row, event, answer) {
 
 /* ---------- typing survives a repaint: the window repaints whenever an agent or a sync changes something ---------- */
 const typing = {};
+let typedDate = null; // a date field reports a change after every digit that makes a valid date; it counts when the field is left
 export const typed = (key, stored) => typing[key] ?? stored ?? '';
 export const forget = (prefix) => Object.keys(typing).forEach((k) => { if (k.startsWith(prefix)) delete typing[k]; });
 document.addEventListener('input', (e) => { const k = e.target.dataset?.fk; if (k) typing[k] = e.target.value; }, true);
-document.addEventListener('change', (e) => { const k = e.target.dataset?.fk; if (k) delete typing[k]; }, true);
+document.addEventListener('keydown', (e) => {
+  const t = e.target; if (t.type !== 'date' || !t.dataset.fk || e.key === 'Tab' || e.key === 'Escape') return;
+  if (e.key === 'Enter') { t.blur(); return; }
+  typedDate = t; J.hold(5000);
+}, true);
+document.addEventListener('change', (e) => {
+  const k = e.target.dataset?.fk; if (!k) return;
+  if (J.painting || e.target === typedDate) { e.stopImmediatePropagation(); return; }
+  delete typing[k];
+}, true);
+// A repaint puts typed text into the new field as if it was stored there, so leaving that field reports no change by itself.
+document.addEventListener('focusout', (e) => {
+  const t = e.target, k = t.dataset?.fk; if (!k || J.painting) return;
+  if (t === typedDate) { typedDate = null; J.hold(0); }
+  if (k in typing) t.dispatchEvent(new Event('change', { bubbles: true }));
+}, true);
 /** Call while building the HTML; puts the focus and the caret back once it is in the page. */
 export function keepFocus() {
   const el = document.activeElement, key = el?.dataset?.fk;
@@ -180,15 +200,16 @@ export const fk = (key) => `data-fk="${esc(key)}"`;
 /* ---------- Approval-Cards ---------- */
 const cardEdits = {}; // {card id: {date, start, duration_min, calendar}} until it is approved
 const editing = new Set();
-export const editedArgs = (id) => (cardEdits[id] ? { edited_args: cardEdits[id] } : {});
+const editsOf = (c) => cardEdits[c.id] ?? c.fields.edited_args ?? {}; // after a restart: what the owner had approved before it failed
+export const editedArgs = (id) => { const c = calendarCards('open').find((x) => x.id === id), e = c ? editsOf(c) : {}; return Object.keys(e).length ? { edited_args: e } : {}; };
 export const calendarCards = (...states) => read('card').filter((c) => c.kind === 'calendar_change' && c.fields?.event && states.includes(c.status));
 const slotOf = (when) => ({ date: when.date, start: parseTime(when.start), dur: when.minutes / 60 });
 export function cardSlot(c) { // where the event would be, with the owner's edits
   const to = c.fields.event.to; if (!to) return null;
-  const e = cardEdits[c.id] || {}, slot = slotOf(to);
+  const e = editsOf(c), slot = slotOf(to);
   return { date: e.date ?? slot.date, start: e.start ? parseTime(e.start) : slot.start, dur: e.duration_min ? e.duration_min / 60 : slot.dur };
 }
-export const cardCalendar = (c) => cardEdits[c.id]?.calendar ?? c.fields.event.calendar;
+export const cardCalendar = (c) => editsOf(c).calendar ?? c.fields.event.calendar;
 export const eventOfCard = (c) => String(c.fields.args?.event_id || '').split('#')[0];
 export const agentName = (c) => (c.agent === 'you' ? '' : J.agents.find((a) => a.id === c.agent)?.name || 'Tandem');
 export const actionName = (c) => J.t(...({ create: ['Neuer Termin', 'New event'], update: c.fields.event.from && c.fields.event.to && JSON.stringify(c.fields.event.from) !== JSON.stringify(c.fields.event.to) ? ['Termin verschieben', 'Move event'] : ['Termin ändern', 'Change event'], delete: ['Termin löschen', 'Delete event'] }[c.fields.event.action]));
@@ -226,7 +247,7 @@ export function cardBody(c) {
     ${e.twins?.length ? `<div class="warn"><span>${J.t('Zur selben Zeit steht schon ein Termin mit diesem Namen im Kalender.', 'An event with this name is already in the calendar at this time.')}</span></div>` : ''}
     ${can.length && c.status === 'open' ? `<button type="button" class="btn sm cc-e" data-act="cc-edit" data-c="${esc(c.id)}" aria-expanded="${ed}">${ic('pencil', 12)}${ed ? J.t('Fertig', 'Done') : can.includes('calendar') ? J.t('Zeit oder Kalender ändern', 'Change time or calendar') : J.t('Zeit ändern', 'Change time')}</button>` : ''}</div>`;
 }
-const editCard = (id, data) => { cardEdits[id] = { ...cardEdits[id], ...data }; };
+const editCard = (id, data) => { cardEdits[id] = { ...editedArgs(id).edited_args, ...data }; };
 J.act['cc-edit'] = (el) => { const id = el.dataset.c; editing.has(id) ? editing.delete(id) : editing.add(id); J.refresh(); };
 J.act['cc-cal'] = (el) => { editCard(el.dataset.c, { calendar: el.dataset.v }); J.refresh(); };
 document.addEventListener('change', (e) => {
@@ -247,7 +268,7 @@ export async function decideCard(id, decision) {
     mine.delete(id);
     try { await request('cards.undo', { id }); } catch (e) { failed(J.t('Zu spät zum Zurücknehmen', 'Too late to undo'), e); }
     await refresh('card'); J.refresh();
-  }, 5000);
+  }, { ms: 5000, key: id });
 }
 
 /* ---------- agenda details of older versions lived in the browser; they move into the events once ---------- */

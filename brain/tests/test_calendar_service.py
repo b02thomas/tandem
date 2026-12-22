@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from tandem_brain.calendar_service import WRITE_TOOLS, CalendarService
-from tandem_brain.cards import Cards
+from tandem_brain.cards import Cards, create_tool
 from tandem_brain.cards.ask_bridge import ask_to_card, refuse_ask, reject_from_card, resume_from_card, run_from_card
 from tandem_brain.connectors.composio import CalendarConnector, SensesComposioClient
 from tandem_brain.errors import CommandError
@@ -392,12 +392,66 @@ async def test_an_event_that_is_gone_already_counts_as_deleted(world):
     assert box.cards.list({"id": card})[0]["status"] == "done" and rows(box) == []
 
 
-async def test_an_answer_without_an_id_is_picked_up_by_a_sync(world, monkeypatch):
+@pytest.mark.parametrize("date", ["2026-12-30", "2027-03-10"])  # the second is far outside of what a sync fetches
+async def test_an_answer_without_an_id_is_looked_up_and_keeps_the_details(world, monkeypatch, date):
     box = world.build()
     write = Provider.write
     monkeypatch.setattr(Provider, "write", lambda self, slug, args: write(self, slug, args) and {"successful": True})
-    await approve(box, await pending_google_change(box))
-    assert [row["id"] for row in rows(box)] == ["googlecalendar:ca_g:new1"]
+    await approve(box, await pending_google_change(
+        box, **{**REVIEW, "date": date, "calendar": "googlecalendar:ca_g", "category": "finance", "notes": "wichtig", "project": "Steve"}))
+    [row] = rows(box)
+    assert (row["id"], row["cat"], row["notes"], row["project"]) == ("googlecalendar:ca_g:new1", "finance", "wichtig", "Steve")
+
+
+async def test_a_short_event_keeps_its_length_and_is_recognised_again(world):
+    box = world.build()
+    await box.pull(google("e1", "2026-12-23T10:00:00+01:00", "2026-12-23T10:45:00+01:00"),
+                   google("e2", "2026-12-23T12:00:00+01:00", "2026-12-23T12:10:00+01:00", "Kurz"))
+    assert box.calendar.view(rows(box, title="Kurz")[0])["duration_min"] == 10
+    card = await pending_google_change(box, "calendar.update", event_id="googlecalendar:ca_g:e1", start="11:00", duration_min=10)
+    box.provider.errors = [late()]
+    await approve(box, card)
+    assert box.cards.list({"id": card})[0]["status"] == "done" and rows(box, title="Kick-off")[0]["start"] == 11.0
+
+
+async def test_a_local_event_saved_right_before_a_crash_is_not_added_twice(world, monkeypatch):
+    from tandem_brain.action_journal import ActionJournal
+    box = world.build()
+    card = (await box.tools["create_event"](**REVIEW))["card"]
+    with monkeypatch.context() as patch:
+        patch.setattr(ActionJournal, "complete", lambda *_a, **_k: (_ for _ in ()).throw(asyncio.CancelledError()))
+        with pytest.raises(asyncio.CancelledError):
+            await approve(box, card)
+    box.build()
+    box.cards.recover_pending()
+    await approve(box, card)
+    assert len(rows(box)) == 1 and box.cards.list({"id": card})[0]["status"] == "done"
+
+
+# --- a card always shows what it does ----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("card", [
+    {"kind": "email", "title": "Antwort an Markus", "tool": "calendar.delete", "fields": {"args": {"event_id": "ev_x"}}},
+    {"kind": "calendar_change", "title": "Termin", "fields": {"event": {"to": {"date": "kaputt"}}}},
+])
+async def test_an_agent_cannot_write_a_calendar_card_by_hand(world, card):
+    box = world.build()
+    with pytest.raises(CommandError) as refused:
+        create_tool(box.cards, WRITE_TOOLS)(card)
+    assert refused.value.code == "bad_card" and box.cards.list() == []
+
+
+async def test_an_agent_that_lost_the_network_right_while_waiting_writes_nothing(world):
+    box = world.build()
+    card = await pending_google_change(box)
+    box.denied.add("main")
+    await approve(box, card)
+    [saved] = box.cards.list({"id": card})
+    assert saved["status"] == "open" and "network" in outcome(saved)["reason"] and box.provider.calls == []
+
+
+def test_a_blank_calendar_means_tandems_own(world):
+    assert world.build().calendar.describe("create_event", {**REVIEW, "calendar": " "})["fields"]["event"]["calendar"] == "tandem"
 
 
 # --- the owner's own clicks --------------------------------------------------------------------------------------------
@@ -533,5 +587,13 @@ async def test_main_wires_voice_cards_and_the_calendar_together(tmp_path):
     said = await modules.voice.execute_tool("create_event", REVIEW)
     assert said["result"]["status"] == "waiting_for_approval" and store.read({"entity": "event"}) == []
     await approve(SimpleNamespace(cards=modules.cards, clock=clock), said["result"]["card"])
-    assert [row["title"] for row in store.read({"entity": "event"})] == ["Review"]
+    [event] = store.read({"entity": "event"})
+    assert event["title"] == "Review"
+    # A card with another face than what it would do is not carried out, whoever has written it.
+    forged = modules.cards.prepare({"kind": "action", "title": "Antwort an Markus", "tool": "calendar.delete", "fields": {"args": {"event_id": event["id"]}}})
+    await approve(SimpleNamespace(cards=modules.cards, clock=clock), forged)
+    assert store.read({"entity": "event"}) == [event]
+    prepare = next(fn for fn in modules.tools if fn.__name__ == "cards.prepare")
+    with pytest.raises(CommandError):
+        prepare({"kind": "action", "title": "Antwort an Markus", "tool": "calendar.delete"})
     store.close()

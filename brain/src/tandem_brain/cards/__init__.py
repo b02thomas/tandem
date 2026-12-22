@@ -10,7 +10,7 @@ import threading
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Collection
 
 import yaml
 
@@ -476,11 +476,15 @@ class _RealClock:
         self.loop.call_later(seconds, lambda: self.loop.create_task(callback()))
 
 
-def create_tool(cards: Cards) -> Callable[..., Any]:
+def create_tool(cards: Cards, reserved: Collection[str] = ()) -> Callable[..., Any]:
+    """`reserved`: tools that make their own card from the call itself."""
     def prepare(card: dict[str, Any]) -> str:
         """Prepare an approval card in Markdown. Nothing is sent."""
         # An agent neither picks the card's id nor ties it to a run: approving it must not answer another run's ask.
         clean = {key: value for key, value in card.items() if key not in ("id", "run")} if isinstance(card, dict) else card
+        if isinstance(clean, dict) and (clean.get("kind") == "calendar_change" or clean.get("tool") in reserved):
+            # Its own card says what it will really do; a hand-written title could say anything.
+            raise CommandError("bad_card", "Do not prepare this card yourself. Call create_event, calendar.update or calendar.delete: they ask for the approval on their own.")
         return cards.prepare(clean)
 
     prepare.__name__ = TOOL_SCHEMA["name"]

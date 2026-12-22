@@ -1131,12 +1131,12 @@ class CalendarConnector:
             hours = (end.replace(tzinfo=None) - start.replace(tzinfo=None)).total_seconds() / 3600 if isinstance(end, datetime) else float(ev.get("duration_min") or 60) / 60
             first, begin = start.date(), start.hour + start.minute / 60
             if hours <= 24 or not isinstance(end, datetime):
-                spans = [(first, begin, max(0.25, round(hours, 2)))]
+                spans = [(first, begin, round(hours, 2) or 0.25)]  # only an event without a length gets one
             else:
                 spans = [(first, begin, round(24 - begin, 2))]
                 spans += [(first + timedelta(days=n), 0.0, 24.0) for n in range(1, (end.date() - first).days)]
                 if end.hour or end.minute:
-                    spans.append((end.date(), 0.0, max(0.25, round(end.hour + end.minute / 60, 2))))
+                    spans.append((end.date(), 0.0, round(end.hour + end.minute / 60, 2)))
         else:
             days = max(1, (end - start).days) if end and not isinstance(end, datetime) else 1
             spans = [(start + timedelta(days=n), 0.0, 24.0) for n in range(days)]

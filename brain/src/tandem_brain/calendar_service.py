@@ -7,6 +7,7 @@ next sync finds it by. Category, project, notes, follow-up and "done" never leav
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -33,6 +34,7 @@ CATEGORIES = ("work", "fitness", "verein", "studium", "finance", "personal", "fo
 TITLES = {"create": "Neuer Termin", "update": "Termin ändern", "delete": "Termin löschen"}
 CTA = {"create": "Freigeben und eintragen", "update": "Freigeben und ändern", "delete": "Freigeben und löschen"}
 DAY = 24 * 60
+NO_NETWORK = "This agent has no network access, so it may only change events in Tandem's own calendar"
 TEXT_FIELDS = {"project": "project", "notes": "notes", "followup": "followup"}
 
 
@@ -212,7 +214,7 @@ class CalendarService:
 
     def _target(self, wanted: Any) -> str:
         """`tandem`, a calendar's id, or just google / outlook while only one of them is connected."""
-        text = str(wanted or LOCAL).strip()
+        text = str(wanted or "").strip() or LOCAL
         known = [item["id"] for item in self.calendars()]
         if text in known:
             return text
@@ -304,7 +306,7 @@ class CalendarService:
             return None
         change = self._plan(action, args)
         if change.external and not self.may_reach(agent):
-            raise CommandError("not_allowed", "This agent has no network access, so it may only change events in Tandem's own calendar")
+            raise CommandError("not_allowed", NO_NETWORK)
         toolkit, account = change.account
         assert change.slot is not None
         shown = {
@@ -361,6 +363,9 @@ class CalendarService:
             return {"status": "waiting_for_approval", "card": card,
                     "message": "Nothing is changed yet. The owner has to approve the Approval-Card in Tandem. Do not call this again."}
         with claim(tool) as card:
+            # The right may have been taken away while the card was waiting.
+            if self._plan(action, args).external and not self.may_reach(str(card.get("agent") or "main")):
+                raise CommandError("not_allowed", NO_NETWORK)
             return await self._write(action, args, str(card["id"]), by="agent")
 
     async def change(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -385,20 +390,37 @@ class CalendarService:
     async def _write(self, action: str, args: dict[str, Any], card_id: str, *, by: str) -> dict[str, Any]:
         change = self._plan(action, args)
         if not change.external:
-            return self._save(change, str(change.row["id"]) if change.row else "ev_" + uuid.uuid4().hex[:12], by)
+            return self._save(change, str(change.row["id"]) if change.row else self._local_id(card_id), by)
         toolkit, account = change.account
         async with self.locks[change.account]:
             change = self._plan(action, args)  # a sync may just have changed it
             connector = CalendarConnector(self.store, self.client, toolkit, now=self.now)
+            twins = self._alike(change) if action == "create" else []
             answer = await self._at_provider(connector, change, card_id)
-            ident = str(change.row["id"]) if change.row else f"{toolkit}:{account}:{answer}" if answer else ""
             try:
-                if ident:
-                    return self._save(change, ident, by)
-                await connector.sync(account)
+                if change.row:
+                    return self._save(change, str(change.row["id"]), by)
+                if not answer:  # it said yes but not which event: look for it, or its notes and project would be lost
+                    assert change.slot is not None
+                    found, _ = await connector.events(account, (change.slot[0], change.slot[0]))
+                    answer = self._created(change, found, twins)
+                if answer:
+                    return self._save(change, f"{toolkit}:{account}:{answer}", by)
             except Exception:  # the calendar has it; the next sync brings it here
                 log.exception("calendar: the event is saved at the provider, but not in Tandem yet")
         return {"event": {"title": change.title, **_when(change.slot or _slot(change.row or {}))}}
+
+    @staticmethod
+    def _local_id(card_id: str) -> str:
+        """One card, one event: approving it a second time after a crash finds the first."""
+        return "ev_" + (hashlib.sha256(card_id.encode()).hexdigest() if card_id else uuid.uuid4().hex)[:12]
+
+    @staticmethod
+    def _created(change: Change, found: dict[str, dict[str, Any]], twins: list[str]) -> str | None:
+        """The provider's id of the event this change has created. `twins` looked the same before."""
+        assert change.slot is not None
+        return next((key for key, row in found.items() if f"{change.calendar}:{key}" not in twins and row["title"] == change.title
+                     and _slot(row)[:2] == change.slot[:2]), None)
 
     async def _at_provider(self, connector: CalendarConnector, change: Change, card_id: str) -> str | None:
         """Write it at Google or Outlook; returns the id of a new event."""
@@ -460,7 +482,8 @@ class CalendarService:
         except CommandError as error:
             return "done" if error.code == ("not_found" if action == "delete" else "no_change") else None
         if not change.external or change.slot is None:
-            return "not_done"
+            saved = action == "create" and self.store.read({"entity": "event", "id": self._local_id(str(card["id"]))})
+            return "done" if saved else "not_done"
         toolkit, account = change.account
         prefix = f"{toolkit}:{account}:"
         async with self.locks[change.account]:
@@ -468,8 +491,7 @@ class CalendarService:
             found, complete = await CalendarConnector(self.store, self.client, toolkit, now=self.now).events(account, (min(days), max(days)))
             if action == "create":
                 twins = (card.get("fields") or {}).get("event", {}).get("twins") or []
-                ident = next((key for key, row in found.items() if prefix + key not in twins and row["title"] == change.title
-                              and _slot(row)[:2] == change.slot[:2]), None)
+                ident = self._created(change, found, twins)
             else:
                 assert change.row is not None
                 ident = str(change.row["id"]).removeprefix(prefix)

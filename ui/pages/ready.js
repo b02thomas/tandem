@@ -345,6 +345,7 @@ J.act['ac-done'] = async (el) => {
 on('card', async ({ id, status }) => {
   if (status !== 'done') return;
   await refresh('card', 'thread', 'event');
+  await J.released();
   delete edits[id];
   const c = card(id); if (!c) return;
   if (['ready', 'calendar'].includes(J.S.page)) J.refresh(); else J.render();

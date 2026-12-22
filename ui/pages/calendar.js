@@ -7,7 +7,7 @@ import {
   decideCard, editSlot, eventOfCard, fk, fmtDate, forget, iso, isAllDay, isExternal, isHidden, isWritable, keepFocus, loadCalendars, moveOldDetails, nextFree,
   nowHour, placeOf, showUndo, shownCalendars, slotFields, span, targets, toggleHidden, typed,
 } from './calendar-data.js';
-import { closePop, openPop, popSlot, projectSelect } from './calendar-popup.js';
+import { closePop, openPop, popHasText, popSlot, projectSelect } from './calendar-popup.js';
 import { outcomeBlock } from './ready.js';
 
 const { ic, esc, $ } = J;
@@ -24,17 +24,16 @@ const slotOf = (e) => ({ date: dateOf(e, CS.wk), start: e.start, dur: e.dur });
 const drafted = (e) => (draft?.id === e.id ? { ...e, ...draft } : e);
 /** The events of the week on screen: as they are, or as an open card, a draft or the mouse wants them. */
 function blocks() {
-  const cards = calendarCards('open', 'pending').filter((c) => !isHidden(c.fields.event.calendar));
+  const days = week(), cards = calendarCards('open', 'pending').filter((c) => !isHidden(c.fields.event.calendar));
   const touched = new Map(cards.filter((c) => c.fields.event.action !== 'create').map((c) => [eventOfCard(c), c]));
   const rows = J.cal.events.filter((e) => !isHidden(calendarOf(e)) && (e.rep || e.wk === CS.wk || draft?.id === e.id || drag?.id === e.id)).map((e) => {
     const card = touched.get(e.id), slot = drag?.id === e.id ? drag.slot : draft?.id === e.id ? drafted({ ...e, ...slotOf(e) }) : slotOf(e);
     return { ...drafted(e), ...slot, cal: calendarOf(e), card: card?.id, leaving: card && (card.fields.event.action === 'delete' ? 'del' : 'move'), wait: draft?.id === e.id };
-  }).filter((e) => e.leaving !== 'move');
+  }).filter((e) => e.leaving !== 'move' || (e.rep && !days.includes(cardSlot(touched.get(e.id)).date))); // a weekly one stays in the other weeks
   const wanted = cards.filter((c) => c.fields.event.action !== 'delete').map((c) => {
     const e = c.fields.event, old = eventOf(eventOfCard(c));
     return { ...old, ...cardSlot(c), id: `card:${c.id}`, title: e.title, cat: e.fields?.category || old?.cat || 'personal', cal: cardCalendar(c), card: c.id, wait: true, done: false };
   });
-  const days = week();
   return [...rows, ...wanted].map((e) => ({ ...e, col: days.indexOf(e.date) })).filter((e) => e.col >= 0);
 }
 /** Events at the same time share the column: {id: [lane, lanes]}. */
@@ -116,7 +115,9 @@ function cardHtml(c) {
   return `<div class="apc" role="group" aria-label="${J.t('Freigabe', 'Approval')}"><small>${from ? J.t(`${esc(from)} bittet um Freigabe`, `${esc(from)} asks for approval`) : J.t('Wartet auf dich', 'Waiting for you')}</small><b>${actionName(c)}</b>${outcomeBlock(c)}${cardBody(c)}
     <button class="btn p" data-act="cc-ok" data-c="${esc(c.id)}">${c.fields.outcome?.state === 'unclear' ? J.t('Wiederholen', 'Repeat') : J.t('Freigeben', 'Approve')}</button><button class="btn" data-act="cc-no" data-c="${esc(c.id)}">${J.t('Ablehnen', 'Decline')}</button></div>`;
 }
-const chosen = () => { const e = CS.open && eventOf(CS.open); return e ? { ...e, ...slotOf(e), ...(draft?.id === e.id ? draft : {}) } : null; };
+const shown = (id) => { const e = id && eventOf(id); return e ? { ...e, ...slotOf(e), ...(draft?.id === e.id ? draft : {}) } : null; };
+const chosen = () => shown(CS.open);
+const related = (e) => (e.hopTo || []).filter((h) => h.go); // Google puts a bare meeting link here; "Join meeting" shows that one
 function panelHtml(e) {
   const cal = calendarOf(e), ext = isExternal(cal), can = isWritable(cal), key = `ev:${e.id}:`, days = J.cal.events.some((x) => x.id.startsWith(`${e.id}#`));
   const text = (k, value, attrs = '') => `<input class="f w" data-ek="${k}" ${fk(key + k)} value="${esc(typed(key + k, value))}" ${attrs}>`;
@@ -134,7 +135,7 @@ function panelHtml(e) {
     <label>${J.t('Projekt', 'Project')}${projectSelect(`data-ek="project" ${fk(key + 'project')}`, e.project || '')}</label>
     <label>${J.t('Notizen', 'Notes')}<textarea class="f" data-ek="notes" ${fk(key + 'notes')} placeholder="${J.t('Offene Fragen, Ergebnisse', 'Open questions, results')}">${esc(typed(key + 'notes', e.notes))}</textarea></label>
     <label>${J.t('Folgeaufgabe', 'Follow-up')}${text('followup', e.followup, `placeholder="${J.t('Falls heute nicht geschafft', 'If it is not finished today')}"`)}</label>
-    ${e.hopTo?.length ? `<div class="col" style="gap:6px"><span class="lbl">${J.t('Gehört dazu', 'Related')}</span>${e.hopTo.map((h, i) => `<button class="hopto" data-act="hop-to" data-e="${esc(e.id)}" data-i="${i}">${ic({ inbox: 'inbox', projects: 'folder', finance: 'wallet' }[h.go] || 'arrow', 14)}<b>${esc(h.l)}</b><span class="sp">${esc(h.s)}</span></button>`).join('')}</div>` : ''}
+    ${related(e).length ? `<div class="col" style="gap:6px"><span class="lbl">${J.t('Gehört dazu', 'Related')}</span>${related(e).map((h, i) => `<button class="hopto" data-act="hop-to" data-e="${esc(e.id)}" data-i="${i}">${ic({ inbox: 'inbox', projects: 'folder', finance: 'wallet' }[h.go] || 'arrow', 14)}<b>${esc(h.l)}</b><span class="sp">${esc(h.s)}</span></button>`).join('')}</div>` : ''}
     ${e.prep?.length ? `<div class="pn-p"><span class="lbl">${J.t('Vorbereitet von Tandem', 'Prepared by Tandem')}</span><ul>${e.prep.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>` : ''}
     ${e.rep ? `<small>${J.t('Wiederholt sich jede Woche. Änderungen gelten für alle Wochen.', 'Repeats every week. Changes apply to all weeks.')}</small>` : ''}
     ${!can ? `<small>${cal === 'apple_calendar' ? J.t('Der Apple Kalender kann nur gelesen werden.', 'Apple Calendar can only be read.') : J.t(`${appName(cal)} ist gerade nicht verbunden.`, `${appName(cal)} is not connected at the moment.`)}</small>` : days ? `<small>${J.t('Ein Termin über mehrere Tage lässt sich nur im Ursprungskalender verschieben.', 'An event over several days can only be moved in the calendar it comes from.')}</small>` : ''}
@@ -183,7 +184,7 @@ J.page('calendar', {
     const b = st.querySelector('.cal-b');
     if (b && !J._calScrolled) { b.scrollTop = Math.max(0, Math.min(nowHour(), J.S.workH0 ?? 9) - H0 - 0.5) * RH; J._calScrolled = true; }
   },
-  esc: () => { if (closePop() || !(CS.open || CS.card)) return; const id = CS.open || `card:${CS.card}`; select(null); J.refresh(); document.querySelector(`#stage [data-e="${CSS.escape(id)}"]`)?.focus(); },
+  esc: () => { if (closePop() || !(CS.open || CS.card)) return; if (document.activeElement?.dataset.ek) document.activeElement.blur(); /* saves it */ const id = CS.open || `card:${CS.card}`; select(null); J.refresh(); document.querySelector(`#stage [data-e="${CSS.escape(id)}"]`)?.focus(); },
   context: sideHtml,
   prd: {
     goal: 'One week calendar for Google, Outlook, Apple (read only) and Tandem’s own events, that you and every agent can change.',
@@ -199,26 +200,35 @@ J.calendarDay = () => (J.S.page !== 'calendar' ? undefined : CS.view === 'agenda
 /* ---------- changing the selected event ---------- */
 function dropDraft() {
   const old = draft, title = eventOf(old.id)?.title; draft = null;
-  if (title) showUndo(J.t(`Änderung an ${title} verworfen`, `Change to ${title} discarded`), () => { select(old.id); draft = old; J.refresh(); });
+  if (title) showUndo(J.t(`Änderung an ${title} verworfen`, `Change to ${title} discarded`), () => { select(old.id); draft = old; J.refresh(); }, { key: 'draft' });
 }
+let saving = null; // the change to a Tandem event that is on its way; the next one builds on it
+const repaint = () => J.released().then(J.refresh);
 /** `next`: {title, loc, date, start, dur}. In Tandem's calendar it is saved, elsewhere it waits as a draft for the approval. */
 function reshape(e, next) {
   const row = eventOf(e.id), ext = isExternal(calendarOf(row));
   const wanted = { ...(draft?.id === e.id ? draft : {}), ...next }, was = { title: row.title, loc: row.loc || '', ...slotOf(row) };
   const event = {};
   for (const [key, arg, as] of [['title', 'title'], ['loc', 'location'], ['date', 'date'], ['start', 'start', J.hhmm], ['dur', 'duration_min', (d) => Math.round(d * 60)]]) if (key in wanted && wanted[key] !== was[key]) event[arg] = as ? as(wanted[key]) : wanted[key];
-  if (!Object.keys(event).length) { draft = null; return J.refresh(); }
+  if (!Object.keys(event).length) { draft = null; return repaint(); }
   if (next.date) seeing(next.date);
-  if (ext) { select(e.id); draft = { ...wanted, id: e.id, event }; return J.refresh(); }
+  if (ext) { select(e.id); draft = { ...wanted, id: e.id, event }; return repaint(); }
   const slot = { ...was, ...wanted };
-  return change('update', e.id, event, `${slot.title}: ${fmtDate(slot.date, { weekday: 'short', day: 'numeric', month: 'short' })}, ${span(slot)}`);
+  const mine = saving = change('update', e.id, event, `${slot.title}: ${fmtDate(slot.date, { weekday: 'short', day: 'numeric', month: 'short' })}, ${span(slot)}`).finally(() => { if (saving === mine) saving = null; });
+  return mine;
+}
+/** What was typed counts at once, only the repaint waits: the click that ended the typing may already need it. */
+function typedInto(id, key, value) {
+  const e = shown(id); if (!e) return undefined;
+  if (saving && !isExternal(calendarOf(e))) return saving.then(() => typedInto(id, key, value));
+  if (key === 'title' || key === 'location') return key === 'title' && !value.trim() ? repaint() : reshape(e, { [key === 'title' ? 'title' : 'loc']: value.trim() });
+  const slot = editSlot({ date: e.date, start: e.start, dur: e.dur }, key, value);
+  return slot ? reshape(e, slot) : repaint();
 }
 document.addEventListener('change', (ev) => {
   const key = ev.target.dataset?.ek, e = key && chosen(); if (!e || ev.target.closest('[data-ev]').dataset.ev !== e.id) return;
   const value = ev.target.value;
-  if (['date', 'start', 'end'].includes(key)) { const slot = editSlot({ date: e.date, start: e.start, dur: e.dur }, key, value); return J.released().then(() => (slot ? reshape(e, slot) : J.refresh())); }
-  if (key === 'title' && !value.trim()) return J.released().then(J.refresh);
-  if (key === 'title' || key === 'location') return J.released().then(() => reshape(e, { [key === 'title' ? 'title' : 'loc']: value.trim() }));
+  if (['date', 'start', 'end', 'title', 'location'].includes(key)) return typedInto(e.id, key, value);
   return change('update', e.id, { [key]: value }, J.t(`${e.title} gespeichert`, `${e.title} saved`));
 });
 document.addEventListener('keydown', (e) => {
@@ -233,7 +243,7 @@ document.addEventListener('keydown', (e) => {
 Object.assign(J.act, {
   'cal-open': (el) => { const id = el.dataset.e, card = calendarCards('open').some((c) => c.id === el.dataset.c) ? el.dataset.c : null; if (id.startsWith('card:')) { if (card) select(null, card); } else select(eventOf(id.split('#')[0]) ? id.split('#')[0] : id); J.refresh(); },
   'cal-close': () => { select(null); J.refresh(); },
-  'cal-view': (el) => { CS.view = el.dataset.v; closePop(); J.refresh(); },
+  'cal-view': (el) => { CS.view = el.dataset.v; if (!popHasText()) closePop(); J.refresh(); },
   'cal-nav': (el) => {
     const d = +el.dataset.d; if (!d && CS.wk === currentWeek && CS.agDay === TODAY) return;
     CS.anim = d < 0 || (!d && CS.wk > currentWeek) ? 'wk-l' : d || CS.wk !== currentWeek ? 'wk-r' : '';
@@ -241,18 +251,19 @@ Object.assign(J.act, {
     select(null); J.refresh();
   },
   'cal-show': (el) => { toggleHidden(el.dataset.v); J.refresh(); },
-  'cal-shift': (el) => {
-    const e = chosen(); if (!e) return;
-    const m = el.dataset.m, slot = { date: e.date, start: e.start, dur: e.dur };
+  'cal-shift': async (el) => {
+    const m = el.dataset.m; await saving;
+    const e = chosen(); if (!e) return undefined;
+    const slot = { date: e.date, start: e.start, dur: e.dur };
     if (m === 'tomorrow') return reshape(e, { ...slot, date: addDays(e.date, 1) });
     const start = m === 'free' ? nextFree(slot, e.id, e.start + 0.25) : e.start + m / 60;
     if (start == null || start + e.dur > 24) return J.toast({ kind: 'warn', title: J.t('An diesem Tag ist keine Lücke mehr frei', 'No free slot left on this day') });
     return reshape(e, { ...slot, start });
   },
   'cal-approve': async () => {
+    if (!draft) return; // the last edit put everything back
     const wanted = draft, e = chosen(), app = appName(calendarOf(e)); draft = null;
-    if (await change('update', wanted.id, wanted.event, J.t(`${e.title} wird in ${app} geändert`, `Changing ${e.title} in ${app}`))) select(null);
-    else draft = wanted;
+    if (await change('update', wanted.id, wanted.event, J.t(`${e.title} wird in ${app} geändert`, `Changing ${e.title} in ${app}`))) { if (CS.open === wanted.id) select(null); } else draft ??= wanted;
     J.refresh();
   },
   'cal-revert': () => { draft = null; J.refresh(); },
@@ -267,7 +278,7 @@ Object.assign(J.act, {
   'ag-day': (el) => { CS.agDay = +el.dataset.d; J.refresh(); },
   'ag-done': (el) => { const e = eventOf(el.dataset.e); return change('update', e.id, { done: !e.done }, e.done ? J.t(`${e.title} ist wieder offen`, `${e.title} is open again`) : J.t(`${e.title} erledigt`, `${e.title} done`)); },
   'hop-in': (el) => J.openLink(eventOf(el.dataset.e).hopIn.url),
-  'hop-to': (el) => { const h = eventOf(el.dataset.e).hopTo[+el.dataset.i]; J.go(h.go, { p: h.p, file: h.file, thread: h.thread }); },
+  'hop-to': (el) => { const h = related(eventOf(el.dataset.e))[+el.dataset.i]; J.go(h.go, { p: h.p, file: h.file, thread: h.thread }); },
   'cc-ok': (el) => { CS.card = null; return decideCard(el.dataset.c, 'send'); },
   'cc-no': (el) => { CS.card = null; return decideCard(el.dataset.c, 'dismiss'); },
 });
