@@ -293,6 +293,9 @@ export function initAppUpdates(J) {
       st.phase = 'page';
       st.hideTimer = setTimeout(() => { st.phase = 'idle'; render(); }, 5000);
     } else if (s === 'error') {
+      // Only surface check errors on manual checks or while actively downloading/updating.
+      const showError = st.manual || !!msg.manual || st.phase === 'downloading' || st.phase === 'error' || st.phase === 'available';
+      if (!showError) { st.manual = false; return; }
       st.phase = 'error';
     } else if (s === 'none' || s === 'off') {
       if (!st.manual && !msg.manual) return;

@@ -133,7 +133,7 @@ function suggestionsInner() {
           <div class="sug-why">${esc(s.why)}</div>
           <div class="sug-act">
             <button type="button" class="btn xs p" data-act="mc-sugg-ok" data-id="${esc(s.id)}" ${busy ? 'disabled' : ''}>${esc(s.cta || L('Übernehmen', 'Accept'))}</button>
-            <button type="button" class="btn xs ghost" data-act="mc-sugg-no" data-id="${esc(s.id)}" ${busy ? 'disabled' : ''}>${L('Verwerfen', 'Dismiss')}</button>
+            <button type="button" class="btn xs" data-act="mc-sugg-no" data-id="${esc(s.id)}" ${busy ? 'disabled' : ''}>${L('Verwerfen', 'Dismiss')}</button>
           </div>
         </div>`;
       }).join('')}</div>`
