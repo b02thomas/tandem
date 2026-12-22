@@ -1,7 +1,7 @@
 {
   "name": "create_event",
   "title": "New event",
-  "description": "Add a new event to the calendar of the current week. To move or rename an existing event use calendar.update instead.",
+  "description": "Add a new event on any date, in Tandem's own calendar or in a connected Google or Outlook calendar. The owner sees an Approval-Card first; nothing changes before that. To move or rename an existing event use calendar.update instead.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -9,13 +9,17 @@
         "type": "string",
         "description": "What the event is"
       },
+      "date": {
+        "type": "string",
+        "description": "Day as YYYY-MM-DD"
+      },
       "day": {
         "type": "integer",
-        "description": "0 = Monday, 1 = Tuesday, 2 = Wednesday, 3 = Thursday, 4 = Friday, 5 = Saturday, 6 = Sunday. Always the current week; another week is not possible yet."
+        "description": "Only instead of date: 0 = Monday to 6 = Sunday of the current week. Use date for any other week."
       },
       "start": {
         "type": "string",
-        "description": "Start as HH:MM, 24-hour"
+        "description": "Start as HH:MM, 24-hour, the owner's local time"
       },
       "duration_min": {
         "type": "number",
@@ -25,22 +29,25 @@
         "type": "string",
         "description": "work, fitness, verein, studium, finance, personal or focus"
       },
-      "hop_in": {
+      "calendar": {
         "type": "string",
-        "description": "Meeting link, address or phone number"
+        "description": "tandem (default), google or outlook, or the calendar value of an event from calendar.read"
       },
-      "hop_to": {
+      "location": {
         "type": "string",
-        "description": "Project folder or note that belongs to it"
+        "description": "Address or meeting link"
       },
-      "attendees": {
-        "type": "integer",
-        "description": "Number of other people"
+      "project": {
+        "type": "string",
+        "description": "Project it belongs to. Stays on this Mac"
+      },
+      "notes": {
+        "type": "string",
+        "description": "Private notes. Stay on this Mac"
       }
     },
     "required": [
       "title",
-      "day",
       "start",
       "duration_min",
       "category"

@@ -443,6 +443,24 @@
   },
   "version": "20261207_00"
  },
+ "GOOGLECALENDAR_DELETE_EVENT": {
+  "params": [
+   "calendar_id",
+   "event_id",
+   "send_notifications",
+   "send_updates"
+  ],
+  "required": [
+   "event_id"
+  ],
+  "types": {
+   "calendar_id": "string",
+   "event_id": "string",
+   "send_notifications": "boolean",
+   "send_updates": "string"
+  },
+  "version": "20261207_00"
+ },
  "GOOGLECALENDAR_EVENTS_LIST": {
   "params": [
    "alwaysIncludeEmail",
@@ -488,6 +506,51 @@
    "timeMin": "string",
    "timeZone": "string",
    "updatedMin": "string"
+  },
+  "version": "20261207_00"
+ },
+ "GOOGLECALENDAR_PATCH_EVENT": {
+  "params": [
+   "attendees",
+   "calendar_id",
+   "color_id",
+   "description",
+   "end_time",
+   "event_id",
+   "location",
+   "recurrence",
+   "reminders",
+   "send_updates",
+   "sequence",
+   "source",
+   "start_time",
+   "status",
+   "summary",
+   "timezone",
+   "visibility"
+  ],
+  "required": [
+   "calendar_id",
+   "event_id"
+  ],
+  "types": {
+   "attendees": "array",
+   "calendar_id": "string",
+   "color_id": "string",
+   "description": "string",
+   "end_time": "string",
+   "event_id": "string",
+   "location": "string",
+   "recurrence": "array",
+   "reminders": "object",
+   "send_updates": "string",
+   "sequence": "integer",
+   "source": "object",
+   "start_time": "string",
+   "status": "string",
+   "summary": "string",
+   "timezone": "string",
+   "visibility": "string"
   },
   "version": "20261207_00"
  },
@@ -862,6 +925,20 @@
    "event_id": "string",
    "proposed_new_time": "object",
    "send_response": "boolean",
+   "user_id": "string"
+  },
+  "version": "20261211_00"
+ },
+ "OUTLOOK_DELETE_CALENDAR_EVENT": {
+  "params": [
+   "event_id",
+   "user_id"
+  ],
+  "required": [
+   "event_id"
+  ],
+  "types": {
+   "event_id": "string",
    "user_id": "string"
   },
   "version": "20261211_00"
@@ -1245,6 +1322,42 @@
    "subject": "string",
    "to": "string",
    "to_name": "string",
+   "user_id": "string"
+  },
+  "version": "20261211_00"
+ },
+ "OUTLOOK_UPDATE_CALENDAR_EVENT": {
+  "params": [
+   "attendees",
+   "body",
+   "categories",
+   "end_datetime",
+   "event_id",
+   "is_all_day",
+   "location",
+   "recurrence",
+   "show_as",
+   "start_datetime",
+   "subject",
+   "time_zone",
+   "user_id"
+  ],
+  "required": [
+   "event_id"
+  ],
+  "types": {
+   "attendees": "array",
+   "body": "object",
+   "categories": "array",
+   "end_datetime": "string",
+   "event_id": "string",
+   "is_all_day": "boolean",
+   "location": "string",
+   "recurrence": "object",
+   "show_as": "string",
+   "start_datetime": "string",
+   "subject": "string",
+   "time_zone": "string",
    "user_id": "string"
   },
   "version": "20261211_00"

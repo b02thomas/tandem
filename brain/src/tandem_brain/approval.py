@@ -107,11 +107,17 @@ def running(call: ApprovedCall | None, *, pauses: tuple[type[BaseException], ...
         _RUNNING.reset(token)
 
 
+def is_approved(tool: str) -> bool:
+    """Whether an approval released this very call and nothing has used it yet."""
+    call = _RUNNING.get()
+    return call is not None and not call.claimed and _same_name(call.card.get("tool")) == _same_name(tool)
+
+
 @contextmanager
 def claim(tool: str) -> Iterator[dict[str, Any]]:
     """The card that released this very call. Without one nothing may be written."""
     call = _RUNNING.get()
-    if call is None or call.claimed or _same_name(call.card.get("tool")) != _same_name(tool):
+    if call is None or not is_approved(tool):
         raise CommandError("not_approved", f"{tool} only runs from an approved Approval-Card")
     call.claimed = True
     try:

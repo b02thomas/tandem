@@ -15,7 +15,8 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from tandem_brain.calc.calendar import calendar_week
+from tandem_brain import calendar_service
+from tandem_brain.calendar_service import CalendarService
 from tandem_brain.automations import CATEGORIES, NO_FOLDER, default_category, folder_name
 from tandem_brain import tasks
 from tandem_brain.errors import CommandError
@@ -38,7 +39,7 @@ REACH = {"screen.find": "terminal", "screen.check": "terminal", "screen.act": "t
 # given to a confined agent (CONTRACTS §18); test_phase3_m19_scope fails until it is declared here.
 REACH.update(dict.fromkeys((
     "add_food", "add_guardrail", "add_invoice", "add_keyword", "add_subscription", "add_supplement", "add_triage_rule",
-    "calendar.read", "calendar.update", "calendar.delete",
+    "calendar.read", "calendar.free", "calendar.update", "calendar.delete",  # CalendarService checks the network right
     "create_automation", "create_event", "create_file", "create_folder", "create_project", "draft_message",
     "export_accounting", "import_bank_csv", "import_health", "inbox.draft", "log_meal", "log_sleep", "log_vitals",
     "log_weight", "log_workout", "mail.assign_project", "mail.triage_batch", "save_week_template", "set_weekly_goals",
@@ -82,15 +83,17 @@ def create_registry(
     home: Path | None = None,
     cards: Any = None,
     publish_event: Callable[[str, dict[str, Any]], None] | None = None,
+    calendar: CalendarService | None = None,
 ) -> ToolRegistry:
     """Build the bound callables consumed by the in-process agent and /mcp."""
     _SCREEN_ENGINE.cards = cards
     _SCREEN_ENGINE.on_step = (lambda step: publish_event("screen.step", step)) if publish_event is not None else None
+    calendar = calendar or CalendarService(store)
     schemas = load_schemas()
     functions = []
     for name, schema in schemas.items():
         sig = _signature(schema["inputSchema"])
-        handler = _handler(name, store, schema, home=home, publish_event=publish_event)
+        handler = _calendar_handler(name, calendar, sig) if name in calendar_service.TOOLS else _handler(name, store, schema, home=home, publish_event=publish_event)
         handler.__name__ = name
         handler.__qualname__ = name
         handler.__doc__ = schema["description"]
@@ -146,6 +149,18 @@ def _handler(
     return call
 
 
+def _calendar_handler(name: str, calendar: CalendarService, signature: inspect.Signature):
+    def given(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in signature.bind(*args, **kwargs).arguments.items() if value is not None}
+
+    if name in calendar_service.WRITE_TOOLS:
+        async def write(*args: Any, **kwargs: Any) -> Any:
+            return await calendar.run_tool(name, given(args, kwargs))
+
+        return write
+    return lambda *args, **kwargs: calendar_service.READ_TOOLS[name](calendar, given(args, kwargs))
+
+
 def _projects_root(store: Store, home: Path | None) -> tuple[Path | None, dict[str, str] | None]:
     """Resolve the active Second Brain projects root from Store settings or workspace settings.json."""
     sb = store.settings_get().get("secondBrain")
@@ -178,32 +193,6 @@ def _invoke(
     args = {key: value for key, value in args.items() if value is not None}  # left out, so the defaults below apply
     if name in CONNECTOR_TOOLS:
         return {"status": "not_connected", "tool": name}
-    if name == "calendar.read":
-        rows = store.read({"entity": "event"})
-        start, end = args.get("start_day"), args.get("end_day")
-        return [row for row in rows if (start is None or str(row.get("day", "")) >= start) and (end is None or str(row.get("day", "")) <= end)]
-    if name == "calendar.update":
-        eid = str(args["event_id"]).strip()
-        rows = store.read({"entity": "event", "id": eid})
-        if not rows:
-            raise CommandError("not_found", f"No calendar event {eid}")
-        patch: dict[str, Any] = {}
-        if args.get("title") is not None: patch["title"] = str(args["title"]).strip()
-        if args.get("day") is not None: patch["day"] = _int(args["day"])
-        if args.get("start") is not None: patch["start"] = _hours(str(args["start"]))
-        if args.get("duration_min") is not None: patch["dur"] = float(args["duration_min"])
-        if args.get("category") is not None: patch["cat"] = str(args["category"]).strip()
-        if not patch:
-            raise CommandError("bad_args", "Provide at least one field to update")
-        store.apply({"entity": "event", "op": "update", "id": eid, "data": patch}, by="agent")
-        return store.read({"entity": "event", "id": eid})[0]
-    if name == "calendar.delete":
-        eid = str(args["event_id"]).strip()
-        rows = store.read({"entity": "event", "id": eid})
-        if not rows:
-            raise CommandError("not_found", f"No calendar event {eid}")
-        store.apply({"entity": "event", "op": "delete", "id": eid}, by="agent")
-        return {"ok": True, "deleted": eid}
     if name == "tasks.create":
         return tasks.tool_create(store, args)
     if name == "tasks.list":
@@ -319,9 +308,6 @@ def _invoke(
         return _insert(store, "message", {"id": _id(), "agent": "main", "day": date.today().isoformat(), "who": "main", "text": f"Draft to {args['to']} via {args['channel']}\n{args.get('subject', '')}\n{args['body']}"})
     if name == "add_triage_rule":
         return _insert(store, "triage_rule", {"id": _id(), "kw": args["keyword"], "where": args["where"], "w": _int(args["weight"]), "route": args["route"]})
-    if name == "create_event":
-        hop_to = args.get("hop_to")
-        return _insert(store, "event", {"id": _id(), "att": _int(args.get("attendees") or 0), "src": "manual", "hopTo": [hop_to] if hop_to and hop_to != "None" else [], "wk": calendar_week(date.today()), "day": _int(args["day"]), "start": _hours(args["start"]), "dur": float(args["duration_min"]), "title": args["title"], "cat": args["category"], "hopIn": {"value": args["hop_in"]} if args.get("hop_in") else None})
     if name == "log_workout":
         day_idx = _int(args["day"])
         if not 0 <= day_idx <= 6:
@@ -925,11 +911,6 @@ def _id() -> str:
 
 def _slug(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-") or _id()
-
-
-def _hours(value: str) -> float:
-    hour, minute = value.split(":", 1)
-    return int(hour) + int(minute) / 60
 
 
 def _int(value: Any) -> int:

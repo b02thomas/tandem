@@ -79,7 +79,7 @@ def world(tmp_path):
         mail = create_tools(store, Client(senses))
         box.tools = {fn.__name__: fn for fn in mail}
         retry = {name: box.tools[name] for name in WRITE_TOOLS}
-        describe = lambda tool, args: describe_ask(store, tool, args)  # noqa: E731
+        describe = lambda tool, args, _agent: describe_ask(store, tool, args)  # noqa: E731
         box.harness = Harness(box.root, models=script, tools=mail, on_event=ask_to_card(box.cards, describe)) if script else None
         box.hub = CliApprovalHub(box.cards, describe, repeatable=WRITE_TOOLS)
 

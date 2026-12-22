@@ -4,6 +4,7 @@ Every external write/send action requires an approved Approval-Card and a one-ti
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable
 from datetime import date, datetime, time as clock_time, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -19,7 +20,7 @@ from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from tandem_brain.calc.calendar import WEEK_ZERO, calendar_week
+from tandem_brain.calc.calendar import calendar_week, event_date
 from tandem_brain.cards import CHECK_FIRST, DRAFT_PLACEHOLDERS, require_finished_reply
 from tandem_brain.errors import CommandError
 from tandem_brain.store import Store
@@ -1016,8 +1017,12 @@ class Gmail(_MailSync):
 CALENDAR_DAYS = (-7, 28)  # what the automatic sync looks at, counted from today
 
 
-def _event_date(row: dict[str, Any]) -> date:
-    return WEEK_ZERO + timedelta(weeks=int(row["wk"]), days=int(row["day"]))
+def is_link(text: str | None) -> bool:
+    return re.fullmatch(r"https?://\S+", text or "") is not None
+
+
+def join_link(url: str) -> dict[str, str]:
+    return {"kind": "video", "l": "Join meeting", "url": url}
 
 
 class CalendarConnector:
@@ -1034,7 +1039,7 @@ class CalendarConnector:
         prefix = f"{self.toolkit}:{account}:"
         today = self.now().astimezone().date()
         window = (today + timedelta(days=CALENDAR_DAYS[0]), today + timedelta(days=CALENDAR_DAYS[1]))
-        found, complete = await self._events(account, window)
+        found, complete = await self.events(account, window)
         changes = []
         for ident, data in found.items():
             rid = prefix + ident
@@ -1048,7 +1053,7 @@ class CalendarConnector:
             }, by="agent"))
         gone = self._gone(prefix, found, window) if complete else set()
         if gone:
-            found, complete = await self._events(account, window)
+            found, complete = await self.events(account, window)
             gone &= self._gone(prefix, found, window) if complete else set()
         for rid in sorted(gone):
             changes.append(self.store.apply({"entity": "event", "op": "delete", "id": rid}, by="agent"))
@@ -1061,13 +1066,13 @@ class CalendarConnector:
         gone = set()
         for ident in local.keys() - found.keys():
             first = ident.split("#")[0]
-            if window[0] <= _event_date(local[ident]) <= window[1] and (
-                first in found or (first in local and _event_date(local[first]) >= window[0])
+            if window[0] <= event_date(local[ident]) <= window[1] and (
+                first in found or (first in local and event_date(local[first]) >= window[0])
             ):
                 gone.add(prefix + ident)
         return gone
 
-    async def _events(self, account: str, window: tuple[date, date]) -> tuple[dict[str, dict[str, Any]], bool]:
+    async def events(self, account: str, window: tuple[date, date]) -> tuple[dict[str, dict[str, Any]], bool]:
         """`({id: row}, whether this is everything in the window)`."""
         bounds = [
             datetime.combine(day, clock_time()).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1137,36 +1142,81 @@ class CalendarConnector:
             spans = [(start + timedelta(days=n), 0.0, 24.0) for n in range(days)]
         attendees = ev.get("attendees") or []
         meeting = ev.get("onlineMeeting") if isinstance(ev.get("onlineMeeting"), dict) else {}
-        meet_url = ev.get("onlineMeetingUrl") or meeting.get("joinUrl") or ev.get("hangoutLink")
+        place = ev.get("location")
+        place = str((place.get("displayName") if isinstance(place, dict) else place) or "").strip() or None
+        meet_url = ev.get("onlineMeetingUrl") or meeting.get("joinUrl") or ev.get("hangoutLink") or (place if is_link(place) else None)
         data = {
             "src": self.toolkit,
             "title": ev.get("summary") or ev.get("subject") or "(Untitled event)",
             "cat": "work" if self.toolkit == "outlookcalendar" else "personal",
             "att": len(attendees) if isinstance(attendees, list) else int(attendees or 0),
             "hopTo": [ev["hangoutLink"]] if ev.get("hangoutLink") else [],
-            "hopIn": {"kind": "video", "l": "Join meeting", "url": meet_url} if meet_url else None,
+            "hopIn": join_link(meet_url) if meet_url else None,
+            "loc": place,
         }
         return {
             ev["id"] if number == 0 else f"{ev['id']}#{day.isoformat()}": {
                 **data, "wk": calendar_week(day), "day": day.weekday(), "start": begin, "dur": length,
             }
-            for number, (day, begin, length) in enumerate(spans) if number == 0 or window[0] <= day <= window[1]
+            for number, (day, begin, length) in enumerate(spans)
+            if number == 0 or window[0] <= day <= window[1] + timedelta(days=1)  # the day more: this event goes on
         }
 
     async def create_event(self, card: dict[str, Any]) -> dict[str, Any]:
-        account, card_id = _require_approval(card, f"Creating {self.toolkit} event")
-        f = card.get("fields") if isinstance(card.get("fields"), dict) else {}
-        title, zone = card.get("title") or f.get("title") or "", f.get("time_zone") or "UTC"
-        if self.toolkit == "outlookcalendar":
-            slug = "OUTLOOK_CALENDAR_CREATE_EVENT"
-            args = {"subject": title, "start_datetime": f.get("start", ""), "end_datetime": f.get("end", ""), "time_zone": zone,
-                    "location": f.get("location", ""), "body": f.get("description", ""), "attendees_info": f.get("attendees", [])}
-        else:
-            slug = "GOOGLECALENDAR_CREATE_EVENT"
-            args = {"summary": title, "start_datetime": f.get("start", ""), "end_datetime": f.get("end", ""), "timezone": zone,
-                    "location": f.get("location", ""), "description": f.get("description", ""), "attendees": f.get("attendees", [])}
+        return await self._write(card, "Creating", "OUTLOOK_CALENDAR_CREATE_EVENT", "GOOGLECALENDAR_CREATE_EVENT")
+
+    async def update_event(self, card: dict[str, Any]) -> dict[str, Any]:
+        """Change what the card names: title, location, start and end. Everything else stays as it is there."""
+        return await self._write(card, "Changing", "OUTLOOK_UPDATE_CALENDAR_EVENT", "GOOGLECALENDAR_PATCH_EVENT")
+
+    async def delete_event(self, card: dict[str, Any]) -> dict[str, Any]:
+        return await self._write(card, "Deleting", "OUTLOOK_DELETE_CALENDAR_EVENT", "GOOGLECALENDAR_DELETE_EVENT")
+
+    async def _write(self, card: dict[str, Any], doing: str, outlook_slug: str, google_slug: str) -> dict[str, Any]:
+        account, card_id = _require_approval(card, f"{doing} {self.toolkit} event")
+        fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
+        outlook = self.toolkit == "outlookcalendar"
+        slug = outlook_slug if outlook else google_slug
+        args: dict[str, Any] = {}
+        if doing != "Deleting":
+            args = self._outlook_args(card, fields) if outlook else self._google_args(card, fields, create=doing == "Creating")
+        if doing != "Creating":
+            args["event_id"] = fields["event_id"]
+            if not outlook:  # Outlook tells the guests by itself
+                args |= {"calendar_id": "primary", "send_updates": "all" if fields.get("guests") else "none"}
         grant = await self.client.request_grant(slug, account, card_id)
         return await self.client.execute(slug, account, args, grant=grant)
+
+    @staticmethod
+    def _outlook_args(card: dict[str, Any], f: dict[str, Any]) -> dict[str, Any]:
+        args: dict[str, Any] = {"subject": card["title"]} if card.get("title") else {}
+        if f.get("start"):
+            midnight = "T00:00:00" if f.get("all_day") else ""
+            args |= {"start_datetime": f["start"] + midnight, "end_datetime": f["end"] + midnight, "time_zone": f.get("time_zone") or "UTC"}
+            if f.get("all_day"):
+                args["is_all_day"] = True
+        if f.get("location") is not None:
+            args["location"] = f["location"]
+        return args
+
+    @staticmethod
+    def _google_args(card: dict[str, Any], f: dict[str, Any], *, create: bool) -> dict[str, Any]:
+        args: dict[str, Any] = {"summary": card["title"]} if card.get("title") else {}
+        if f.get("start"):
+            name = "time" if not create else "date" if f.get("all_day") else "datetime"
+            args |= {f"start_{name}": f["start"], f"end_{name}": f["end"]}
+            if not f.get("all_day"):
+                args["timezone"] = f.get("time_zone") or "UTC"
+        if f.get("location") is not None:
+            args["location"] = f["location"]
+        if create:  # Composio adds a Meet link and the owner as a guest unless told otherwise
+            args |= {"create_meeting_room": False, "exclude_organizer": True, "send_updates": "none"}
+        return args
+
+    @staticmethod
+    def created_id(answer: dict[str, Any]) -> str | None:
+        inner = answer.get("response_data") if isinstance(answer.get("response_data"), dict) else answer
+        return str(inner["id"]) if inner.get("id") else None
 
 
 class DriveConnector:
@@ -1409,8 +1459,11 @@ class MailMonitor:
         return result
 
 
-def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: Any = None, draft_fn: Any = None) -> dict[str, Any]:
+def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: Any = None, draft_fn: Any = None,
+                       calendar_locks: defaultdict[tuple[str, str], asyncio.Lock] | None = None) -> dict[str, Any]:
     client = SensesComposioClient(store, senses)
+    if calendar_locks is None:
+        calendar_locks = defaultdict(asyncio.Lock)
     mail_locks: dict[tuple[str, str], asyncio.Lock] = {}
 
     async def link(args: dict[str, Any]) -> dict[str, Any]:
@@ -1444,7 +1497,8 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
                         result["mirror"] = {"error": error.code}
                 return result
         if toolkit in {"googlecalendar", "outlookcalendar"}:
-            return {"changed": len(await CalendarConnector(store, client, toolkit).sync(account))}
+            async with calendar_locks[toolkit, account]:
+                return {"changed": len(await CalendarConnector(store, client, toolkit).sync(account))}
         raise CommandError("bad_args", f"Unsupported sync toolkit {toolkit}")
 
     async def load_older(args: dict[str, Any]) -> dict[str, Any]:

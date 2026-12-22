@@ -71,7 +71,7 @@ async def test_folders_outside_the_scope_stay_closed(tmp_path, path):
 @pytest.mark.parametrize("name, args", [
     ("workspace.list_projects", {"query": None}),
     ("tasks.list", {"status": "open", "project": None}),
-    ("calendar.read", {"start_day": None, "end_day": None}),
+    ("calendar.read", {"start_date": None, "end_date": None}),
     ("workspace.list_runs", {"agent": None, "limit": 10}),
     ("workspace.list_updates", {"area": None, "limit": 10}),
     ("stage.open", {"mode": "browser", "title": None, "url": "https://example.com", "video_path": None}),

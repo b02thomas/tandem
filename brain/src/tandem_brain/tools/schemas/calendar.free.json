@@ -1,0 +1,34 @@
+{
+  "name": "calendar.free",
+  "title": "Find free time",
+  "description": "Find free time between the events. Use it before you suggest or add an event.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "duration_min": {
+        "type": "number",
+        "description": "How long it has to be, in minutes"
+      },
+      "start_date": {
+        "type": "string",
+        "description": "First day as YYYY-MM-DD. Default: today"
+      },
+      "end_date": {
+        "type": "string",
+        "description": "Last day as YYYY-MM-DD. Default: six days after the first"
+      },
+      "earliest": {
+        "type": "string",
+        "description": "Not before this time, HH:MM. Default 08:00"
+      },
+      "latest": {
+        "type": "string",
+        "description": "Not after this time, HH:MM. Default 20:00"
+      }
+    },
+    "required": [
+      "duration_min"
+    ],
+    "additionalProperties": false
+  }
+}

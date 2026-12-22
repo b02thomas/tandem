@@ -100,7 +100,11 @@ class DeepAgentsAdapter:
     async def events(self, task: str, thread_id: str, *, resume: Mapping[str, Any] | None = None) -> AsyncIterator[dict[str, Any]]:
         source: Any = {"messages": [{"role": "user", "content": task}]}
         if resume:
-            source = Command(resume={resume["ask_id"]: resume["decision"]})
+            decision = dict(resume["decision"])
+            action = decision.get("edited_action")
+            if isinstance(action, Mapping) and "name" in action:  # the model's name for it
+                decision["edited_action"] = {**action, "name": self._aliases.get(action["name"], action["name"])}
+            source = Command(resume={resume["ask_id"]: decision})
         asks = []
         async for chunk in self.graph.astream(source, self.config, stream_mode="updates", version="v2"):
             data = chunk.get("data", chunk) if isinstance(chunk, dict) else chunk

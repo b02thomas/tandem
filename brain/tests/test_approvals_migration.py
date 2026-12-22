@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from tandem_brain.calendar_service import WRITE_TOOLS as CALENDAR_WRITE_TOOLS
 from tandem_brain.harness import approval_tools
 from tandem_brain.tools.mail import WRITE_TOOLS
 from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, ensure_approval_tools
@@ -31,3 +32,17 @@ def test_old_workspace_gets_them_once_and_keeps_its_own_lines(tmp_path):
 def test_no_approvals_file_is_left_alone(tmp_path):
     assert ensure_approval_tools(tmp_path, NAMES) == []
     assert not (tmp_path / "_config").exists()
+
+
+def test_calendar_changes_are_added_once_beside_the_mail_section(tmp_path):
+    names = sorted(CALENDAR_WRITE_TOOLS - {"create_event"})
+    assert CALENDAR_WRITE_TOOLS <= approval_tools(TEMPLATE_ROOT)
+    (tmp_path / "config").mkdir()
+    path = tmp_path / "config" / "approvals.md"
+    path.write_text("# Approval-required tools\n\n- `create_event`\n")
+    ensure_approval_tools(tmp_path, NAMES)
+    assert ensure_approval_tools(tmp_path, names, "calendar") == names
+    assert WRITE_TOOLS | CALENDAR_WRITE_TOOLS <= approval_tools(tmp_path)
+    path.write_text(path.read_text().replace("- `calendar.delete`\n", ""))
+    assert ensure_approval_tools(tmp_path, names, "calendar") == []
+    assert "calendar.delete" not in approval_tools(tmp_path)

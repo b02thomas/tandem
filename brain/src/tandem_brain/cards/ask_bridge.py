@@ -7,29 +7,41 @@ waits for its own tool call, not for the rest of the run.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
+import logging
 from collections.abc import Callable, Mapping
 from typing import Any
 
 from tandem_brain.approval import ApprovedCall, CallFailed, running
 from tandem_brain.errors import CommandError
 
-Describe = Callable[[str, dict[str, Any]], dict[str, Any] | None]
+log = logging.getLogger(__name__)
+
+Describe = Callable[[str, dict[str, Any], str], dict[str, Any] | None]  # tool, arguments, agent
 
 
 def card_id_for(run_id: str, ask_id: str) -> str:
     return "c_ask_" + hashlib.sha1(f"{run_id}:{ask_id}".encode()).hexdigest()[:12]
 
 
-def ask_to_card(cards: Any, describe: Describe | None = None) -> Callable[[dict[str, Any]], None]:
+def ask_to_card(cards: Any, describe: Describe | None = None, refuse: Callable[[dict[str, Any], str], Any] | None = None) -> Callable[[dict[str, Any]], None]:
+    """`describe` may raise when the call cannot work; then nobody is asked and `refuse(event, reason)` tells the agent."""
+
     def handle(event: dict[str, Any]) -> None:
         if event.get("kind") != "ask" or not isinstance(event.get("runId"), str):
             return
         data = event.get("data") if isinstance(event.get("data"), dict) else {}
         tool = str(data.get("tool") or "")
         args = data.get("args") if isinstance(data.get("args"), dict) else {}
-        extra = (describe(tool, args) if describe else None) or {}
+        try:
+            extra = (describe(tool, args, str(event.get("agent") or "main")) if describe else None) or {}
+        except CommandError as error:
+            if refuse is None:
+                raise
+            refuse(event, str(error))
+            return
         card = {
             "id": card_id_for(event["runId"], str(data.get("askId") or "")),
             "run": event["runId"],
@@ -53,6 +65,17 @@ def ask_to_card(cards: Any, describe: Describe | None = None) -> Callable[[dict[
     return handle
 
 
+async def refuse_ask(harness: Any, event: dict[str, Any], why: str) -> None:
+    """Answer an ask without the owner: the call could not have worked."""
+    run = harness.runs[event["runId"]]
+    if run._task is not None:
+        await asyncio.wait({run._task})  # the ask is announced from inside it
+    try:
+        await run.answer(event["data"]["askId"], {"type": "reject", "message": f"Error: {why}. Nothing was done."})
+    except CommandError:
+        log.info("run %s no longer waits for this answer", run.id)
+
+
 async def _parked(harness: Any, card: dict[str, Any]) -> Any:
     run_id = card.get("run")
     if not isinstance(run_id, str) or not run_id:
@@ -64,12 +87,15 @@ async def _parked(harness: Any, card: dict[str, Any]) -> Any:
 
 
 def approved_args(card: dict[str, Any]) -> dict[str, Any] | None:
-    """The call's arguments with the owner's edits; None for a card that does not hold any."""
+    """The call's arguments with the owner's edits; None for a card that does not hold any. `pinned` is what the card
+    showed for something the agent left open, `editable` names the arguments the card lets the owner change."""
     fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
     args, draft_arg = fields.get("args"), fields.get("draft_arg")
     if not isinstance(args, dict):
         return None
-    return {**args, draft_arg: card["draft"]} if draft_arg and isinstance(card.get("draft"), str) else args
+    edits = {key: value for key, value in (fields.get("edited_args") or {}).items() if key in (fields.get("editable") or ())}
+    draft = {draft_arg: card["draft"]} if draft_arg and isinstance(card.get("draft"), str) else {}
+    return {**args, **(fields.get("pinned") or {}), **edits, **draft}
 
 
 def _decision(card: dict[str, Any]) -> str | dict[str, Any]:
@@ -112,9 +138,15 @@ async def resume_from_card(harness: Any, card: dict[str, Any], *, retry: Mapping
     if run is not None:
         await run.answer(run.ask["askId"], _decision(card), approval=call)
         return await call.wait()
-    args = approved_args(card)
-    if tool is None or args is None:
+    if tool is None or approved_args(card) is None:
         raise CallFailed("failed", "Der Agent wartet nicht mehr auf diese Freigabe.", repeatable=False)
+    return await run_from_card(card, tool, call)
+
+
+async def run_from_card(card: dict[str, Any], tool: Callable[..., Any], call: ApprovedCall | None = None) -> str:
+    """Carry the approved call out right here, with the arguments the owner sees on the card."""
+    call = call or ApprovedCall(card, repeatable=True)
+    args = approved_args(card) or {}
     try:
         with running(call):
             result = tool(**args)

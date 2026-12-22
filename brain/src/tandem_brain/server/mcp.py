@@ -14,6 +14,7 @@ from typing import Any
 from tandem_brain import __version__
 from tandem_brain.approval import ApprovedCall, running
 from tandem_brain.cards.ask_bridge import approved_args
+from tandem_brain.errors import CommandError
 from tandem_brain.harness.context import CURRENT_RUN
 from tandem_brain.server.run_tokens import CURRENT_TOKEN, RunTokens
 from tandem_brain.tools.agents_tools import SPAWN_APPROVED, SPAWN_TOOL_NAMES, as_bool, spawn_needs_approval
@@ -26,7 +27,7 @@ ApprovalGate = Callable[[str, str, str, dict[str, Any]], Awaitable[dict[str, Any
 class CliApprovalHub:
     """Bridges blocking MCP approval waits to Tandem's Approval-Cards (T27.4)."""
 
-    def __init__(self, cards: Any, describe: Callable[[str, dict[str, Any]], dict[str, Any] | None] | None = None, *,
+    def __init__(self, cards: Any, describe: Callable[[str, dict[str, Any], str], dict[str, Any] | None] | None = None, *,
                  timeout: float = 600.0, repeatable: Container[str] = ()):
         self.cards = cards
         self.repeatable = repeatable  # tools a card can run again by itself
@@ -35,7 +36,13 @@ class CliApprovalHub:
         self._waiters: dict[str, tuple[asyncio.Event, dict[str, Any]]] = {}
 
     async def request(self, run_id: str, agent_id: str, tool: str, args: dict[str, Any]) -> dict[str, Any]:
-        extra = (self.describe(tool, args) if self.describe else None) or {}
+        asking = CURRENT_RUN.set(run_id)
+        try:
+            extra = (self.describe(tool, args, agent_id) if self.describe else None) or {}
+        except CommandError as error:  # it could not work, so nobody is asked
+            return {"approved": False, "reason": str(error)}
+        finally:
+            CURRENT_RUN.reset(asking)
         card_spec: dict[str, Any] = {
             "run": run_id,
             "agent": agent_id or "cli",

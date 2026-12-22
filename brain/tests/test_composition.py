@@ -16,9 +16,11 @@ def test_main_composes_one_tool_tuple_and_shared_run_token_registry(tmp_path):
     assert modules.harness.mcp_url == "http://127.0.0.1:4110/mcp"
     # One harness event feeds both the chat projection and the Approval-Card bridge.
     store.apply({"entity": "run", "op": "insert", "data": {"id": "r1", "name": "t", "agent": "main", "status": "running", "pct": 0, "note": "", "sandbox": "x"}})
-    modules.harness.on_event({"runId": "r1", "agent": "main", "kind": "ask", "data": {"askId": "a1", "tool": "create_event", "args": {}, "question": "Approve?"}})
+    modules.harness.on_event({"runId": "r1", "agent": "main", "kind": "ask", "data": {"askId": "a1", "tool": "create_event", "question": "Approve?",
+                                       "args": {"title": "Review", "date": "2026-12-30", "start": "10:00", "duration_min": 45, "category": "work"}}})
     assert store.read({"entity": "run", "id": "r1"})[0]["status"] == "waiting"
     assert [card["tool"] for card in modules.cards.list({"run": "r1"})] == ["create_event"]
+    assert modules.cards.list({"run": "r1"})[0]["kind"] == "calendar_change"
     store.close()
 
 
