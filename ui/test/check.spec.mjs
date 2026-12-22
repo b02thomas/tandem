@@ -7,7 +7,7 @@ test('interaction smoke across every page', async ({ page }) => {
   const p = page;
   const errs = watchErrors(page);
   await p.goto('/?page=home');
-  await test.step('click sidebar inbox', () => page.click('.si[data-go="inbox"][data-src="all"]'));
+  await test.step('click sidebar inbox', () => page.click('.si[data-nav="inbox"]'));
   await test.step('select thread t3', async () => { await page.click('[data-act="ib-tab"][data-v="reply"]'); await page.click('.th[data-t="t3"]'); });
   await test.step('approve calendar', () => page.click('[data-act="ib-cal"]'));
   await test.step('confirm', () => page.click('[data-act="dlg-ok"]'));
@@ -38,7 +38,7 @@ test('interaction smoke across every page', async ({ page }) => {
   await test.step('settings tabs', async () => { await page.click('.side-f .ib[data-go="settings"]'); for (const t of ['profile', 'appearance', 'sources', 'chat', 'orb', 'notifications', 'tools', 'safety', 'devices']) await page.click(`[data-act="set-tab"][data-v="${t}"]`); });
   await test.step('theme light', async () => { await page.click('[data-act="set-tab"][data-v="appearance"]'); await page.click('[data-act="set-theme"][data-v="light"]'); await page.click('[data-act="set-theme"][data-v="dark"]'); });
   await test.step('palette', async () => { await page.keyboard.press('Meta+k'); await page.keyboard.type('fit'); await page.keyboard.press('Enter'); });
-  await test.step('notif', async () => { await page.click('[data-act="notif"]'); await page.click('[data-act="notif-demo"]'); });
+  await test.step('notif', async () => { await page.click('[data-act="notif"]'); await expect(page.locator('[data-act="notif-demo"]')).toHaveCount(0); await page.click('[data-act="notif-read"]'); });
   await test.step('toggle sidebar + right', async () => { await page.click('#top [data-act="toggle-side"]'); await page.click('.rail-logo'); await page.click('.top [data-act="toggle-right"]'); await page.click('.top [data-act="toggle-right"]'); });
   await test.step('close window', async () => { await page.click('.lights .r', { force: true }); await page.mouse.move(700, 400); await page.waitForTimeout(800); });
   await test.step('reopen', async () => { await page.mouse.dblclick(...await page.evaluate(() => { const r = document.getElementById('orb').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })); await page.waitForTimeout(800); });

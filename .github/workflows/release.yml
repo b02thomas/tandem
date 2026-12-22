@@ -96,10 +96,10 @@ jobs:
             console.log("Generated latest.json for", version, arch);
           '
 
-      - name: Upload Draft Release artifacts
+      - name: Upload Release artifacts
         uses: softprops/action-gh-release@v2
         with:
-          draft: true
+          draft: false
           generate_release_notes: true
           tag_name: ${{ inputs.tag || github.ref_name }}
           files: |

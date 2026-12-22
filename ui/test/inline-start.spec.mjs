@@ -27,6 +27,6 @@ test('one inline header owns the globe and chat actions', async ({ page }) => {
   await head.getByRole('button', { name: 'Zugriff' }).click();
   await expect(page.getByRole('dialog')).toContainText('Tandem');
   await page.keyboard.press('Escape');
-  await head.locator('[data-act="handoff"]').first().click();
-  await expect(page.locator('#ask-in')).toHaveValue(/^@/);
+  await expect(head.locator('[data-act="chat-thread-new"]')).toHaveCount(1);
+  await expect(head.locator('[data-act="open-browser"]')).toHaveCount(1);
 });

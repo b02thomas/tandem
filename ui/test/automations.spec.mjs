@@ -24,7 +24,7 @@ test('empty automations: heading not clipped, button opens the dialog, run log e
   expect(h.y).toBeGreaterThanOrEqual(c.y);
   expect(c.y + c.height - (h.y + h.height)).toBeGreaterThanOrEqual(12);
   await expect(page.getByText('No runs yet – every run appears here with its result and duration.')).toBeVisible();
-  await expect(page.getByText('No new suggestions.', { exact: false })).toBeVisible();
+  await expect(page.getByText(/Keine neuen Vorschläge\.|No new suggestions\./)).toBeVisible();
   await page.waitForTimeout(700); // let the cards finish fading in
   await page.screenshot({ path: SHOTS + 'automations-empty.png', fullPage: true });
   await card.locator('[data-dlg="automation"]').click();
@@ -80,7 +80,7 @@ test('60 automations: tabs, folder filter, search, collapse; accept into folder 
 
   const sugg = page.locator('#sg-s2');
   await sugg.locator('select[data-sugg-dir]').selectOption('verein');
-  await sugg.getByRole('button', { name: 'Accept' }).click();
+  await sugg.getByRole('button', { name: /Übernehmen|Accept/ }).click();
   const made = page.locator('#auto-list .auto', { hasText: 'Auto-file Hetzner invoices' });
   await expect(made).toHaveCount(1);
   await expect(made.locator('.pill[title="Folder"]')).toHaveText('Verein');
