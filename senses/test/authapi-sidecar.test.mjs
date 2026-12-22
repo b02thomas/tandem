@@ -22,6 +22,27 @@ fs.mkdirSync(bin);
 for (const name of ['open', 'xdg-open']) {
   fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "$@" >> '${opened}'\n`, { mode: 0o755 });
 }
+// Stand-in Linux keyring tool so the test never needs libsecret-tools on CI runners.
+const fakeKeyring = path.join(home, 'fake-keyring.json');
+fs.writeFileSync(
+  path.join(bin, 'secret-tool'),
+  `#!${process.execPath}
+const fs = require('node:fs');
+const file = ${JSON.stringify(fakeKeyring)};
+const load = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
+const save = (d) => fs.writeFileSync(file, JSON.stringify(d));
+const args = process.argv.slice(2);
+const cmd = args[0];
+const pair = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : ''; };
+const key = pair('service') + ':' + pair('account');
+const db = load();
+if (cmd === 'store') { db[key] = fs.readFileSync(0, 'utf8'); save(db); process.exit(0); }
+if (cmd === 'lookup') { if (key in db) { process.stdout.write(db[key]); process.exit(0); } process.exit(1); }
+if (cmd === 'clear') { delete db[key]; save(db); process.exit(0); }
+process.exit(1);
+`,
+  { mode: 0o755 },
+);
 const TOKEN = 'ef'.repeat(32);
 const port = await new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 const env = {
