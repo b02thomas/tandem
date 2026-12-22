@@ -530,80 +530,141 @@ J.reply = (html, steps = []) => {
 J.act['hide-reply'] = hideReply;
 J.act['tog-only'] = (el) => el.classList.toggle('on');
 function submitAsk(e) {
-  e.preventDefault(); const inp = $('#ask-in'); const t = inp.value.trim(); if (!t) return; inp.value = ''; closeMention();
+  e.preventDefault(); const inp = $('#ask-in'); const t = inp.value.trim(); if (!t) return; inp.value = ''; AM.dismissed = null; closeMention();
   if (J.S.page === 'chat') return J.chatSend(t);
   const p = J.pages[J.S.page]; const r = p.ask ? p.ask(t) : null;
   if (r === false) return;
   if (r) return J.reply(r.html, r.steps || []);
   J.reply(`Got it. I’ll use what’s on screen (<b>${esc(J.pages[J.S.page].title instanceof Function ? J.S.page : J.pages[J.S.page].title)}</b>) as context. Open <a href="#" data-go="chat" data-agent="${esc(J.agents[0]?.id || '')}" style="color:var(--accent)">Agent Chat</a> for a longer conversation.`, ['Read in-app context']);
 }
-/* @mention & /command autocomplete */
-function closeMention() { $('#mention').classList.remove('show'); }
-let _acSeq = 0;
+/* @mention & /command autocomplete: one menu above the ask bar. It never grows past its max-height (app.css), the list
+   scrolls inside, and the input keeps the focus while the arrow keys move the selection. */
+const AM = { raw: '', items: [], sel: -1, moved: false, scope: 'all', html: '', dismissed: null, seq: 0, skills: {} };
+const amNorm = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-/, '');
+// Best name match first; descriptions count from three letters on, and only at the start of a word.
+function amRank(x, q) {
+  const n = amNorm(q), m = amNorm(x.name); if (!n) return 0;
+  return m === n ? 0 : m.startsWith(n) ? 1 : m.includes('-' + n) ? 2 : m.includes(n) ? 3 : n.length > 2 && ('-' + amNorm(x.desc)).includes('-' + n) ? 4 : 9;
+}
+const amMatch = (list, q) => list.map((x) => [amRank(x, q), x]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
+// Descriptions come from SKILL.md, cut at 140 characters: drop the backticks and end a cut one on a whole word.
+const amClean = (s) => { const t = String(s || '').replace(/`/g, '').trim(); return String(s || '').length < 139 || /[.!?)…]$/.test(t) ? t : t.replace(/\s+\S*$/, '') + ' …'; };
+const amShort = (s) => amClean(s).replace(/\s*\(z\.B\..*\)$/, '');
+function amMark(name, q) {
+  const i = q ? name.toLowerCase().indexOf(q.toLowerCase()) : -1;
+  return i < 0 ? esc(name) : `${esc(name.slice(0, i))}<mark>${esc(name.slice(i, i + q.length))}</mark>${esc(name.slice(i + q.length))}`;
+}
+// The item is already typed out in full: Enter sends it instead of filling it in.
+const amTyped = (x) => x.fill.trim().toLowerCase() === AM.raw.trim().toLowerCase();
+function closeMention() {
+  $('#mention').classList.remove('show'); $('#mention').innerHTML = '';
+  Object.assign(AM, { items: [], sel: -1, moved: false, html: '', scope: 'all' });
+  const inp = $('#ask-in'); inp.setAttribute('aria-expanded', 'false'); inp.removeAttribute('aria-activedescendant');
+}
+/* groups: [{ key, label, items: [{ name, desc, attrs, fill, tag, icon }] }]. `fill` is the text the item stands for; one ending
+   in a space waits for more input. opts: q (highlight), tabs (scope switch), none (text for no match), idle (select nothing yet). */
+function drawMention(raw, groups, { q = '', tabs = false, none = '', idle = false } = {}) {
+  const box = $('#mention'), total = groups.reduce((n, g) => n + g.items.length, 0);
+  if (AM.dismissed === raw || (!total && !none)) return closeMention();
+  if (AM.scope !== 'all' && (!tabs || !groups.find((g) => g.key === AM.scope)?.items.length)) AM.scope = 'all';
+  const shown = groups.filter((g) => g.items.length && (AM.scope === 'all' || AM.scope === g.key)).sort((a, b) => amRank(a.items[0], q) - amRank(b.items[0], q));
+  const items = shown.flatMap((g) => g.items);
+  const tab = (key, label, n) => `<button type="button" data-act="mention-scope" data-v="${key}" aria-pressed="${AM.scope === key}" ${n ? '' : 'disabled'}>${label}<span>${n}</span></button>`;
+  let i = 0;
+  const row = (x) => `<div class="mn-o" role="option" id="mn-${i++}" aria-selected="false" ${x.attrs}><span class="n${x.icon ? '' : ' mono'}" title="${esc(x.name)}">${x.icon || ''}${amMark(x.name, q)}</span><span class="d">${esc(amShort(x.desc))}</span>${x.tag ? `<span class="t">${esc(x.tag)}</span>` : ''}</div>`;
+  const rows = shown.map((g) => (AM.scope === 'all' ? `<div class="mn-g" role="presentation">${esc(g.label)}</div>` : '') + g.items.map(row).join('')).join('');
+  const head = tabs ? `<div class="mn-h" role="group" aria-label="${J.t('Anzeigen', 'Show')}">${tab('all', J.t('Alle', 'All'), total)}${groups.map((g) => tab(g.key, esc(g.label), g.items.length)).join('')}</div>` : '';
+  const html = head + (items.length
+    ? `<div class="mn-l${AM.scope === 'all' ? '' : ' flat'}" id="mention-list" role="listbox" aria-label="${J.t('Vorschläge', 'Suggestions')}">${rows}</div>
+      <div class="mn-f"><p id="mn-det"></p><span><kbd>↑↓</kbd>${J.t('wählen', 'select')}</span><span><kbd>↵</kbd><i id="mn-verb"></i></span><span><kbd>esc</kbd>${J.t('schließen', 'close')}</span></div>`
+    : `<div class="mn-0">${esc(none)}</div>`);
+  // Background refreshes redraw the same menu: a selection the user made and the scroll position stay.
+  if (html === AM.html && raw === AM.raw) return;
+  const keep = raw === AM.raw && AM.moved && AM.sel >= 0 ? AM.items[AM.sel]?.fill : null, top = keep ? $('.mn-l', box)?.scrollTop : 0;
+  box.innerHTML = html; box.classList.add('show');
+  Object.assign(AM, { raw, items, html, sel: -1, moved: !!keep });
+  $('#ask-in').setAttribute('aria-expanded', String(!!items.length));
+  if (items.length) $('.mn-l', box).scrollTop = top || 0;
+  const at = keep ? items.findIndex((x) => x.fill === keep) : -1;
+  selectMention(at >= 0 ? at : idle ? -1 : 0, true);
+}
+function selectMention(i, scroll) {
+  const inp = $('#ask-in'), rows = J.$$('#mention .mn-o');
+  AM.sel = AM.items.length && i >= 0 ? i % AM.items.length : -1;
+  rows.forEach((o, k) => o.setAttribute('aria-selected', String(k === AM.sel)));
+  const x = AM.items[AM.sel], o = rows[AM.sel];
+  if (!rows.length) return;
+  $('#mn-verb').textContent = x?.fill.endsWith(' ') && !amTyped(x) ? J.t('einfügen', 'insert') : J.t('starten', 'run');
+  if (!x) { $('#mn-det').textContent = ''; inp.removeAttribute('aria-activedescendant'); return; }
+  inp.setAttribute('aria-activedescendant', o.id);
+  // The footer only says what the row does not already show in full.
+  const d = $('.d', o), full = d.offsetParent && d.scrollWidth <= d.clientWidth && amShort(x.desc) === amClean(x.desc);
+  $('#mn-det').textContent = full ? '' : amClean(x.desc);
+  if (!scroll) return;
+  const list = $('#mention-list'), y = o.offsetTop - list.offsetTop, head = AM.scope === 'all' ? 28 : 6;
+  if (AM.sel === 0) list.scrollTop = 0;
+  else if (y - head < list.scrollTop) list.scrollTop = y - head;
+  else if (y + o.offsetHeight + 6 > list.scrollTop + list.clientHeight) list.scrollTop = y + o.offsetHeight + 6 - list.clientHeight;
+}
+function mentionKeys(e) {
+  if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey || !$('#mention').classList.contains('show')) return;
+  if (e.key === 'Escape') { AM.dismissed = AM.raw; closeMention(); }
+  else if (e.key === 'ArrowDown' && AM.items.length) { AM.moved = true; selectMention(AM.sel + 1, true); }
+  else if (e.key === 'ArrowUp' && AM.items.length) { AM.moved = true; selectMention(AM.sel <= 0 ? AM.items.length - 1 : AM.sel - 1, true); }
+  else if (e.key === 'Enter' && AM.sel >= 0 && !amTyped(AM.items[AM.sel])) { const row = J.$$('#mention .mn-o')[AM.sel]; J.act[row.dataset.act](row); }
+  else return;
+  e.preventDefault(); e.stopPropagation();
+}
+const skillItem = (s, prefix) => ({ name: prefix === '/' ? '/' + s.name : s.name, desc: s.description, tag: s.scope === 'folder' ? J.t('Ordner', 'Folder') : '', fill: `${prefix}${s.name} `, attrs: `data-act="slash-arg" data-val="${esc(`${prefix}${s.name} `)}"` });
+// Draws with the skills known so far, then again once the brain has answered.
+function withSkills(draw) {
+  const agent = J.S.agent, seq = AM.seq;
+  draw(AM.skills[agent] || [], !!AM.skills[agent]);
+  if (typeof J.loadSlashSkills !== 'function') return;
+  J.loadSlashSkills(agent).then((rows) => {
+    AM.skills[agent] = Array.isArray(rows) ? rows : [];
+    if (seq === AM.seq && J.S.page === 'chat' && J.S.agent === agent) draw(AM.skills[agent], true);
+  });
+}
 J.inp['ask'] = (el) => {
+  const seq = ++AM.seq;
   if (J.S.page !== 'chat') return closeMention();
   const raw = el.value.trimStart();
-  const modelMatch = /^\/model\s+([\w.:-]*)$/i.exec(raw);
+  if (raw !== AM.dismissed) AM.dismissed = null;
+  const modelMatch = /^\/model\s+([\w./:-]*)$/i.exec(raw);
   if (modelMatch && typeof J.loadSlashModels === 'function') {
-    const seq = ++_acSeq;
-    const q = modelMatch[1].toLowerCase();
+    const q = modelMatch[1];
     J.loadSlashModels(J.S.agent).then((rows) => {
-      if (seq !== _acSeq || J.S.page !== 'chat') return;
-      const items = [{ id: 'default', name: 'Harness default' }, ...(rows || [])]
-        .filter((m) => !q || m.id.toLowerCase().includes(q) || (m.name || '').toLowerCase().includes(q));
-      if (!items.length) return closeMention();
-      $('#mention').innerHTML = `<span class="lbl" style="padding:4px 8px">Switch model</span>` + items.slice(0, 12).map((m) => `<button type="button" data-act="slash-arg" data-val="/model ${esc(m.id)}" data-run="1"><b class="mono" style="font-size:12px">${esc(m.id)}</b><span class="tiny muted">${esc(m.name && m.name !== m.id ? m.name : '')}</span></button>`).join('');
-      $('#mention').classList.add('show');
+      if (seq !== AM.seq || J.S.page !== 'chat') return;
+      const list = [{ id: 'default', name: 'Harness default' }, ...(rows || [])].map((m) => ({ name: m.id, desc: m.name && m.name !== m.id ? m.name : '', fill: `/model ${m.id}`, attrs: `data-act="slash-arg" data-val="${esc(`/model ${m.id}`)}" data-run="1"` }));
+      // Nothing is selected before a letter is typed: "/model" and Enter shows the current model, it must not switch it.
+      drawMention(raw, [{ key: 'model', label: J.t('Modell wechseln', 'Switch model'), items: amMatch(list, q) }], { q, idle: !q });
     });
     return;
   }
-  const skillMatch = /^\/skill\s+([\w.:-]*)$/i.exec(raw);
-  if (skillMatch && typeof J.loadSlashSkills === 'function') {
-    const seq = ++_acSeq;
-    const q = skillMatch[1].toLowerCase();
-    J.loadSlashSkills(J.S.agent).then((rows) => {
-      if (seq !== _acSeq || J.S.page !== 'chat') return;
-      const items = (rows || []).filter((s) => !q || s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q));
-      if (!items.length) return closeMention();
-      $('#mention').innerHTML = `<span class="lbl" style="padding:4px 8px">Skills (Ordner & Workspace)</span>` + items.slice(0, 12).map((s) => `<button type="button" data-act="slash-arg" data-val="/skill ${esc(s.name)} "><b class="mono" style="font-size:12px">${esc(s.name)}</b><span class="pill" style="font-size:10px;padding:1px 5px">${s.scope === 'folder' ? 'Ordner' : 'Workspace'}</span><span class="tiny muted">${esc(s.description)}</span></button>`).join('');
-      $('#mention').classList.add('show');
-    });
+  const skillMatch = /^\/skill\s+(\S*)$/i.exec(raw);
+  if (skillMatch) {
+    const q = skillMatch[1];
+    withSkills((skills) => drawMention(raw, [{ key: 'skill', label: 'Skills', items: amMatch(skills.map((s) => skillItem(s, '/skill ')), q) }], { q }));
     return;
   }
-  const s = /^\/([\w-]*)$/i.exec(raw);
+  const s = /^\/([^\s/]*)$/.exec(raw);
   if (s && Array.isArray(J.slashCommands)) {
-    const seq = ++_acSeq;
-    const q = s[1].toLowerCase();
-    const cmdQ = '/' + q;
-    const cmds = J.slashCommands.filter((c) => c.cmd.toLowerCase().startsWith(cmdQ));
-    const renderSlashPop = (skills = []) => {
-      const matchedSkills = skills.filter((sk) => !q || sk.name.toLowerCase().includes(q) || (sk.description || '').toLowerCase().includes(q)).slice(0, 12);
-      if (!cmds.length && !matchedSkills.length) return closeMention();
-      const cmdHtml = cmds.length
-        ? `<span class="lbl" style="padding:4px 8px">Slash commands</span>` + cmds.map((c) => `<button type="button" data-act="slash" data-cmd="${esc(c.cmd)}"><b class="mono" style="font-size:12px">${esc(c.cmd.trim())}</b><span class="tiny muted">${esc(c.desc)}</span></button>`).join('')
-        : '';
-      const skillHtml = matchedSkills.length
-        ? `<span class="lbl" style="padding:4px 8px">Skills (Ordner & Workspace)</span>` + matchedSkills.map((sk) => `<button type="button" data-act="slash-arg" data-val="/${esc(sk.name)} "><b class="mono" style="font-size:12px">/${esc(sk.name)}</b><span class="pill" style="font-size:10px;padding:1px 5px">${sk.scope === 'folder' ? 'Ordner' : 'Workspace'}</span><span class="tiny muted">${esc(sk.description)}</span></button>`).join('')
-        : '';
-      $('#mention').innerHTML = cmdHtml + skillHtml;
-      $('#mention').classList.add('show');
-    };
-    renderSlashPop([]);
-    if (typeof J.loadSlashSkills === 'function') {
-      J.loadSlashSkills(J.S.agent).then((rows) => {
-        if (seq !== _acSeq || J.S.page !== 'chat') return;
-        renderSlashPop(Array.isArray(rows) ? rows : []);
-      });
-    }
+    const q = s[1];
+    const cmds = J.slashCommands.map((c) => ({ name: c.cmd.trim(), desc: c.desc, fill: c.cmd, attrs: `data-act="slash" data-cmd="${esc(c.cmd)}"` }));
+    withSkills((skills, known) => drawMention(raw, [
+      { key: 'cmd', label: J.t('Befehle', 'Commands'), items: amMatch(cmds, q) },
+      { key: 'skill', label: 'Skills', items: amMatch(skills.map((sk) => skillItem(sk, '/')), q) },
+    ], { q, tabs: true, none: known ? `${J.t('Nichts gefunden für', 'Nothing found for')} „${raw}“` : '' }));
     return;
   }
   const m = /@([\wäöü-]*)$/i.exec(el.value);
   if (!m) return closeMention();
+  const before = raw.slice(0, raw.length - m[0].length);
   const list = J.agents.filter((a) => a.id !== J.S.agent && a.name.toLowerCase().startsWith(m[1].toLowerCase()));
-  if (!list.length) return closeMention();
-  $('#mention').innerHTML = `<span class="lbl" style="padding:4px 8px">Hand off to agent</span>` + list.map((a) => `<button type="button" data-act="mention" data-name="${esc(a.name)}">${J.avatar(a, 20)}<b style="font-size:12.5px">${esc(a.name)}</b><span class="tiny muted">${esc(a.role)}</span></button>`).join('');
-  $('#mention').classList.add('show');
+  drawMention(raw, [{ key: 'agent', label: J.t('An Agent übergeben', 'Hand off to agent'), items: list.map((a) => ({ name: a.name, desc: a.role || '', icon: J.avatar(a, 20), fill: `${before}@${a.name} `, attrs: `data-act="mention" data-name="${esc(a.name)}"` })) }], { q: m[1] });
 };
+J.act['mention-scope'] = (el) => { const inp = $('#ask-in'); AM.scope = el.dataset.v; AM.moved = false; J.inp.ask(inp); inp.focus(); };
 J.act['mention'] = (el) => { const inp = $('#ask-in'); inp.value = inp.value.replace(/@([\wäöü-]*)$/i, '@' + el.dataset.name + ' '); closeMention(); inp.focus(); };
 J.act['slash'] = (el) => { const inp = $('#ask-in'); const cmd = el.dataset.cmd || ''; inp.value = cmd; closeMention(); inp.focus(); if (!cmd.endsWith(' ')) { inp.value = ''; J.chatSend(cmd); } else J.inp.ask(inp); };
 J.act['slash-arg'] = (el) => { const inp = $('#ask-in'); const val = el.dataset.val || ''; closeMention(); if (el.dataset.run === '1') { inp.value = ''; J.chatSend(val); } else { inp.value = val; inp.focus(); } };
@@ -1054,6 +1115,10 @@ J.boot = () => {
   if (innerWidth < 1240) J.override({ rightOff: true });
   $('#app').classList.toggle('side-off', J.S.sideOff); $('#app').classList.toggle('right-off', J.S.rightOff);
   $('#ask').addEventListener('submit', submitAsk);
+  $('#ask-in').addEventListener('keydown', mentionKeys);
+  // A click in the menu leaves the caret in the input; moving the mouse (not scrolling under it) selects.
+  $('#mention').addEventListener('mousedown', (e) => e.preventDefault());
+  $('#mention').addEventListener('mousemove', (e) => { const o = e.target.closest('.mn-o'); const i = o ? J.$$('#mention .mn-o').indexOf(o) : -1; if (i >= 0 && i !== AM.sel) { AM.moved = true; selectMention(i, false); } });
   $('#orb').addEventListener('click', () => J.act['orb']());
   J.drawOrb();
   const q = new URLSearchParams(location.search);

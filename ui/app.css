@@ -193,8 +193,25 @@ html[data-theme="light"] .ask { background:rgba(255,255,255,.90); box-shadow:0 0
 @keyframes wave { 0%,100% { height:4px; } 50% { height:18px; } }
 .reply { position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%); pointer-events:auto; width:min(700px, calc(100% - 48px)); padding:12px 14px; border-radius:12px; background:var(--surface); box-shadow:0 0 0 1px var(--line2), var(--shadow); display:none; gap:10px; animation:enter .2s; z-index:12; }
 .reply.show { display:flex; }
-.mention { position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%); pointer-events:auto; width:min(700px, calc(100% - 48px)); padding:6px; border-radius:10px; background:var(--surface); box-shadow:0 0 0 1px var(--line2), var(--shadow); display:none; flex-direction:column; z-index:12; }
-.mention.show { display:flex; } .mention button { display:flex; align-items:center; gap:8px; height:32px; padding:0 8px; border-radius:6px; } .mention button:hover, .mention button.sel { background:var(--hover); }
+/* The ask bar's menu (commands, skills, models, agents). 190px = title bar, chat header and ask bar: it stays below the header. */
+.mention { position:absolute; bottom:calc(100% - 20px); left:50%; transform:translateX(-50%); pointer-events:auto; width:min(700px, calc(100% - 48px)); max-height:min(388px, calc(100dvh - 190px)); border-radius:12px; overflow:hidden; background:var(--surface); box-shadow:0 0 0 1px var(--line2), var(--shadow); display:none; flex-direction:column; z-index:12; }
+.mention.show { display:flex; }
+.mn-h { flex:none; display:flex; gap:2px; padding:6px; border-bottom:1px solid var(--line); }
+.mn-h button { height:26px; padding:0 9px; border-radius:6px; font-size:12px; font-weight:500; color:var(--sub); }
+.mn-h button:hover, .mn-h button[aria-pressed="true"] { color:var(--text); background:var(--hover); } .mn-h button:disabled { opacity:.5; pointer-events:none; }
+.mn-h span { margin-left:5px; font:10px var(--mono); color:var(--sub); }
+.mn-l { flex:0 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:0 6px 6px; scrollbar-width:thin; scrollbar-color:var(--line2) transparent; } .mn-l.flat { padding-top:6px; }
+.mn-g { position:sticky; top:0; z-index:1; height:28px; display:flex; align-items:center; padding:2px 8px 0; background:var(--surface); font-size:11.5px; font-weight:500; color:var(--sub); }
+.mn-o { display:grid; grid-template-columns:212px minmax(0,1fr) auto; align-items:center; gap:12px; height:32px; padding:0 8px; border-radius:6px; cursor:pointer; }
+.mn-o > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.mn-o .n { font-size:12.5px; font-weight:500; } .mn-o .n.mono { font-size:11.5px; letter-spacing:-.02em; } .mn-o .n > :first-child:not(mark) { display:inline-flex; vertical-align:middle; margin-right:8px; }
+.mn-o .d { font-size:12px; color:var(--sub); } .mn-o .t { font-size:11px; color:var(--sub); }
+.mn-o[aria-selected="true"] { background:var(--accent-soft); } .mn-o[aria-selected="true"] .d { color:var(--text); }
+.mention mark { background:none; color:var(--link); }
+.mn-f { flex:none; display:flex; align-items:center; gap:12px; height:52px; padding:0 14px; border-top:1px solid var(--line); background:var(--card); font-size:11.5px; color:var(--sub); white-space:nowrap; } .mn-f i { font-style:normal; }
+.mn-f p { flex:1; min-width:0; margin-right:8px; white-space:normal; font-size:12px; line-height:1.4; color:var(--text); display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+.mn-f kbd { font:10px var(--mono); padding:2px 5px; margin-right:4px; border-radius:4px; background:var(--surface); box-shadow:0 0 0 1px var(--line2); color:var(--text); }
+.mn-0 { padding:14px; color:var(--sub); overflow-wrap:anywhere; }
 .n-hint { color:var(--sub); font-size:12.5px; line-height:1.5; }
 .n-fold { display:flex; align-items:center; gap:8px; min-height:32px; width:100%; padding:0 4px; color:var(--sub); font-size:12px; border-radius:7px; }
 .n-fold:hover { background:var(--hover); color:var(--text); }
@@ -851,11 +868,10 @@ button.chip:hover { color:var(--text); background:var(--hover); }
 .m-tl { display:flex; flex-direction:column; gap:5px; padding-left:12px; border-left:1.5px solid var(--line2); font-size:11.5px; color:var(--sub); }
 .m-tl span { position:relative; } .m-tl span:before { content:""; position:absolute; left:-16px; top:6px; width:6px; height:6px; border-radius:50%; background:var(--green); }
 .m-tl.live { border-left-color:var(--accent); }
-/* 25 mention list */
-.mention.show { animation:menIn .16s cubic-bezier(.2,.8,.2,1); }
-.mention.show button { animation:menRow .16s cubic-bezier(.2,.8,.2,1) both; } .mention.show button:nth-of-type(2) { animation-delay:25ms; } .mention.show button:nth-of-type(3) { animation-delay:50ms; } .mention.show button:nth-of-type(4) { animation-delay:75ms; }
-.mention button { transition:background .12s; }
-@keyframes menIn { from { opacity:0; transform:translateY(6px); } } @keyframes menRow { from { opacity:0; transform:translateY(3px); } }
+/* 25 mention list: only opening is animated, redraws while typing are not */
+.mention.show { animation:mnIn .14s cubic-bezier(.2,.8,.2,1); }
+@keyframes mnIn { from { opacity:0; transform:translate(-50%,6px); } }
+@media (prefers-reduced-motion: reduce) { .mention.show { animation:none; } }
 /* 26 handoff beam + working lane */
 .m-beam { position:fixed; inset:0; width:100vw; height:100vh; pointer-events:none; z-index:96; overflow:visible; }
 .m-beam .bp { fill:none; stroke:var(--accent); stroke-width:1; stroke-dasharray:1 1; opacity:0; }
@@ -1120,6 +1136,8 @@ mark.m-typing::after { content:""; display:inline-block; width:1.5px; height:1em
   .ask { border-radius:22px !important; padding:5px 7px !important; gap:7px !important; }
   .ask input { font-size:15px !important; }
   .orb-dock { width:32px !important; height:32px !important; }
+  .mention { bottom:calc(100% + 2px); width:calc(100% - 20px); max-height:min(388px, calc(100dvh - 260px)); }
+  .mn-o { grid-template-columns:minmax(0,1fr) auto; } .mn-o .d, .mn-f span { display:none; }
 
   /* 4-Tab Mobile Bottom Navigation Bar (Heute · Chat · Inbox · Karten) */
   .m-tabbar {
