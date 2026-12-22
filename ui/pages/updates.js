@@ -419,6 +419,7 @@ function renderSetup() {
   const eveningTime = cfg.eveningTime || '20:00';
   const morningOn = cfg.morningEnabled !== false;
   const eveningOn = cfg.eveningEnabled !== false;
+  const customEds = Array.isArray(cfg.customEditions) ? cfg.customEditions : [];
   const DAYS = J.lang() === 'en' ? ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] : ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
   const srcCountLabel = (n) => t(`${n} ${n === 1 ? 'Quelle' : 'Quellen'}`, `${n} ${n === 1 ? 'source' : 'sources'}`);
   const activeSecs = secs.filter((s) => s.enabled !== false);
@@ -490,6 +491,15 @@ function renderSetup() {
             <input class="n-field" style="width:84px;text-align:center" inputmode="numeric" maxlength="5" value="${esc(eveningTime)}" data-in="nl-evening-time" ${eveningOn ? '' : 'disabled'} aria-label="${t('Uhrzeit Abendausgabe', 'Evening edition time')}">
             <button class="tog ${eveningOn ? 'on' : ''}" data-act="nl-evening-tog" role="switch" aria-checked="${eveningOn}" aria-label="${t('Abendausgabe aktivieren', 'Enable evening edition')}"></button>
           </div>
+          ${customEds.map((ed, i) => {
+            const on = ed.enabled !== false;
+            return `<div class="n-row" data-nl-ed="${esc(ed.id)}">
+              <span class="grow"><b>${esc(ed.name)}</b><small>${t('Eigene geplante Ausgabe', 'Custom scheduled edition')}</small></span>
+              <input class="n-field" style="width:84px;text-align:center" inputmode="numeric" maxlength="5" value="${esc(ed.time || '12:30')}" data-in="nl-custom-time" data-i="${i}" ${on ? '' : 'disabled'} aria-label="${esc(ed.name)} ${t('Uhrzeit', 'time')}">
+              <button class="tog ${on ? 'on' : ''}" data-act="nl-custom-tog" data-i="${i}" role="switch" aria-checked="${on}" aria-label="${esc(ed.name)}"></button>
+              <button class="ib sm" data-act="nl-custom-rm" data-i="${i}" title="${t('Ausgabe entfernen', 'Remove edition')}" aria-label="${t('Ausgabe entfernen', 'Remove edition')}: ${esc(ed.name)}">${ic('trash', 14)}</button>
+            </div>`;
+          }).join('')}
           <div class="n-row">
             <span class="grow"><b>${t('An diesen Tagen', 'On these days')}</b></span>
             <div class="ns-days">${DAYS.map((d, i) => `<button type="button" data-act="nl-day" data-i="${i}" aria-pressed="${!!days[i]}">${d}</button>`).join('')}</div>
@@ -499,6 +509,12 @@ function renderSetup() {
             <button class="tog ${cfg.catchUp !== false ? 'on' : ''}" data-act="nl-catch" role="switch" aria-checked="${cfg.catchUp !== false}" aria-label="${t('Verpasste Ausgabe nachholen', 'Catch up on a missed edition')}"></button>
           </div>
         </div>
+        <form class="ns-add" data-nl-form="edition" novalidate>
+          <input class="n-field" name="name" id="nl-ed-name" aria-label="${t('Name der eigenen Ausgabe', 'Custom edition name')}" placeholder="${t('Eigene Ausgabe, z. B. Mittagsbericht', 'Custom edition, e.g. Midday briefing')}">
+          <input class="n-field" name="time" id="nl-ed-time" style="width:84px;text-align:center" inputmode="numeric" maxlength="5" value="12:30" aria-label="${t('Uhrzeit der eigenen Ausgabe', 'Custom edition time')}">
+          <button class="btn" type="submit">${ic('plus', 13)}${t('Hinzufügen', 'Add')}</button>
+        </form>
+        ${U.edErr ? `<p class="n-err" role="alert">${esc(U.edErr)}</p>` : ''}
       </section>
 
       <section>
@@ -522,6 +538,7 @@ function renderSetup() {
       </ol>
       <p>${[
         morningOn ? t(`Morgens um ${time} Uhr`, `Morning at ${time}`) : '',
+        ...customEds.filter((e) => e.enabled !== false).map((e) => `${e.name} ${e.time}`),
         eveningOn ? t(`Abends um ${eveningTime} Uhr`, `Evening at ${eveningTime}`) : '',
       ].filter(Boolean).join(' · ') || t('Keine automatische Ausgabe aktiv', 'No automatic edition active')}</p>
     </aside>
@@ -681,7 +698,14 @@ J.act['nl-src-retry'] = async (el) => {
   J.refresh();
   try {
     const res = await request('newsletter.check_source', { id: src.id, url: src.url });
-    if (res?.config) U.cfg = res.config;
+    if (res?.source) {
+      const { lastChecked, storyCount, status, error } = res.source;
+      const sources = (U.cfg?.sources || []).map(current =>
+        current.id === src.id && current.url === src.url
+          ? { ...current, lastChecked, storyCount, status, error }
+          : current);
+      U.cfg = { ...U.cfg, sources };
+    }
     J.toast({
       kind: res?.ok ? 'ok' : 'warn',
       title: res?.ok ? t('Quelle antwortet wieder', 'Source answers again') : t('Quelle nicht erreichbar', 'Source unreachable'),
@@ -726,6 +750,34 @@ J.act['nl-evening-tog'] = () => {
   U.cfg = { ...U.cfg, eveningEnabled: next };
   saveNewsletter({ eveningEnabled: next });
 };
+J.inp['nl-custom-time'] = (el) => {
+  const ok = /^([01]?\d|2[0-3]):[0-5]\d$/.test(el.value.trim());
+  el.setAttribute('aria-invalid', String(!ok));
+  if (!ok) return;
+  const i = Number(el.dataset.i);
+  const eds = [...(Array.isArray(U.cfg?.customEditions) ? U.cfg.customEditions : [])];
+  if (!eds[i]) return;
+  eds[i] = { ...eds[i], time: el.value.trim() };
+  U.cfg = { ...U.cfg, customEditions: eds };
+  saveNewsletter({ customEditions: eds });
+};
+J.act['nl-custom-tog'] = (el) => {
+  const i = Number(el.dataset.i);
+  const eds = [...(Array.isArray(U.cfg?.customEditions) ? U.cfg.customEditions : [])];
+  if (!eds[i]) return;
+  eds[i] = { ...eds[i], enabled: eds[i].enabled === false };
+  U.cfg = { ...U.cfg, customEditions: eds };
+  saveNewsletter({ customEditions: eds });
+};
+J.act['nl-custom-rm'] = (el) => {
+  const i = Number(el.dataset.i);
+  const eds = [...(Array.isArray(U.cfg?.customEditions) ? U.cfg.customEditions : [])];
+  if (i < 0 || i >= eds.length) return;
+  const [rm] = eds.splice(i, 1);
+  U.cfg = { ...U.cfg, customEditions: eds };
+  saveNewsletter({ customEditions: eds });
+  J.toast({ kind: 'ok', title: t(`Ausgabe „${rm.name}“ entfernt`, `Edition “${rm.name}” removed`) });
+};
 J.act['nl-day'] = (el) => {
   const i = Number(el.dataset.i);
   const days = [...(Array.isArray(U.cfg?.days) && U.cfg.days.length === 7 ? U.cfg.days : [1, 1, 1, 1, 1, 1, 0])];
@@ -768,6 +820,29 @@ document.addEventListener('submit', (e) => {
   if (!form || J.S.page !== 'updates') return;
   e.preventDefault();
   const kind = form.dataset.nlForm;
+  if (kind === 'edition') {
+    const name = String(form.elements.name?.value || '').trim();
+    const rawTime = String(form.elements.time?.value || '12:30').trim();
+    if (!name) {
+      U.edErr = t('Bitte einen Namen eingeben, z. B. Mittagsbericht.', 'Please enter a name, e.g. Midday briefing.');
+      J.refresh();
+      return;
+    }
+    if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(rawTime)) {
+      U.edErr = t('Bitte eine gültige Uhrzeit eingeben (HH:MM).', 'Please enter a valid time (HH:MM).');
+      J.refresh();
+      return;
+    }
+    U.edErr = '';
+    const eds = [...(Array.isArray(U.cfg?.customEditions) ? U.cfg.customEditions : [])];
+    const [hh, mm] = rawTime.split(':');
+    const time = `${hh.padStart(2, '0')}:${mm}`;
+    eds.push({ id: `custom-${J.uid()}`, name, time, enabled: true });
+    U.cfg = { ...U.cfg, customEditions: eds };
+    saveNewsletter({ customEditions: eds });
+    J.toast({ kind: 'ok', title: t(`Ausgabe „${name}“ um ${time} hinzugefügt`, `Edition “${name}” added at ${time}`) });
+    return;
+  }
   if (kind === 'sec') {
     const name = String(form.elements.name?.value || '').trim();
     const secs = [...(U.cfg?.sections || [])];

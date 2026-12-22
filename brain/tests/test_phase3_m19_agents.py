@@ -447,3 +447,81 @@ async def test_archive_prevents_pending_approval_after_restart(ws):
         with pytest.raises(CommandError) as error:
             await restarted.restore(run_id)
     assert error.value.code in {"agent_archived", "run_not_waiting"}
+
+
+async def test_set_scope_toggles_network_and_terminal(ws):
+    commands = ws["commands"]
+    await commands["agents.create"]({"name": "Orca Studium", "role": "Studium", "harness": "claude-code", "project": "verein"})
+    initial = next(a for a in (await commands["agents.list"]())["agents"] if a["id"] == "orca-studium")
+    assert initial["scope"]["network"] is False
+    assert initial["scope"]["terminal"] is False
+    read_before = list(initial["scope"]["read"])
+    write_before = list(initial["scope"]["write"])
+
+    res = await commands["agents.set_scope"]({"id": "orca-studium", "terminal": True})
+    assert res["scope"]["terminal"] is True
+    assert res["scope"]["network"] is False
+    assert res["scope"]["read"] == read_before
+    assert res["scope"]["write"] == write_before
+
+    res2 = await commands["agents.set_scope"]({"id": "orca-studium", "network": True})
+    assert res2["scope"]["network"] is True
+    assert res2["scope"]["terminal"] is True
+
+    from tandem_brain.harness.fs_tools import reach, run_tool_names
+    from tandem_brain.server.run_tokens import CURRENT_TOKEN, RunTokens
+    from tandem_brain.tools.shell import create_tools
+    from tandem_brain.workspace import scope
+    import json
+    from pathlib import Path
+
+    tokens = RunTokens()
+    _, (terminal, _) = create_tools(ws["home"], tokens)
+
+    async def web_search():
+        pass
+
+    reach("terminal", (terminal,))
+    reach("network", (web_search,))
+    tools = {tool.__name__: tool for tool in (terminal, web_search)}
+
+    def allowed():
+        current = next(a for a in load(ws["home"]).agents if a["id"] == "orca-studium")
+        scoped = scope(ws["home"], current)
+        names = run_tool_names(tools, None, network=scoped.network, terminal=scoped.terminal)
+        return scoped, names
+
+    scoped, names = allowed()
+    assert names == ("shell.run", "web_search")
+    if Path("/usr/bin/sandbox-exec").is_file():
+        token = tokens.mint(names, scope=scoped, agent_id="orca-studium")
+        context = CURRENT_TOKEN.set(token)
+        try:
+            cwd = ws["project"] / "research"
+            created = json.loads(await terminal("printf draft > draft.md", cwd=str(cwd)))
+            assert created["ok"], created
+            moved = json.loads(await terminal("mv draft.md final.md", cwd=str(cwd)))
+            assert moved["ok"], moved
+            assert not (cwd / "draft.md").exists()
+            assert (cwd / "final.md").read_text() == "draft"
+            denied = json.loads(await terminal("touch scope-test.md", cwd=str(ws["project"] / "context")))
+            assert not denied["ok"]
+        finally:
+            CURRENT_TOKEN.reset(context)
+
+    res3 = await commands["agents.set_scope"]({"id": "orca-studium", "network": False, "terminal": False})
+    assert res3["scope"]["network"] is False
+    assert res3["scope"]["terminal"] is False
+    assert allowed()[1] == ()
+
+    with pytest.raises(CommandError) as err_main:
+        await commands["agents.set_scope"]({"id": "main", "terminal": True})
+    assert err_main.value.code == "bad_args"
+
+    with pytest.raises(CommandError) as err_type:
+        await commands["agents.set_scope"]({"id": "orca-studium", "network": "yes"})
+    assert err_type.value.code == "bad_args"
+
+    with pytest.raises(CommandError) as err_empty:
+        await commands["agents.set_scope"]({"id": "orca-studium"})
+    assert err_empty.value.code == "bad_args"

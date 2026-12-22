@@ -856,7 +856,8 @@ J.page('chat', {
     </div>` : '';
     return `<div class="chat">
       ${a.archived ? archiveBanner(a) : ''}<div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${liveHtml}${thinkingHtml}${!th.length && J.typing !== a.id && !a.archived ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}
-      <button type="button" class="btn sm chat-jump" id="chat-jump" data-act="chat-jump-end" hidden>${ic('chevd', 13)}${J.t('Zum Ende', 'Jump to end')}</button></div></div>`;
+      </div>
+      <button type="button" class="btn sm chat-jump" id="chat-jump" data-act="chat-jump-end" hidden>${ic('chevd', 13)}${J.t('Zum Ende', 'Jump to end')}</button></div>`;
   },
   after: () => {
     const m = $('#msgs');
@@ -865,9 +866,10 @@ J.page('chat', {
       if (!m.dataset.scrollWired) {
         m.dataset.scrollWired = '1';
         m.addEventListener('scroll', () => {
-          chatStickBottom = m.scrollHeight - m.scrollTop - m.clientHeight < 48;
+          const gap = m.scrollHeight - m.scrollTop - m.clientHeight;
+          chatStickBottom = gap < 48;
           const btn = $('#chat-jump');
-          if (btn) btn.hidden = chatStickBottom;
+          if (btn) btn.hidden = gap <= 160;
         }, { passive: true });
       }
     }
@@ -1066,22 +1068,68 @@ function scopeChips(a) {
 J.act['chat-access'] = () => {
   const a = current();
   if (!a) return;
-  const scope = a.scope || {};
+  const scope = { ...(a.scope || {}) };
   const sb = sandboxProfileOf(a);
   const row = (key, label, value) => `<dt>${label}</dt><dd data-chip="${key}">${esc(value)}</dd>`;
   const paths = value => Array.isArray(value) ? value.join(', ') : value;
   const dlg = document.createElement('dialog');
   dlg.className = 'chat-access';
   dlg.setAttribute('aria-label', 'Zugriff');
+  const controls = a.pinned ? '' : `<div class="chat-access-edit" role="group" aria-label="Zugriff anpassen">
+      <label class="chat-access-toggle">
+        <input type="checkbox" data-scope-toggle="network"${scope.network === true ? ' checked' : ''}>
+        <span><b>Netzwerk erlauben</b><small>Web- und externe Tools. Terminal-Netzwerk nur über die Allowlist.</small></span>
+      </label>
+      <label class="chat-access-toggle">
+        <input type="checkbox" data-scope-toggle="terminal"${scope.terminal === true ? ' checked' : ''}>
+        <span><b>Terminal erlauben</b><small>Auf macOS Dateien in freigegebenen Ordnern erstellen und verschieben</small></span>
+      </label>
+    </div>`;
   dlg.innerHTML = `<h2>${esc(a.name)} · Zugriff</h2>
     <dl>${row('sandbox', 'Sandbox', `${sb.label} (${sb.desc})`)}
     ${row('protection', 'Schutz', '~/.ssh, ~/.aws, Keychains & sources/ gesperrt')}
     ${row('read', 'Lesen', paths(scope.read) || (!a.scope && paths(a.scopes)) || '–')}
     ${row('write', 'Schreiben', paths(scope.write) || '–')}
-    ${a.pinned ? '' : row('network', 'Netzwerk', scope.network === true ? 'Egress-Proxy (Allowlist)' : 'Gesperrt') +
+    ${a.pinned ? '' : row('network', 'Netzwerk', scope.network === true ? 'Erlaubt' : 'Gesperrt') +
       row('terminal', 'Terminal', scope.terminal === true ? 'Erlaubt' : 'Gesperrt')}</dl>
-    <p>${a.pinned ? 'Externe Aktionen erfordern eine Freigabe.' : 'Diese Rechte gelten für die Werkzeuge des Agenten. Du kannst den Browser selbst öffnen.'}</p>
+    ${controls}
+    <p>${a.pinned ? 'Externe Aktionen erfordern eine Freigabe.' : 'Diese Rechte gelten für die Werkzeuge des Agenten ab dem nächsten Lauf. Du kannst den Browser selbst öffnen.'}</p>
     <form method="dialog"><button class="btn sm p">Schließen</button></form>`;
+  const updateSummary = (nextScope) => {
+    const nextSb = sandboxProfileOf({ ...a, scope: nextScope });
+    const set = (key, text) => { const el = dlg.querySelector(`[data-chip="${key}"]`); if (el) el.textContent = text; };
+    set('sandbox', `${nextSb.label} (${nextSb.desc})`);
+    set('network', nextScope.network === true ? 'Erlaubt' : 'Gesperrt');
+    set('terminal', nextScope.terminal === true ? 'Erlaubt' : 'Gesperrt');
+  };
+  dlg.querySelectorAll('[data-scope-toggle]').forEach((input) => {
+    input.addEventListener('change', async () => {
+      const key = input.dataset.scopeToggle;
+      const desired = input.checked;
+      const prev = scope[key] === true;
+      const inputs = [...dlg.querySelectorAll('[data-scope-toggle]')];
+      inputs.forEach((el) => { el.disabled = true; });
+      try {
+        const res = await request('agents.set_scope', { id: a.id, [key]: desired });
+        Object.assign(scope, res.scope);
+        a.scope = res.scope;
+        updateSummary(res.scope);
+      } catch (error) {
+        input.checked = prev;
+        J.toast({ kind: 'warn', title: 'Zugriff konnte nicht geändert werden', body: error?.message || String(error) });
+        return;
+      } finally {
+        inputs.forEach((el) => { el.disabled = false; });
+      }
+      J.toast({ kind: 'ok', title: 'Zugriff aktualisiert', body: `${a.name}: ${key === 'network' ? 'Netzwerk' : 'Terminal'} ${desired ? 'erlaubt' : 'gesperrt'} (ab nächstem Lauf).` });
+      try {
+        await refresh('agent');
+        J.render();
+      } catch {
+        // The access change was acknowledged. A refresh failure cannot undo it.
+      }
+    });
+  });
   dlg.addEventListener('close', () => dlg.remove(), { once: true });
   dlg.addEventListener('keydown', e => e.stopPropagation());
   document.body.append(dlg);

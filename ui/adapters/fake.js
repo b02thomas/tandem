@@ -415,6 +415,23 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       changed('agent', id);
       return { id, model: a.model };
     },
+    'agents.set_scope': ({ id, network, terminal }) => {
+      const a = agentRow(id);
+      if (a.id === 'main') fail('bad_args', 'Tandem itself cannot be restricted or widened here');
+      if (network === undefined && terminal === undefined) fail('bad_args', 'Provide network and/or terminal');
+      const scope = { ...(a.scope || {}) };
+      if (network !== undefined) {
+        if (typeof network !== 'boolean') fail('bad_args', 'network must be a boolean');
+        scope.network = network;
+      }
+      if (terminal !== undefined) {
+        if (typeof terminal !== 'boolean') fail('bad_args', 'terminal must be a boolean');
+        scope.terminal = terminal;
+      }
+      a.scope = scope;
+      changed('agent', id);
+      return { id, scope };
+    },
     'skills.list': ({ project, agent } = {}) => {
       const ag = agent ? db.agent.find((x) => x.id === agent) : null;
       const pid = project || ag?.project || null;

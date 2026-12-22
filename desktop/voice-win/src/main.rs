@@ -437,7 +437,7 @@ impl Voice {
         self.read_len = 0;
         self.heard_len = 0;
         // Start the mic now so the first word isn't lost (a shortcut cancels it a moment later).
-        if self.engine.is_some() && keys::mic_allowed() {
+        if self.engine.is_some() && self.audio_allowed() {
             self.start_audio();
         }
     }
@@ -452,7 +452,7 @@ impl Voice {
             emit(json!({ "type": "error", "code": code, "message": self.engine_error.clone().unwrap_or_default() }));
             return self.cancel();
         }
-        if !keys::mic_allowed() {
+        if !self.audio_allowed() {
             emit(json!({ "type": "error", "code": "permission", "what": "microphone" }));
             return self.cancel();
         }
@@ -466,6 +466,10 @@ impl Voice {
         if !self.best.is_empty() {
             emit(json!({ "type": "partial", "text": self.best }));
         }
+    }
+
+    fn audio_allowed(&self) -> bool {
+        self.test_audio.is_some() || keys::mic_allowed()
     }
 
     fn open_audio(&mut self) -> Result<(), MicError> {
@@ -701,7 +705,7 @@ impl Voice {
         if !self.wake_on || self.wake_hold || self.engine.is_none() || now < self.wake_cooldown_until || now < self.wake_retry_at {
             return false;
         }
-        if !keys::mic_allowed() {
+        if !self.audio_allowed() {
             self.wake_retry_at = now + 5.0;
             return false;
         }
