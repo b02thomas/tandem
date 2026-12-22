@@ -13,6 +13,7 @@ from langchain.agents.middleware import AgentMiddleware, HumanInTheLoopMiddlewar
 from langchain_core.messages import ToolMessage
 from langgraph.errors import GraphBubbleUp
 
+from tandem_brain.approval import OFFERED, running
 from tandem_brain.errors import CommandError
 from tandem_brain.tools.agents_tools import SPAWN_APPROVED, SPAWN_TOOL_NAMES, can_request_spawn, spawn_needs_approval
 from tandem_brain.tools.arguments import without_nulls
@@ -93,8 +94,18 @@ class ToolGuard(AgentMiddleware):
         # HumanInTheLoopMiddleware runs strictly outside ToolGuard, so reaching here on a gated spawn call means
         # the owner explicitly approved it. Mark this single invocation approved for agent.spawn's own check.
         grant_token = SPAWN_APPROVED.set(True) if (spawn_gated and spawn_needs_approval(args)) else None
+        offered = OFFERED.get()
+        approval = offered if (name in self._approved or spawn_gated) and offered is not None and offered.take(name) else None
         try:
-            return await handler(request)
+            with running(approval):
+                result = await handler(request)
+            if approval is not None and isinstance(result, ToolMessage):
+                note = approval.settle(str(result.content), failed=_failed(result))
+                if note:
+                    result = result.model_copy(update={"content": f"{result.content}\n{note}"})
+            elif approval is not None:
+                approval.settle("Completed.")
+            return result
         finally:
             if grant_token is not None:
                 SPAWN_APPROVED.reset(grant_token)

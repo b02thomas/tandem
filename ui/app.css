@@ -772,6 +772,8 @@ button.chip:hover { color:var(--text); background:var(--hover); }
 .ac-why p { flex:1; font-size:13px; line-height:1.55; color:var(--sub); padding:10px 12px; border-radius:4px 12px 12px 12px; background:var(--surface); box-shadow:0 0 0 1px var(--line); }
 .ac-blk { border-radius:12px; padding:12px 14px; background:var(--surface); box-shadow:0 0 0 1px var(--line); }
 .ac-bh { display:flex; align-items:center; gap:8px; font-size:12.5px; margin-bottom:6px; } .ac-bh .ic { color:var(--sub); }
+.ac-outcome { box-shadow:0 0 0 1px var(--warn); font-size:13px; line-height:1.5; } .ac-outcome .ic { color:var(--warn); } .ac-outcome .btn { margin-top:10px; }
+.ac-running { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 14px; margin-bottom:12px; border-radius:12px; background:var(--surface); box-shadow:0 0 0 1px var(--line); font-size:12.5px; }
 .ac-body { font-size:13px; line-height:1.6; color:var(--sub); white-space:pre-wrap; }
 .ac-orig .ac-body { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; } .ac-orig.open .ac-body { display:block; }
 .ac-draft .ac-body { color:var(--text); }
@@ -789,7 +791,7 @@ button.chip:hover { color:var(--text); background:var(--hover); }
 .ac-diff .old { color:var(--muted); text-decoration:line-through; } .ac-diff .new { color:var(--text); font-weight:600; padding:2px 8px; border-radius:6px; background:var(--accent-soft); }
 .ac-fields { display:grid; grid-template-columns:90px 1fr; gap:6px 12px; font-size:12.5px; }
 .ac-fields b { font-weight:500; }
-.ac-f { display:flex; gap:8px; align-items:stretch; margin-top:2px; }
+.ac-f { display:flex; gap:8px; align-items:stretch; margin-top:2px; flex-wrap:wrap; }
 .ac-x { width:46px; border-radius:11px; display:flex; align-items:center; justify-content:center; color:var(--sub); background:var(--surface); box-shadow:0 0 0 1px var(--line2); }
 .ac-x:hover { color:var(--red); box-shadow:0 0 0 1px var(--red); }
 .ac-edit, .ac-chat { height:46px; border-radius:11px; padding:0 14px; } .ac-edit.on { box-shadow:0 0 0 1.5px var(--accent); color:var(--accent); }

@@ -163,7 +163,7 @@ def stand_ins(home: Path, store: Store) -> tuple[Callable[..., Any], ...]:
         *create_registry(store, home=home).functions,
         cards_tool(cards),
         *memory_tools(Memory(home, store)),
-        *mail_tools(store, None, cards=cards),
+        *mail_tools(store, None),
         *web_tools(),
         *agent_tools(home, store, harness=None, chat=None, agent_cmds_getter=dict),
     ))

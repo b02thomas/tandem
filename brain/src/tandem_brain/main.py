@@ -159,9 +159,9 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
             payload = {"ok": True, "action": "click", "text": str(fields.get("text") or ""), "selector": str(fields.get("selector") or "")}
             hub.publish("browser.dom", payload)
             return {"status": "done", **payload}
-        if (card.get("fields") or {}).get("mcp_approval") and cli_approvals.resolve(card, approved=True):
-            return {"status": "approved_cli_tool"}
-        return resume_from_card(harness_runner, card)
+        if (card.get("fields") or {}).get("mcp_approval") and (released := cli_approvals.approve(card)) is not None:
+            return released
+        return resume_from_card(harness_runner, card, retry={fn.__name__: fn for fn in mail if fn.__name__ in MAIL_WRITE_TOOLS})
 
     fitness = Fitness(config.home, store, None, start_run=lambda *args, **kwargs: harness_runner.start(*args, **kwargs))
     cli_approvals_box: list[CliApprovalHub] = []
@@ -177,7 +177,8 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         reject_run=reject_card,
         on_notify=hub.publish,
     )
-    cli_approvals = CliApprovalHub(cards, lambda tool, args: describe_ask(store, tool, args) or describe_spawn_ask(tool, args))
+    cli_approvals = CliApprovalHub(cards, lambda tool, args: describe_ask(store, tool, args) or describe_spawn_ask(tool, args),
+                                    repeatable=MAIL_WRITE_TOOLS)
     cli_approvals_box.append(cli_approvals)
     from tandem_brain.tools.registry import _SCREEN_ENGINE
     _SCREEN_ENGINE.cards = cards
@@ -193,7 +194,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
 
     memory = Memory(config.home, store, dream_model=resolve_dream_model)
     user_tools = user_mcp_tools(senses) if senses else ()
-    mail = mail_tools(store, SensesComposioClient(store, senses), cards=cards) if senses else ()
+    mail = mail_tools(store, SensesComposioClient(store, senses)) if senses else ()
     newsletter_code = NewsletterService(config.home, store, updates=updates, summarize=_news_summarizer(config))
     briefing_code = BriefingService(config.home, store)
 

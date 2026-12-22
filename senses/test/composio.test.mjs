@@ -39,3 +39,35 @@ await search['POST /composio/execute'](null, { body: { ...request, arguments: { 
 assert.equal(searched.query, 'before:1798000000');
 await search['POST /composio/execute'](null, { body: { ...request, arguments: { query: { $ne: 1 } } } });
 assert.equal('query' in searched, false);
+
+// An approved write whose answer got lost may have been carried out: the card must say so instead of "failed".
+const attempt = async (slug, upstream) => {
+  const box = composioRoutes({ get: async () => 'fixture-only' }, upstream);
+  const { grant } = await box['POST /composio/grant'](null, { body: { slug, account: 'ca_work', card_id: 'c1' } });
+  return box['POST /composio/execute'](null, { body: { ...request, slug, grant, arguments: {} } });
+};
+const lost = [
+  async () => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError'); },
+  async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); },
+  async () => new Response('<html>bad gateway</html>', { status: 502 }),
+  async () => new Response('cut off', { status: 200 }),
+  async () => Response.json({ successful: false, error: 'Upstream request timed out' }),
+];
+for (const upstream of lost) {
+  await assert.rejects(attempt('GMAIL_SEND_EMAIL', upstream), e => e.code === 'outcome_unknown');
+}
+// Nothing left this Mac, or the provider said no: that is a plain failure and may be repeated.
+for (const upstream of [
+  async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); },
+  async () => Response.json({ successful: false, error: 'Invalid recipient' }),
+  async () => Response.json({ error: { message: 'Bad arguments' } }, { status: 400 }),
+]) {
+  await assert.rejects(attempt('GMAIL_SEND_EMAIL', upstream), e => e.code && e.code !== 'outcome_unknown');
+}
+// A read changes nothing, so its lost answer is no open question.
+const slowRead = composioRoutes({ get: async () => 'fixture-only' }, lost[0]);
+await assert.rejects(slowRead['POST /composio/execute'](null, { body: request }), e => e.code !== 'outcome_unknown');
+// A missing calendar event is no mail in the trash.
+const gone = async () => Response.json({ successful: false, error: 'Requested entity was not found.' });
+await assert.rejects(attempt('GOOGLECALENDAR_CREATE_EVENT', gone), e => e.code === 'event_not_found' && !/trash/i.test(e.message));
+await assert.rejects(attempt('GMAIL_SEND_EMAIL', gone), e => e.code === 'already_trashed');

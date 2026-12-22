@@ -12,8 +12,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from tandem_brain.approval import claim
 from tandem_brain.errors import CommandError
-from tandem_brain.harness.context import CURRENT_RUN
 
 PROVIDERS: dict[str, dict[str, Any]] = {
     name: spec for name, spec in json.loads(Path(__file__).with_name("mail_providers.json").read_text(encoding="utf-8")).items()
@@ -65,37 +65,33 @@ def _arguments(spec: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
     return {**args, **spec.get("const", {})}
 
 
-def _approved_card(cards: Any, tool: str) -> dict[str, Any]:
-    run_id = CURRENT_RUN.get()
-    if run_id:
-        for card in cards.list({"run": run_id, "tool": tool}):
-            if card.get("status") == "pending":
-                return card
-    raise CommandError("not_approved", f"{tool} only runs from an approved Approval-Card")
-
-
 def _text(result: Any) -> str:
     text = json.dumps(result, ensure_ascii=False, default=str)
     return text if len(text) <= MAX_RESULT_CHARS else text[:MAX_RESULT_CHARS] + ' …"[truncated: narrow the query or page]"'
 
 
-def create_tools(store: Any, client: Any, *, cards: Any) -> tuple[Callable[..., Any], ...]:
+def create_tools(store: Any, client: Any) -> tuple[Callable[..., Any], ...]:
     async def call(tool: str, account: str, **params: Any) -> Any:
         app = _app_for(store, account)
         spec = PROVIDERS[tool][app]
         args = _arguments(spec, params)
         if tool not in WRITE_TOOLS:
             return await client.execute(spec["slug"], account, args)
-        card = _approved_card(cards, tool)
         chunk = spec.get("chunk")
         batches = [args]
         if chunk and isinstance(args.get(chunk["param"]), list):
             items = args[chunk["param"]]
             batches = [{**args, chunk["param"]: items[i:i + chunk["size"]]} for i in range(0, len(items), chunk["size"])]
         results = []
-        for batch in batches:
-            grant = await client.request_grant(spec["slug"], account, card["id"])
-            results.append(await client.execute(spec["slug"], account, batch, grant=grant))
+        with claim(tool) as card:
+            for batch in batches:
+                try:
+                    grant = await client.request_grant(spec["slug"], account, card["id"])
+                    results.append(await client.execute(spec["slug"], account, batch, grant=grant))
+                except CommandError as error:
+                    if results:
+                        raise CommandError("partly_done", f"{len(results)} of {len(batches)} parts are done, then: {error}") from None
+                    raise
         return results[0] if len(results) == 1 else results
 
     async def mail_accounts_tool() -> str:

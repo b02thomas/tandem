@@ -49,6 +49,10 @@ function sanitizeArgs(slug, args) {
   return a;
 }
 
+// The connection never came up, so the provider cannot have done anything.
+const NEVER_SENT = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+const CALENDAR_SLUG = /CALENDAR|_EVENTS?$/;
+
 export function composioRoutes(secrets, request = fetch) {
   const grants = new Map(); // token -> { slug, account, cardId, exp }
 
@@ -252,6 +256,8 @@ export function composioRoutes(secrets, request = fetch) {
         grants.delete(grant);
       }
       const key = await requireKey();
+      const write = spec.mode === 'write';
+      const unknown = () => new HttpError(504, 'outcome_unknown', 'No clear answer arrived. The action may have been carried out.');
       const response = await request(`${COMPOSIO_BASE}/tools/execute/${slug}`, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
         headers: { 'x-api-key': key, 'content-type': 'application/json' },
@@ -261,8 +267,12 @@ export function composioRoutes(secrets, request = fetch) {
           version: spec.version,
           arguments: sanitizeArgs(slug, args),
         }),
+      }).catch((error) => {
+        if (NEVER_SENT.has(error?.cause?.code)) throw new HttpError(503, 'provider_unreachable', 'The provider could not be reached. Nothing was sent.');
+        throw write ? unknown() : error;
       });
       const result = await response.json().catch(() => null);
+      if (write && (!result || response.status >= 500)) throw unknown();
       if (!response.ok || !result || !result.successful || (slug === 'GMAIL_FETCH_EMAILS' && !Array.isArray(result.data?.messages))) {
         const detail = result?.error?.message || result?.error || result?.message || (!response.ok ? `HTTP ${response.status} ${response.statusText || ''}`.trim() : 'Unexpected connector response');
         const msg = String(detail).slice(0, 240);
@@ -270,6 +280,10 @@ export function composioRoutes(secrets, request = fetch) {
         const safeMsg = msg.replace(/(?:sk|ck|pk|Bearer)[_-]?[A-Za-z0-9_-]{12,}/gi, '[redacted]');
         if (response.status === 429 || /429|rate.?limit/i.test(safeMsg)) {
           throw new HttpError(429, 'rate_limited', 'Provider rate limit reached. Please wait a moment and retry.');
+        }
+        if (write && /timed?.?out|deadline exceeded/i.test(safeMsg)) throw unknown();
+        if (CALENDAR_SLUG.test(slug) && /erroritemnotfound|not found/i.test(safeMsg)) {
+          throw new HttpError(404, 'event_not_found', 'This event no longer exists in the calendar.');
         }
         if (/already in trash|already trashed|erroritemnotfound|requested entity was not found/i.test(safeMsg)) {
           throw new HttpError(409, 'already_trashed', 'Message is already in trash.');

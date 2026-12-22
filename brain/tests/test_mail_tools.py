@@ -4,13 +4,14 @@ The provider mapping is data (`tools/mail_providers.json`); every entry is check
 schemas pinned in `fixtures/composio_tools.json` — names, required parameters and parameter types.
 """
 
+from contextlib import nullcontext
 import json
 from pathlib import Path
 
 import pytest
 
+from tandem_brain.approval import ApprovedCall, running
 from tandem_brain.errors import CommandError
-from tandem_brain.harness.context import CURRENT_RUN
 from tandem_brain.store import Store
 from tandem_brain.tools.mail import CTA, PROVIDERS, WRITE_TOOLS, create_tools, describe_ask
 
@@ -51,12 +52,8 @@ class Client:
         return await self.senses.call("POST", "/composio/execute", body)
 
 
-class CardsStub:
-    def __init__(self, cards=()):
-        self.cards = list(cards)
-
-    def list(self, filter=None):
-        return [c for c in self.cards if all(c.get(k) == v for k, v in (filter or {}).items())]
+def approved(tool, card_id="c1"):
+    return running(ApprovedCall({"id": card_id, "tool": tool}))
 
 
 @pytest.fixture
@@ -70,9 +67,9 @@ def store(tmp_path):
     db.close()
 
 
-def tools(store, cards=None):
+def tools(store):
     senses = Senses()
-    made = {fn.__name__: fn for fn in create_tools(store, Client(senses), cards=cards or CardsStub())}
+    made = {fn.__name__: fn for fn in create_tools(store, Client(senses))}
     return made, senses
 
 
@@ -119,13 +116,9 @@ FULL = {
 @pytest.mark.parametrize("tool", sorted(FULL))
 async def test_each_tool_call_matches_the_live_schema(store, tool, account):
     assert set(FULL) == set(PROVIDERS), "every tool needs a schema case"
-    approved = CardsStub([{"id": "c1", "run": "r1", "tool": tool, "status": "pending"}])
-    made, senses = tools(store, approved)
-    token = CURRENT_RUN.set("r1")
-    try:
+    made, senses = tools(store)
+    with approved(tool):
         await made[tool](account=account, **FULL[tool])
-    finally:
-        CURRENT_RUN.reset(token)
     assert senses.calls, f"{tool} made no call"
     for body in senses.calls:
         check(body["slug"], body["arguments"])
@@ -160,59 +153,43 @@ async def test_disabled_or_unknown_accounts_are_refused(store, account):
     assert senses.calls == []
 
 
-@pytest.mark.parametrize("cards", [
-    CardsStub(),
-    CardsStub([{"id": "c1", "run": "r1", "tool": "mail_send", "status": "open"}]),
-    CardsStub([{"id": "c1", "run": "r1", "tool": "mail_trash", "status": "pending"}]),
-    CardsStub([{"id": "c1", "run": "other", "tool": "mail_send", "status": "pending"}]),
-])
-async def test_write_without_an_approved_card_for_this_run_sends_nothing(store, cards):
-    made, senses = tools(store, cards)
-    token = CURRENT_RUN.set("r1")
-    try:
-        with pytest.raises(CommandError, match="Approval-Card"):
-            await made["mail_send"](account="ca_o", to="a@example.com", subject="Hi", body="x")
-    finally:
-        CURRENT_RUN.reset(token)
+@pytest.mark.parametrize("release", [nullcontext, lambda: approved("mail_trash")])
+async def test_write_without_its_own_approval_sends_nothing(store, release):
+    made, senses = tools(store)
+    with release(), pytest.raises(CommandError, match="Approval-Card"):
+        await made["mail_send"](account="ca_o", to="a@example.com", subject="Hi", body="x")
     assert senses.calls == [] and senses.grants == []
 
 
-async def test_write_outside_a_run_sends_nothing(store):
-    made, senses = tools(store, CardsStub([{"id": "c1", "run": "r1", "tool": "mail_send", "status": "pending"}]))
-    with pytest.raises(CommandError, match="Approval-Card"):
+async def test_one_approval_is_one_write(store):
+    made, senses = tools(store)
+    with approved("mail_send"):
         await made["mail_send"](account="ca_o", to="a@example.com", subject="Hi", body="x")
-    assert senses.calls == []
+        with pytest.raises(CommandError, match="Approval-Card"):
+            await made["mail_send"](account="ca_o", to="b@example.com", subject="Hi", body="x")
+    assert len(senses.calls) == 1
 
 
 async def test_approved_write_uses_a_one_time_grant_bound_to_the_card(store):
-    made, senses = tools(store, CardsStub([{"id": "c_7", "run": "r1", "tool": "mail_send", "status": "pending"}]))
-    token = CURRENT_RUN.set("r1")
-    try:
+    made, senses = tools(store)
+    with approved("mail_send", "c_7"):
         await made["mail_send"](account="ca_o", to="a@example.com", subject="Hi", body="x")
-    finally:
-        CURRENT_RUN.reset(token)
     assert senses.grants == [{"slug": "OUTLOOK_SEND_EMAIL", "account": "ca_o", "card_id": "c_7"}]
     assert senses.calls[0]["grant"] == "g1"
 
 
 async def test_outlook_organize_moves_in_batches_of_twenty_each_with_its_own_grant(store):
-    made, senses = tools(store, CardsStub([{"id": "c1", "run": "r1", "tool": "mail_organize", "status": "pending"}]))
-    token = CURRENT_RUN.set("r1")
-    try:
+    made, senses = tools(store)
+    with approved("mail_organize", "c1"):
         await made["mail_organize"](account="ca_o", message_ids=[f"m{i}" for i in range(45)], destination="f1")
-    finally:
-        CURRENT_RUN.reset(token)
     assert [len(b["arguments"]["message_ids"]) for b in senses.calls] == [20, 20, 5]
     assert len({b["grant"] for b in senses.calls}) == 3
 
 
 async def test_gmail_archive_removes_the_inbox_label(store):
-    made, senses = tools(store, CardsStub([{"id": "c1", "run": "r1", "tool": "mail_organize", "status": "pending"}]))
-    token = CURRENT_RUN.set("r1")
-    try:
+    made, senses = tools(store)
+    with approved("mail_organize", "c1"):
         await made["mail_organize"](account="ca_g", message_ids=["m1"], destination="Label_7", archive=True)
-    finally:
-        CURRENT_RUN.reset(token)
     assert senses.calls[0]["arguments"] == {"messageIds": ["m1"], "addLabelIds": ["Label_7"], "removeLabelIds": ["INBOX"]}
 
 

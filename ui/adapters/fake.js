@@ -667,6 +667,11 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     'cards.decide': ({ id, decision, draft, edits }) => {
       const c = card(id, ['open']);
       if (decision === 'dismiss') return setCard(c, { status: 'dismissed' });
+      if (decision === 'done') {
+        if (c.fields?.outcome?.state !== 'unclear') fail('bad_state', `Card ${id} has no unclear outcome to settle`);
+        const { outcome: _settled, ...fields } = c.fields;
+        return setCard(c, { status: 'done', fields });
+      }
       if (decision !== 'send') fail('bad_args', `Unknown decision ${decision}`);
       if (c.kind === 'email' && !(edits?.draft ?? c.draft ?? '').trim()) fail('unfinished_reply', 'This reply has no finished text yet. Write or complete it, then send.');
       if (edits?.days) c.fields = { ...c.fields, days: edits.days }; // the week plan's edited days (§20)

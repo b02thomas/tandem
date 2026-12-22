@@ -1,15 +1,18 @@
 """Approval interrupts of agent runs become Approval-Cards.
 
 A tool listed in `config/approvals.md` parks its run with an `ask`. The card created here is that ask made visible
-in Ready: Send resumes the run (an edited draft becomes the tool's edited arguments), Dismiss rejects it.
+in Ready: Send resumes the run (an edited draft becomes the tool's edited arguments), Dismiss rejects it. The card then
+waits for its own tool call, not for the rest of the run.
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable
+import inspect
+from collections.abc import Callable, Mapping
 from typing import Any
 
+from tandem_brain.approval import ApprovedCall, CallFailed, running
 from tandem_brain.errors import CommandError
 
 Describe = Callable[[str, dict[str, Any]], dict[str, Any] | None]
@@ -60,31 +63,60 @@ async def _parked(harness: Any, card: dict[str, Any]) -> Any:
     return run
 
 
+def approved_args(card: dict[str, Any]) -> dict[str, Any] | None:
+    """The call's arguments with the owner's edits; None for a card that does not hold any."""
+    fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
+    args, draft_arg = fields.get("args"), fields.get("draft_arg")
+    if not isinstance(args, dict):
+        return None
+    return {**args, draft_arg: card["draft"]} if draft_arg and isinstance(card.get("draft"), str) else args
+
+
 def _decision(card: dict[str, Any]) -> str | dict[str, Any]:
     fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
-    args = fields.get("args")
-    if isinstance(args, dict) and card.get("tool"):
-        draft_arg = fields.get("draft_arg")
-        if draft_arg and isinstance(card.get("draft"), str) and card["draft"] != args.get(draft_arg):
-            return {"type": "edit", "edited_action": {"name": card["tool"], "args": {**args, draft_arg: card["draft"]}}}
-        return "yes"
+    args = approved_args(card)
+    if args is not None and card.get("tool"):
+        return "yes" if args == fields["args"] else {"type": "edit", "edited_action": {"name": card["tool"], "args": args}}
     edited_action = fields.get("edited_action")
     if edited_action is None and isinstance(card.get("draft"), str):
         edited_action = {"draft": card["draft"]}
     return {"type": "edit", "edited_action": edited_action} if edited_action is not None else "yes"
 
 
-async def resume_from_card(harness: Any, card: dict[str, Any]) -> dict[str, Any]:
-    """Send: answer the parked ask and wait for the run's result, which becomes the card's outcome."""
-    run = await _parked(harness, card)
-    await run.answer(run.ask["askId"], _decision(card))
-    result = None
-    async for event in run.events():
-        if event.get("kind") == "result":
-            result = event.get("data")
-    if isinstance(result, dict) and result.get("status") == "failed":
-        raise RuntimeError(result.get("error") or "The approved run failed")
-    return result or {"status": run.state}
+async def _asking(harness: Any, card: dict[str, Any]) -> Any:
+    """The run, while it still waits for the answer to this very card."""
+    fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
+    if fields.get("outcome") or fields.get("mcp_approval"):  # answered before, or asked by a CLI agent over /mcp
+        return None
+    try:
+        run = await _parked(harness, card)
+    except CommandError as error:
+        if error.code in {"not_found", "run_not_waiting"}:
+            return None
+        raise
+    except RuntimeError:
+        return None
+    return run if fields.get("ask_id") in (None, run.ask.get("askId")) else None
+
+
+async def resume_from_card(harness: Any, card: dict[str, Any], *, retry: Mapping[str, Callable[..., Any]] | None = None) -> str:
+    """Send: answer the parked ask and wait for the outcome of the approved call. When the agent has moved on, a tool
+    in `retry` runs straight from the card, with the arguments the owner sees there."""
+    if not isinstance(card.get("run"), str) or not card["run"]:
+        raise RuntimeError("The approval card has no parked run id")
+    tool = (retry or {}).get(str(card.get("tool")))
+    call = ApprovedCall(card, repeatable=tool is not None)
+    run = await _asking(harness, card)
+    if run is not None:
+        await run.answer(run.ask["askId"], _decision(card), approval=call)
+        return await call.wait()
+    args = approved_args(card)
+    if tool is None or args is None:
+        raise CallFailed("failed", "Der Agent wartet nicht mehr auf diese Freigabe.", repeatable=False)
+    with running(call):
+        result = tool(**args)
+        call.settle(str(await result if inspect.isawaitable(result) else result))
+    return await call.wait()
 
 
 async def reject_from_card(harness: Any, card: dict[str, Any]) -> None:

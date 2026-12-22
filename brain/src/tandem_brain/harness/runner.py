@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
+from tandem_brain.approval import OFFERED, ApprovedCall
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import config_file
 from tandem_brain.harness.context import CURRENT_RUN
@@ -48,13 +49,25 @@ class Run:
         (self.folder / "run.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         self.manager._state_changed(self)
 
-    def launch(self, resume: dict[str, Any] | None = None) -> None:
+    def launch(self, resume: dict[str, Any] | None = None, approval: ApprovedCall | None = None) -> None:
         self.state = "running"
         self._save()
-        self._task = asyncio.create_task(self._drive(resume))
+        self._task = asyncio.create_task(self._drive(resume, approval))
+        if approval is not None:
+            self._task.add_done_callback(lambda _task: self._close(approval))
 
-    async def _drive(self, resume: dict[str, Any] | None) -> None:
+    def _close(self, approval: ApprovedCall) -> None:
+        """Nobody may wait for a call that will not come any more. An adapter that does not report its approved call
+        counts as before: by how the run went on."""
+        if approval.taken or approval.repeatable or self.state == "cancelled":
+            approval.settle(error=asyncio.CancelledError())
+        else:
+            result = self.last_result or {}
+            approval.settle(str(result.get("error") or result.get("text") or self.state), failed=self.state == "failed")
+
+    async def _drive(self, resume: dict[str, Any] | None, approval: ApprovedCall | None = None) -> None:
         CURRENT_RUN.set(self.id)
+        OFFERED.set(approval)
         try:
             async for event in self.adapter.events(self.task, self.id, resume=resume):
                 kind = event.get("kind")
@@ -107,7 +120,7 @@ class Run:
                 return
             yield event
 
-    async def answer(self, ask_id: str, decision: str | Mapping[str, Any]) -> None:
+    async def answer(self, ask_id: str, decision: str | Mapping[str, Any], *, approval: ApprovedCall | None = None) -> None:
         if self.state != "waiting" or not self.ask or self.ask.get("askId") != ask_id:
             raise CommandError("no_pending_ask", f"Run {self.id} has no pending ask {ask_id}")
         if isinstance(decision, str):
@@ -117,7 +130,7 @@ class Run:
         if decision["type"] == "edit" and "edited_action" not in decision:
             raise CommandError("bad_decision", "An edit answer needs the approved tool's edited_action")
         self.ask = None
-        self.launch({"ask_id": ask_id, "decision": dict(decision)})
+        self.launch({"ask_id": ask_id, "decision": dict(decision)}, approval)
 
     async def cancel(self) -> None:
         if self._task and not self._task.done():
