@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date, datetime, time as clock_time, timedelta, timezone
+from email.utils import parsedate_to_datetime
 import asyncio
 import hashlib
 import html as html_mod
@@ -65,14 +66,19 @@ class SensesComposioClient:
             payload["grant"] = grant
         return await self.senses.call("POST", "/composio/execute", payload)
 
-    async def inbox(self, account: str, page: str | None) -> dict[str, Any]:
+    async def inbox(self, account: str, page: str | None, before: datetime | None = None) -> dict[str, Any]:
+        """`before` starts at the mail of that second instead of the newest one."""
         args: dict[str, Any] = {"include_payload": True, "max_results": 12}
+        if before:
+            args["query"] = f"before:{int(before.timestamp()) + 1}"
         if page:
             args["page_token"] = page
         return await self.execute("GMAIL_FETCH_EMAILS", account, args)
 
-    async def outlook_inbox(self, account: str, page: str | None) -> dict[str, Any]:
+    async def outlook_inbox(self, account: str, page: str | None, before: datetime | None = None) -> dict[str, Any]:
         args: dict[str, Any] = {"page_token": page} if page else {"folder": "inbox", "top": 15}
+        if before and not page:  # an Outlook page token carries the whole request
+            args["received_date_time_le"] = before.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         return await self.execute("OUTLOOK_LIST_MESSAGES", account, args)
 
     async def gmail_listing(self, account: str, page: str | None) -> dict[str, Any]:
@@ -83,9 +89,21 @@ class SensesComposioClient:
 
     async def outlook_listing(self, account: str, page: str | None) -> dict[str, Any]:
         args: dict[str, Any] = {"page_token": page} if page else {
-            "folder": "inbox", "top": 100, "select": ["id", "conversationId", "isRead", "receivedDateTime"],
+            "folder": "inbox", "top": 100, "select": ["id", "conversationId", "isRead", "receivedDateTime", "parentFolderId"],
         }
         return await self.execute("OUTLOOK_LIST_MESSAGES", account, args)
+
+    async def gmail_thread(self, account: str, thread: str) -> dict[str, Any]:
+        return await self.execute("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", account, {"thread_id": thread})
+
+    async def outlook_thread(self, account: str, conversation: str) -> dict[str, Any]:
+        """What the inbox itself holds of one conversation."""
+        return await self.execute("OUTLOOK_LIST_MESSAGES", account, {
+            "folder": "inbox", "conversation_id": conversation, "top": 5, "select": ["id", "parentFolderId"],
+        })
+
+    async def outlook_message(self, account: str, message: str) -> dict[str, Any]:
+        return await self.execute("OUTLOOK_GET_MESSAGE", account, {"message_id": message, "select": ["id", "parentFolderId"]})
 
     async def calendar_events(
         self, toolkit: str, account: str, time_min: str | None = None, time_max: str | None = None, page: str | None = None,
@@ -536,13 +554,19 @@ def _load_project_docs(home: Any, store: Any = None) -> dict[str, str] | None:
 
 IMPORT_PAGES = 3  # what a new account starts with; older mail comes through connectors.load_older
 CATCH_UP_PAGES = 20
+CATCH_UP_GAPS = 5
 LISTING_PAGES = 20
+LOOKUPS = 60  # mails one mirror run looks up before they go; the next run takes the rest
 
 
 def _instant(value: Any) -> datetime | None:
+    """ISO, seconds or milliseconds since 1970, or a mail header's date (the same as J.mailDate in the interface)."""
+    text = str(value or "").strip()
     try:
-        at = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
-    except ValueError:
+        if re.fullmatch(r"\d{10}|\d{13}", text):
+            return datetime.fromtimestamp(int(text) / (1000 if len(text) == 13 else 1), timezone.utc)
+        at = datetime.fromisoformat(text.replace("Z", "+00:00")) if text[:4].isdigit() else parsedate_to_datetime(text)
+    except (ValueError, TypeError, IndexError):
         return None
     return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
@@ -565,7 +589,7 @@ class _MailSync:
     """What Gmail and Outlook share: import, catch up with new mail, and mirror what left the inbox or was read.
 
     Settings per account: `<toolkit>.latest` (the newest mail; everything older is here), `.latestAt` (its time),
-    `.backfill` (page token for older mail) and `.gap` (an unfinished catch-up: where to go on, and what it began with).
+    `.backfill` (page token for older mail) and `.gap` (an unfinished catch-up, see `_catch_up`).
     """
 
     toolkit = ""
@@ -581,10 +605,15 @@ class _MailSync:
 
     # What each provider answers with.
 
-    async def _fetch(self, account: str, page: str | None) -> dict[str, Any]:
+    async def _fetch(self, account: str, page: str | None, before: datetime | None = None) -> dict[str, Any]:
         raise NotImplementedError
 
     async def _fetch_listing(self, account: str, page: str | None) -> dict[str, Any]:
+        raise NotImplementedError
+
+    async def _left_inbox(self, account: str, conv: str, mid: str | None, folders: set[str]) -> bool | None:
+        """Whether the provider, asked for this one thread, says that it is no longer in the inbox; None when it does
+        not say. `folders` are the folder ids the listing named."""
         raise NotImplementedError
 
     def _raw_ids(self, msg: dict[str, Any]) -> tuple[Any, Any]:
@@ -624,9 +653,13 @@ class _MailSync:
             self.store.settings_set(changed)
 
     async def sync(self, account: str, *, max_pages: int = IMPORT_PAGES, page_token: str | None = None, backfill: bool = False) -> list[dict[str, Any]]:
-        previous = self.store.settings_get().get(f"{self.toolkit}.latest.{account}")
-        if previous and not backfill:
-            return await self._catch_up(account, str(previous), max_pages)
+        settings = self.store.settings_get()
+        previous = None if backfill else settings.get(f"{self.toolkit}.latest.{account}")
+        if previous:
+            since = _instant(settings.get(f"{self.toolkit}.latestAt.{account}")) or self._known_since(account, str(previous))
+            if since:
+                return await self._catch_up(account, str(previous), since)
+            # Nothing says how old the last mail is, and it may be gone: start again, down to that mail at most.
 
         page, token = page_token, None
         used: set[str] = set()
@@ -638,9 +671,10 @@ class _MailSync:
                 if number and messages:
                     break  # keep the pages that came; load_older goes on at this one
                 raise
-            for msg in found or []:
-                self._ids(msg)
-                messages.append(msg)
+            fresh, reached = self._newer_than(found or [], (str(previous or ""), None))
+            messages += fresh
+            if reached:
+                token = None
             if not token:
                 break
             if token in used:
@@ -658,61 +692,64 @@ class _MailSync:
         self._set_changed(updates)
         return changes
 
-    async def _catch_up(self, account: str, latest: str, unknown_pages: int) -> list[dict[str, Any]]:
+    async def _catch_up(self, account: str, latest: str, since: datetime) -> list[dict[str, Any]]:
         """Read from the newest mail down to the last known one. Every page is kept at once and the place is remembered,
-        so a time limit or an error in the middle costs nothing; `latest` moves only when the gap is closed."""
+        so a time limit or an error in the middle costs nothing; `latest` moves only when nothing is missing.
+
+        `.gap` holds `parts`, the stretches still to read, newest first: `before` is where to go on, `stop` the known
+        mail below. The place is a time, because a page number means another mail once one above it is gone."""
         settings = self.store.settings_get()
         keys = {name: f"{self.toolkit}.{name}.{account}" for name in ("latest", "latestAt", "gap")}
-        known = (latest, _instant(settings.get(keys["latestAt"])) or self._known_since(account, latest))
-        older_gap = settings.get(keys["gap"]) or None
-        state = older_gap
-        newest, newest_at = (older_gap["newest"], older_gap["newestAt"]) if older_gap else (latest, settings.get(keys["latestAt"]))
-        stop = (older_gap["newest"], _instant(older_gap["newestAt"])) if older_gap else known
-        # Without any known time only the id can end the search, and that mail may be gone.
-        limit = CATCH_UP_PAGES if known[1] else unknown_pages
+        gap = settings.get(keys["gap"]) or {"newest": latest, "newestAt": since.isoformat(), "parts": []}
+        newest, newest_at = gap["newest"], gap["newestAt"]
+        parts = [{"before": None, "stop": newest, "stopAt": newest_at}, *gap["parts"]]
         changes: list[dict[str, Any]] = []
         kept: set[str] = set()
         used: set[str] = set()
         page: str | None = None
-        for _ in range(limit):
-            try:
-                found, token, _more = self._open_page(await self._fetch(account, page))
-                if found is None and page:
-                    raise CommandError("bad_mail", f"{self.label} returned no message list")
-            except CommandError:
-                if state and page and state["token"] == page:
-                    fails = state.get("fails", 0) + 1
-                    # A page token can expire. Then the next run starts again from the top.
-                    self._set_changed({keys["gap"]: {**state, "fails": fails} if fails < 2 else None})
-                raise
-            if page is None and found:
+        before: datetime | None = None
+        for number in range(CATCH_UP_PAGES):
+            part = parts[0]
+            found, token, more = self._open_page(await self._fetch(account, page, before))
+            if found is None and number:
+                raise CommandError("bad_mail", f"{self.label} returned no message list")
+            if not number and found:
                 newest, newest_at = self._ids(found[0])[0], self._time(found[0]) or None
-            fresh, reached = self._newer_than(found or [], stop)
+            fresh, reached = self._newer_than(found or [], (part["stop"], _instant(part["stopAt"])))
             changes += self._keep(account, fresh, kept)
-            if reached or not token:
-                if older_gap:  # the newest mail now joins what the last run got: go on where that one stopped
-                    page, stop = older_gap["token"], known
-                    state = {**older_gap, "newest": newest, "newestAt": newest_at}
-                    older_gap = None
-                    self._set_changed({keys["gap"]: state})
-                    continue
-                state = None
-                break
-            if token in used:
-                raise CommandError("bad_mail", f"{self.label} repeated a page token")
-            used.add(token)
-            page = token
-            if not older_gap:
-                state = {"token": page, "newest": newest, "newestAt": newest_at, "fails": 0}
-                self._set_changed({keys["gap"]: state})
-        else:
-            if older_gap:  # more new mail than one run reads: this gap now covers the older one
-                state = {"token": page, "newest": newest, "newestAt": newest_at, "fails": 0}
-            if not known[1]:
-                state = None
-        done = {keys["latest"]: newest, keys["latestAt"]: newest_at, keys["gap"]: None}
-        self._set_changed(done if state is None else {keys["gap"]: state})
+            if reached or not (token or more):
+                parts.pop(0)
+                if not parts:
+                    self._set_changed({keys["latest"]: newest, keys["latestAt"]: newest_at, keys["gap"]: None})
+                    return changes
+                page, before = None, _instant(parts[0]["before"])
+                used.clear()
+            else:
+                place = self._place(found or [], before)
+                if token and token not in used:
+                    used.add(token)
+                    page = token
+                elif place:
+                    page, before = None, place
+                    used.clear()
+                else:
+                    raise CommandError("bad_mail", f"{self.label} repeated a page token")
+                if place:
+                    part["before"] = place.isoformat()
+                if len(parts) > CATCH_UP_GAPS:  # the two oldest become one, and what lies between them is read again
+                    last = parts.pop()
+                    parts[-1] = {**parts[-1], "stop": last["stop"], "stopAt": last["stopAt"]}
+            self._set_changed({keys["gap"]: {"newest": newest, "newestAt": newest_at, "parts": parts}})
         return changes
+
+    def _place(self, messages: list[dict[str, Any]], before: datetime | None) -> datetime | None:
+        """Where to go on below these messages. Not simply the oldest of them: a sender can write any date into a mail,
+        and one from 1998 would skip everything in between. Some of the page is read again instead."""
+        times = sorted(at for at in (_instant(self._time(msg)) for msg in messages) if at)
+        if not times:
+            return None
+        place = times[len(times) // 4]
+        return place if before is None or place < before else before - timedelta(seconds=1)
 
     def _newer_than(self, messages: list[dict[str, Any]], stop: tuple[str, datetime | None]) -> tuple[list[dict[str, Any]], bool]:
         """The messages above the known one, and whether it (or its time, when it is gone) was reached."""
@@ -759,8 +796,9 @@ class _MailSync:
             rows = self.store.read({"entity": "thread", "id": rid})
             if rows:
                 known_mid = settings.get(f"mailMsgId.{rid}")
-                same = known_mid == mid if known_mid else rows[0].get("time") == data["time"]
                 here, there = _instant(rows[0].get("time")), _instant(data["time"])
+                # Outlook gives a mail that was moved out and back a new id; its time stays.
+                same = known_mid == mid or rows[0].get("time") == data["time"] or bool(here and here == there)
                 if not same and here and there and there < here:
                     continue  # an older message of a thread whose newer one is already here
                 if same and not rows[0].get("unread"):
@@ -782,18 +820,13 @@ class _MailSync:
     async def reconcile(self, account: str) -> dict[str, int]:
         """Mirror the inbox: mail read there becomes read here, mail that left it leaves Tandem too.
 
-        A thread goes only when two complete listings in a row do not have it. An error raises before anything changed;
-        an empty answer or one that stops early removes nothing."""
+        A thread missing from the listing is only a reason to look: it goes when the provider, asked for this very
+        thread, says that it is no longer in the inbox. `unsure` counts those it gave no clear answer about."""
         prefix = f"{self.toolkit}:{account}:"
         local = {row["id"].removeprefix(prefix): row for row in self.store.read({"entity": "thread"}) if row["id"].startswith(prefix)}
         if not local:
             return {"removed": 0, "read": 0}
-        seen, complete = await self._listing(account, local)
-        missing = {conv: row for conv, row in local.items() if conv not in seen} if complete else {}
-        if missing:
-            again, complete = await self._listing(account, missing)
-            missing = {conv: row for conv, row in missing.items() if conv not in again} if complete else {}
-
+        seen, folders, complete = await self._listing(account, local)
         settings = self.store.settings_get()
         read = 0
         for conv, states in seen.items():
@@ -803,18 +836,27 @@ class _MailSync:
             if row and row[0].get("unread") and state is False:
                 self.store.apply({"entity": "thread", "op": "update", "id": prefix + conv, "data": {"unread": False}}, by="agent")
                 read += 1
-        removed = 0
-        for conv in missing:
-            if self.store.read({"entity": "thread", "id": prefix + conv}):
+        removed = unsure = 0
+        for conv in [conv for conv in local if complete and conv not in seen][:LOOKUPS]:
+            try:
+                left = await self._left_inbox(account, conv, settings.get(f"mailMsgId.{prefix}{conv}"), folders)
+            except CommandError as error:
+                if error.code != "mail_fetch_failed":
+                    raise  # a limit or a lost connection would hit the others too
+                left = None
+            if left is None:
+                unsure += 1
+            elif left and self.store.read({"entity": "thread", "id": prefix + conv}):
                 delete_thread_local(self.store, prefix + conv, cards=self.cards, by="agent")
                 removed += 1
-        return {"removed": removed, "read": read}
+        return {"removed": removed, "read": read, **({"unsure": unsure} if unsure else {})}
 
-    async def _listing(self, account: str, wanted: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, bool | None]], bool]:
-        """`({thread: {message id: unread}}, whether the listing covers every wanted thread's place)`."""
+    async def _listing(self, account: str, wanted: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, bool | None]], set[str], bool]:
+        """`({thread: {message id: unread}}, folder ids it named, whether it covers every wanted thread's place)`."""
         times = [_instant(row.get("time")) for row in wanted.values()]
         oldest = min(times) if all(times) else None
         seen: dict[str, dict[str, bool | None]] = {}
+        folders: set[str] = set()
         used: set[str] = set()
         page: str | None = None
         newest: datetime | None = None
@@ -825,20 +867,22 @@ class _MailSync:
             for msg in messages:
                 mid, conv = self._ids(msg)
                 seen.setdefault(conv, {})[mid] = self._unread(msg)
+                if msg.get("parentFolderId"):
+                    folders.add(msg["parentFolderId"])
             if wanted.keys() <= seen.keys():
-                return seen, True
+                return seen, folders, True
             if not token:
-                return seen, bool(seen) and not more
+                return seen, folders, bool(seen) and not more
             page_times = [_instant(self._time(msg)) for msg in messages]
             newest = newest or (page_times[0] if page_times else None)
             # Past the oldest mail here, the rest cannot matter. That only holds for a list that runs newest first.
             if oldest and page_times and all(at and at < oldest for at in page_times) and newest > page_times[-1]:
-                return seen, True
+                return seen, folders, True
             if token in used:
-                return seen, False
+                return seen, folders, False
             used.add(token)
             page = token
-        return seen, False
+        return seen, folders, False
 
 
 class Outlook(_MailSync):
@@ -847,18 +891,34 @@ class Outlook(_MailSync):
     toolkit = "outlook"
     label = "Outlook"
 
-    async def _fetch(self, account: str, page: str | None) -> dict[str, Any]:
-        return await self.client.outlook_inbox(account, page)
+    async def _fetch(self, account: str, page: str | None, before: datetime | None = None) -> dict[str, Any]:
+        return await self.client.outlook_inbox(account, page, **({"before": before} if before else {}))
 
     async def _fetch_listing(self, account: str, page: str | None) -> dict[str, Any]:
         return await self.client.outlook_listing(account, page)
+
+    async def _left_inbox(self, account: str, conv: str, mid: str | None, folders: set[str]) -> bool | None:
+        held, _token, _more = self._open_page(await self.client.outlook_thread(account, conv))
+        if held:
+            return False
+        if held is None or not mid:
+            return None
+        try:  # an empty list proves nothing by itself: the mail has to be somewhere else, or nowhere
+            result = await self.client.outlook_message(account, mid)
+        except CommandError as error:
+            if error.code == "already_trashed":  # what senses calls a mail the provider does not have
+                return True
+            raise
+        payload = result.get("response_data") if isinstance(result.get("response_data"), dict) else result
+        folder = payload.get("parentFolderId")
+        return folder not in folders if folder and folders else None
 
     def _raw_ids(self, msg: dict[str, Any]) -> tuple[Any, Any]:
         mid = msg.get("id") or msg.get("messageId")
         return mid, msg.get("conversationId") or mid
 
     def _time(self, msg: dict[str, Any]) -> str:
-        return msg.get("receivedDateTime") or msg.get("messageTimestamp") or ""
+        return str(msg.get("receivedDateTime") or msg.get("messageTimestamp") or "")
 
     def _unread(self, msg: dict[str, Any]) -> bool | None:
         return not msg["isRead"] if isinstance(msg.get("isRead"), bool) else None
@@ -896,17 +956,29 @@ class Gmail(_MailSync):
     toolkit = "gmail"
     label = "Gmail"
 
-    async def _fetch(self, account: str, page: str | None) -> dict[str, Any]:
-        return await self.client.inbox(account, page)
+    async def _fetch(self, account: str, page: str | None, before: datetime | None = None) -> dict[str, Any]:
+        return await self.client.inbox(account, page, **({"before": before} if before else {}))
 
     async def _fetch_listing(self, account: str, page: str | None) -> dict[str, Any]:
         return await self.client.gmail_listing(account, page)
+
+    async def _left_inbox(self, account: str, conv: str, mid: str | None, folders: set[str]) -> bool | None:
+        try:
+            held, _token, _more = self._open_page(await self.client.gmail_thread(account, conv))
+        except CommandError as error:
+            if error.code == "already_trashed":  # what senses calls a mail the provider does not have
+                return True
+            raise
+        labels = [msg.get("labelIds") for msg in held or []]
+        if any("INBOX" in names for names in labels if isinstance(names, list)):
+            return False
+        return True if labels and all(isinstance(names, list) for names in labels) else None
 
     def _raw_ids(self, msg: dict[str, Any]) -> tuple[Any, Any]:
         return msg.get("messageId") or msg.get("id"), msg.get("threadId")
 
     def _time(self, msg: dict[str, Any]) -> str:
-        return msg.get("messageTimestamp") or ""
+        return str(msg.get("messageTimestamp") or "")
 
     def _unread(self, msg: dict[str, Any]) -> bool | None:
         return "UNREAD" in msg["labelIds"] if isinstance(msg.get("labelIds"), list) else None
@@ -989,7 +1061,9 @@ class CalendarConnector:
         gone = set()
         for ident in local.keys() - found.keys():
             first = ident.split("#")[0]
-            if first in found or (first in local and window[0] <= _event_date(local[first]) <= window[1]):
+            if window[0] <= _event_date(local[ident]) <= window[1] and (
+                first in found or (first in local and _event_date(local[first]) >= window[0])
+            ):
                 gone.add(prefix + ident)
         return gone
 
@@ -997,9 +1071,11 @@ class CalendarConnector:
         """`({id: row}, whether this is everything in the window)`."""
         bounds = [
             datetime.combine(day, clock_time()).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            for day in (window[0], window[1] + timedelta(days=1))
+            # A day more on both sides: an all-day event begins at midnight UTC, not at midnight here.
+            for day in (window[0] - timedelta(days=1), window[1] + timedelta(days=2))
         ]
         found: dict[str, dict[str, Any]] = {}
+        readable = True
         used: set[str] = set()
         page: str | None = None
         while True:
@@ -1010,10 +1086,12 @@ class CalendarConnector:
                 raise CommandError("bad_calendar", "The calendar answered without an event list")
             for ev in items:
                 if ev.get("id") and ev.get("status") != "cancelled" and not ev.get("isCancelled"):
-                    found.update(self._rows(ev, window))
+                    rows = self._rows(ev, window)
+                    readable = readable and bool(rows)
+                    found.update(rows)
             page = payload.get("nextPageToken")
             if not page or page in used or len(used) >= 10:
-                return found, not page and not payload.get("@odata.nextLink") and not payload.get("next_page_token")
+                return found, readable and not page and not payload.get("@odata.nextLink") and not payload.get("next_page_token")
             used.add(page)
 
     @staticmethod
@@ -1044,7 +1122,8 @@ class CalendarConnector:
         if start is None:
             return {}
         if isinstance(start, datetime):
-            hours = (end - start).total_seconds() / 3600 if isinstance(end, datetime) else float(ev.get("duration_min") or 60) / 60
+            # The wall clock, so an event across the night of the clock change ends when it says.
+            hours = (end.replace(tzinfo=None) - start.replace(tzinfo=None)).total_seconds() / 3600 if isinstance(end, datetime) else float(ev.get("duration_min") or 60) / 60
             first, begin = start.date(), start.hour + start.minute / 60
             if hours <= 24 or not isinstance(end, datetime):
                 spans = [(first, begin, max(0.25, round(hours, 2)))]
@@ -1263,6 +1342,7 @@ def file_mail(home, store, args):
 
 MIRROR_EVERY = timedelta(minutes=30)
 CALENDAR_EVERY = timedelta(minutes=15)
+POLL_SLACK = timedelta(seconds=30)  # polls do not come to the second; without it, one that is early costs a whole round
 # Connection rows and the calendar their accounts hold. One Outlook sign-in covers mail and calendar.
 CALENDAR_CONNECTIONS = {"gcal": "googlecalendar", "outlook": "outlookcalendar", "ocal": "outlookcalendar"}
 SOURCE_NAMES = {"gmail": "Gmail", "outlook": "Outlook", "googlecalendar": "Google Kalender", "outlookcalendar": "Outlook Kalender"}
@@ -1277,8 +1357,8 @@ class MailMonitor:
         self.lock = asyncio.Lock()
         self._last: dict[str, datetime] = {}  # in memory: an app start mirrors and fetches at once
 
-    def _due(self, key: str, every: timedelta) -> bool:
-        return key not in self._last or self.clock() - self._last[key] >= every
+    def _due(self, key: str, every: timedelta, now: datetime) -> bool:
+        return key not in self._last or now - self._last[key] >= every - POLL_SLACK
 
     def _accounts(self, conn: str):
         rows = self.store.read({"entity": "connection", "id": conn})
@@ -1290,20 +1370,21 @@ class MailMonitor:
         if self.lock.locked():
             return
         async with self.lock:
+            now = self.clock()
             for toolkit in ("gmail", "outlook"):
                 for account, name in self._accounts(toolkit):
                     key = f"mailWatch.{toolkit}.{account}"
                     if self.store.settings_get().get(key) is not True:
                         continue
-                    mirror = self._due(key, MIRROR_EVERY)
+                    mirror = self._due(key, MIRROR_EVERY, now)
                     result = await self._run(key, toolkit, account, name, mirror=mirror)
                     if mirror and result and not (result.get("mirror") or {}).get("error"):
-                        self._last[key] = self.clock()
+                        self._last[key] = now
             for conn, toolkit in CALENDAR_CONNECTIONS.items():
                 for account, name in self._accounts(conn):
                     key = f"calendarWatch.{toolkit}.{account}"
-                    if self._due(key, CALENDAR_EVERY):
-                        self._last[key] = self.clock()
+                    if self._due(key, CALENDAR_EVERY, now):
+                        self._last[key] = now
                         await self._run(key, toolkit, account, name)
 
     async def _run(self, key: str, toolkit: str, account: str, name: str, *, mirror: bool = False) -> dict[str, Any] | None:
@@ -1358,7 +1439,7 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
                 if args.get("mirror") is True:
                     try:
                         result["mirror"] = await mailbox.reconcile(account)
-                        result["changed"] += sum(result["mirror"].values())
+                        result["changed"] += result["mirror"]["removed"] + result["mirror"]["read"]
                     except CommandError as error:  # the new mail is in; the next mirror tries again
                         result["mirror"] = {"error": error.code}
                 return result

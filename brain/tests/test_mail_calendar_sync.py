@@ -37,6 +37,7 @@ class Mailbox:
 
     def __init__(self):
         self.mails = []
+        self.away = []  # archived: still at the provider, no longer in the inbox
         self.calls = []
         self.fail_on = {}  # call number of one kind -> exception
         self.labels = True
@@ -45,7 +46,9 @@ class Mailbox:
         self.mails.insert(0, {"id": f"m{n}", "thread": thread or f"t{n}", "unread": unread,
                               "at": at or NOW + timedelta(minutes=n)})
 
-    def drop(self, thread):
+    def drop(self, thread, *, deleted=False):
+        if not deleted:
+            self.away += [m for m in self.mails if m["thread"] == thread]
         self.mails = [m for m in self.mails if m["thread"] != thread]
 
     def read(self, thread):
@@ -53,36 +56,59 @@ class Mailbox:
             if m["thread"] == thread:
                 m["unread"] = False
 
-    def _page(self, kind, page, size):
+    def _count(self, kind, page=None):
         self.calls.append((kind, page))
         error = self.fail_on.pop((kind, sum(k == kind for k, _ in self.calls)), None)
         if error:
             raise error
-        start = int(page or 0)
-        token = str(start + size) if start + size < len(self.mails) else None
-        return self.mails[start:start + size], token
 
-    async def inbox(self, _account, page):
-        return self._gmail(*self._page("full", page, 12))
+    def _page(self, kind, page, size, before=None):
+        self._count(kind, page)
+        mails = [m for m in self.mails if before is None or m["at"] <= before]
+        start = int(page or 0)
+        token = str(start + size) if start + size < len(mails) else None
+        return mails[start:start + size], token
+
+    async def inbox(self, _account, page, before=None):
+        return self._gmail(*self._page("full", page, 12, before))
 
     async def gmail_listing(self, _account, page):
         return self._gmail(*self._page("light", page, 50))
 
-    async def outlook_inbox(self, _account, page):
-        return self._outlook(*self._page("full", page, 15))
+    async def outlook_inbox(self, _account, page, before=None):
+        return self._outlook(*self._page("full", page, 15, before))
 
     async def outlook_listing(self, _account, page):
         return self._outlook(*self._page("light", page, 50))
+
+    async def gmail_thread(self, _account, thread):
+        self._count("lookup")
+        found = [m for m in self.mails + self.away if m["thread"] == thread]
+        if not found:
+            raise CommandError("already_trashed", "Message is already in trash.")
+        return self._gmail(found, None)
+
+    async def outlook_thread(self, _account, thread):
+        self._count("lookup")
+        return self._outlook([m for m in self.mails if m["thread"] == thread], None)
+
+    async def outlook_message(self, _account, message):
+        self._count("lookup")
+        found = [m for m in self.mails + self.away if m["id"] == message]
+        if not found:
+            raise CommandError("already_trashed", "Message is already in trash.")
+        return self._outlook(found, None)["value"][0]
 
     def _gmail(self, mails, token):
         return {"nextPageToken": token, "messages": [{
             "messageId": m["id"], "threadId": m["thread"], "subject": m["id"], "sender": "a@b.de",
             "messageTimestamp": m["at"].isoformat().replace("+00:00", "Z"),
-            **({"labelIds": ["INBOX", *(["UNREAD"] if m["unread"] else [])]} if self.labels else {})} for m in mails]}
+            **({"labelIds": [*([] if m in self.away else ["INBOX"]), *(["UNREAD"] if m["unread"] else [])]} if self.labels else {})} for m in mails]}
 
     def _outlook(self, mails, token):
         return {"next_page_token": token, "value": [{
             "id": m["id"], "conversationId": m["thread"], "subject": m["id"], "isRead": not m["unread"],
+            "parentFolderId": "archive" if m in self.away else "inbox",
             "receivedDateTime": m["at"].isoformat().replace("+00:00", "Z")} for m in mails]}
 
 
@@ -195,13 +221,14 @@ async def test_an_idle_sync_reads_one_page_and_writes_nothing(store, kind, tk):
 
 
 @pytest.mark.parametrize("kind, tk", KINDS)
-async def test_read_archived_and_deleted_mail_comes_back(store, kind, tk):
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_read_archived_and_deleted_mail_comes_back(store, kind, tk, deleted):
     box = Mailbox()
     for n in range(5):
         box.add(n)
     await kind(store, box).sync("acc")
     box.read("t1")
-    box.drop("t3")
+    box.drop("t3", deleted=deleted)
     result = await kind(store, box).reconcile("acc")
     rows = threads(store)
     assert set(rows) == {"t0", "t1", "t2", "t4"}
@@ -224,14 +251,15 @@ async def test_mail_read_in_tandem_stays_read(store, kind, tk):
 
 
 @pytest.mark.parametrize("kind, tk", KINDS)
-@pytest.mark.parametrize("failing", [1, 2, 3])
+@pytest.mark.parametrize("failing", [("light", 1), ("light", 2), ("lookup", 1)])
 async def test_a_failed_listing_deletes_nothing(store, kind, tk, failing):
     box = Mailbox()
     for n in range(60):
         box.add(n)
     await kind(store, box).sync("acc", max_pages=9)
-    box.mails = [m for m in box.mails if m["thread"] not in ("t2", "t58")]
-    box.fail_on = {("light", failing): CommandError("mail_fetch_failed", "down")}
+    box.drop("t2")
+    box.drop("t58")
+    box.fail_on = {failing: CommandError("rate_limited", "later")}
     with pytest.raises(CommandError):
         await kind(store, box).reconcile("acc")
     assert len(threads(store)) == 60
@@ -579,3 +607,291 @@ async def test_a_calendar_that_never_worked_stays_quiet(store):
         clock[0] += timedelta(minutes=15)
     assert store.settings_get()["calendarWatch.outlookcalendar.acc.status"]["failures"] == 4
     assert notes == []
+
+
+def listing(tk):
+    return f"{tk}_listing", "messages" if tk == "gmail" else "value"
+
+
+@pytest.mark.parametrize("kind, tk", KINDS)
+@pytest.mark.parametrize("lie", ["empty page", "short page", "one mail left out"])
+async def test_a_listing_that_lies_every_time_deletes_nothing(store, kind, tk, lie):
+    """Missing from a list is only a reason to look: each such mail is looked up before it goes."""
+    box = Mailbox()
+    for n in range(80):
+        box.add(n)
+    await kind(store, box).sync("acc", max_pages=9)
+    name, key = listing(tk)
+    whole = getattr(box, name)
+
+    async def lying(account, page):
+        result = await whole(account, page)
+        if lie == "empty page":
+            return {key: []} if page else result
+        if lie == "short page":
+            return {key: result[key][:10]}
+        return {**result, key: [m for m in result[key] if m["subject"] != "m70"]}
+
+    setattr(box, name, lying)
+    for _ in range(2):
+        assert (await kind(store, box).reconcile("acc"))["removed"] == 0
+    assert len(threads(store)) == 80
+
+
+@pytest.mark.parametrize("kind, tk", KINDS)
+async def test_a_mail_nobody_can_place_stays_and_does_not_hold_up_the_others(store, kind, tk):
+    box = Mailbox()
+    for n in range(4):
+        box.add(n)
+    await kind(store, box).sync("acc")
+    box.drop("t1")
+    box.drop("t2")
+    name = "gmail_thread" if tk == "gmail" else "outlook_message"
+    whole = getattr(box, name)
+
+    async def unsure(account, ident):
+        if ident in ("t1", "m1"):
+            raise CommandError("mail_fetch_failed", "strange")
+        return await whole(account, ident)
+
+    setattr(box, name, unsure)
+    assert await kind(store, box).reconcile("acc") == {"removed": 1, "read": 0, "unsure": 1}
+    assert set(threads(store)) == {"t0", "t1", "t3"}
+
+
+@pytest.mark.parametrize("kind, tk", KINDS)
+async def test_many_archived_mails_leave_over_a_few_runs(store, kind, tk):
+    box = Mailbox()
+    for n in range(100):
+        box.add(n)
+    await kind(store, box).sync("acc", max_pages=9)
+    for n in range(90):
+        box.drop(f"t{n}")
+    for _ in range(2):
+        await kind(store, box).reconcile("acc")
+    assert set(threads(store)) == {f"t{n}" for n in range(90, 100)}
+
+
+@pytest.mark.parametrize("kind, tk", KINDS)
+async def test_mail_archived_during_a_pause_hides_no_other_mail(store, kind, tk):
+    """A page number means another place once mail above it is gone."""
+    box = Mailbox()
+    box.add(0)
+    await kind(store, box).sync("acc")
+    for n in range(1, 101):
+        box.add(n)
+    box.calls.clear()
+    box.fail_on = {("full", 3): asyncio.CancelledError()}
+    with pytest.raises(asyncio.CancelledError):
+        await kind(store, box).sync("acc")
+    for n in range(85, 100):
+        box.drop(f"t{n}")
+    await kind(store, box).sync("acc")
+    assert {m["thread"] for m in box.mails} <= set(threads(store))
+
+
+@pytest.mark.parametrize("kind, tk", KINDS)
+@pytest.mark.parametrize("answer", ["only a link", "its own token"])
+async def test_more_mail_without_a_usable_token_is_still_fetched(store, kind, tk, answer):
+    box = Mailbox()
+    box.add(0)
+    await kind(store, box).sync("acc")
+    for n in range(1, 61):
+        box.add(n)
+    name, key = ("inbox", "nextPageToken") if tk == "gmail" else ("outlook_inbox", "next_page_token")
+    whole = getattr(box, name)
+
+    async def odd(account, page, before=None):
+        result = await whole(account, page, before)
+        token = result.pop(key)
+        if token and answer == "only a link":
+            result["@odata.nextLink"] = f"https://graph.microsoft.com/v1.0/me/messages?$skip={token}"
+        elif token:
+            result[key] = page or token
+        return result
+
+    setattr(box, name, odd)
+    await kind(store, box).sync("acc")
+    assert set(threads(store)) == {f"t{n}" for n in range(61)}
+    assert store.settings_get()[f"{tk}.latest.acc"] == "m60"
+
+
+@pytest.mark.parametrize("kind, tk", KINDS)
+async def test_many_mails_of_one_second_do_not_stop_the_catch_up(store, kind, tk):
+    box = Mailbox()
+    box.add(0)
+    await kind(store, box).sync("acc")
+    for n in range(1, 21):
+        box.add(n)
+    for n in range(21, 61):
+        box.add(n, at=NOW + timedelta(minutes=30))
+    box.calls.clear()
+    for n in range(2, 12, 2):
+        box.fail_on[("full", n)] = CommandError("rate_limited", "later")
+    for _ in range(8):
+        try:
+            await kind(store, box).sync("acc")
+        except CommandError:
+            pass
+    assert {f"t{n}" for n in range(21)} <= set(threads(store))
+    assert store.settings_get()[f"{tk}.latest.acc"] == "m60"
+
+
+@pytest.mark.parametrize("kind, tk", KINDS)
+async def test_every_interrupted_run_gets_further(store, kind, tk):
+    box = Mailbox()
+    box.add(0)
+    await kind(store, box).sync("acc")
+    last = 0
+    for more in (100, 120, 5, 5, 5, 5, 5, 5, *[0] * 12):  # new mail keeps coming while the gaps are open
+        for last in range(last + 1, last + more + 1):
+            box.add(last)
+        box.fail_on = {("full", sum(k == "full" for k, _ in box.calls) + 5): asyncio.CancelledError()}
+        try:
+            await kind(store, box).sync("acc")
+        except asyncio.CancelledError:
+            pass
+    assert set(threads(store)) == {f"t{n}" for n in range(last + 1)}
+    assert store.settings_get()[f"{tk}.latest.acc"] == f"m{last}"
+    assert not store.settings_get()[f"{tk}.gap.acc"]
+
+
+@pytest.mark.parametrize("write", [
+    lambda at: str(int(at.timestamp())), lambda at: str(int(at.timestamp() * 1000)), lambda at: int(at.timestamp()),
+    lambda at: at.strftime("%a, %d %b %Y %H:%M:%S +0000")])
+async def test_other_ways_to_write_a_time_are_understood(store, write):
+    box = Mailbox()
+    box.add(0, thread="talk")
+    plain = box._gmail
+
+    def rewritten(mails, token):
+        result = plain(mails, token)
+        for shown, mail in zip(result["messages"], mails):
+            shown["messageTimestamp"] = write(mail["at"])
+        return result
+
+    box._gmail = rewritten
+    await Gmail(store, box).sync("acc")
+    for n in range(1, 101):
+        box.add(n, thread="talk" if n == 100 else None)
+    await Gmail(store, box).sync("acc")
+    assert set(threads(store)) == {"talk", *(f"t{n}" for n in range(1, 100))}
+    assert threads(store)["talk"]["subj"] == "m100"
+
+
+async def test_an_unknown_last_mail_counts_as_a_new_start_and_older_mail_stays_reachable(store):
+    box = Mailbox()
+    for n in range(101):
+        box.add(n)
+    store.settings_set({"gmail.latest.acc": "long gone"})
+    await Gmail(store, box).sync("acc")
+    assert len(box.calls) == 3
+    assert store.settings_get()["gmail.backfill.acc"] == "36"
+    box.calls.clear()
+    await Gmail(store, box).sync("acc")
+    assert len(box.calls) == 1
+
+
+async def test_a_mail_moved_out_and_back_is_not_news(store):
+    """Outlook gives a moved mail a new id."""
+    box = Mailbox()
+    box.add(0)
+    await Outlook(store, box).sync("acc")
+    store.apply({"entity": "thread", "op": "update", "id": "outlook:acc:t0", "data": {"unread": False}})
+    box.mails[0]["id"] = "m0-again"
+    await Outlook(store, box).sync("acc")
+    assert threads(store)["t0"]["unread"] is False
+
+
+async def test_the_page_place_and_the_lookups_reach_the_provider():
+    from tandem_brain.connectors.composio import SensesComposioClient
+
+    sent = []
+
+    class Wire:
+        async def call(self, _method, _path, body):
+            sent.append((body["slug"], body["arguments"]))
+            return {}
+
+    client = SensesComposioClient.__new__(SensesComposioClient)
+    client.senses, client.user_id = Wire(), "install"
+    await client.inbox("ca", None, before=NOW)
+    await client.outlook_inbox("ca", None, before=NOW)
+    await client.gmail_thread("ca", "th")
+    await client.outlook_thread("ca", "conv")
+    await client.outlook_message("ca", "mid")
+    await client.outlook_listing("ca", None)
+    assert sent[0] == ("GMAIL_FETCH_EMAILS", {"include_payload": True, "max_results": 12, "query": f"before:{int(NOW.timestamp()) + 1}"})
+    assert sent[1] == ("OUTLOOK_LIST_MESSAGES", {"folder": "inbox", "top": 15, "received_date_time_le": "2026-12-22T12:00:00Z"})
+    assert sent[2] == ("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", {"thread_id": "th"})
+    assert sent[3][0] == "OUTLOOK_LIST_MESSAGES" and sent[3][1]["folder"] == "inbox" and sent[3][1]["conversation_id"] == "conv"
+    assert sent[4] == ("OUTLOOK_GET_MESSAGE", {"message_id": "mid", "select": ["id", "parentFolderId"]})
+    assert "parentFolderId" in sent[5][1]["select"]
+
+
+async def test_slow_polls_do_not_stretch_the_rhythm(store):
+    connect(store, "gmail")
+    connect(store, "gcal")
+    store.settings_set({"mailWatch.gmail.acc": True})
+    clock, seen = [NOW], []
+
+    async def sync(args):
+        clock[0] += timedelta(seconds=9)
+        minute = round((clock[0] - NOW).total_seconds() / 60)
+        if args.get("mirror") or args["toolkit"] == "googlecalendar":
+            seen.append((args["toolkit"], minute))
+        return {"changed": 0, "mirror": {"removed": 0, "read": 0}}
+
+    monitor = MailMonitor(store, sync, clock=lambda: clock[0])
+    for number in range(13):
+        clock[0] = NOW + timedelta(minutes=5 * number, seconds=number % 2)  # the scheduler is not exact either
+        await monitor.poll()
+    assert [m for tk, m in seen if tk == "gmail"] == [0, 30, 60]
+    assert [m for tk, m in seen if tk == "googlecalendar"] == [0, 15, 30, 45, 60]
+
+
+@pytest.mark.parametrize("zone", ["America/New_York", "Asia/Tokyo", "Europe/Berlin"])
+async def test_an_all_day_event_at_the_edge_of_the_window_stays(store, monkeypatch, zone):
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        edge = [{"id": f"d{day}", "subject": "Frei", "isAllDay": True,
+                 "start": {"dateTime": f"{day}T00:00:00.0000000", "timeZone": "UTC"},
+                 "end": {"dateTime": f"{day}T23:59:00.0000000", "timeZone": "UTC"}} for day in ("2026-12-15", "2027-01-19")]
+        cal = Calendar(edge)
+        sync = CalendarConnector(store, cal, "outlookcalendar", now=lambda: NOW)
+        await sync.sync("acc")
+
+        async def filtered(_toolkit, _account, time_min=None, time_max=None, page=None):
+            start = lambda e: e["start"]["dateTime"][:19] + "Z"  # noqa: E731
+            return {"value": [e for e in edge if time_min <= start(e) < time_max]}
+
+        cal.calendar_events = filtered
+        await sync.sync("acc")
+        assert set(events(store)) == {"d2026-12-15", "d2027-01-19"}
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+async def test_the_past_days_of_a_running_event_stay(store, berlin):
+    cal = Calendar([google("trip", "2026-12-15", "2026-12-28")])
+    await CalendarConnector(store, cal, "googlecalendar", now=lambda: NOW).sync("acc")
+    before = set(events(store))
+    await CalendarConnector(store, cal, "googlecalendar", now=lambda: NOW + timedelta(days=3)).sync("acc")
+    assert set(events(store)) == before
+
+
+async def test_an_event_with_an_unreadable_time_is_not_a_deleted_event(store):
+    cal = Calendar([google("a", "2026-12-23T09:00:00Z", "2026-12-23T10:00:00Z")])
+    sync = CalendarConnector(store, cal, "googlecalendar", now=lambda: NOW)
+    await sync.sync("acc")
+    cal.items = [{**cal.items[0], "start": {"dateTime": "soon"}}]
+    await sync.sync("acc")
+    assert set(events(store)) == {"a"}
+
+
+async def test_the_night_the_clock_changes_keeps_the_end_of_an_event(store, berlin):
+    cal = Calendar([google("night", "2027-03-28T01:00:00+01:00", "2027-03-28T05:00:00+02:00")])
+    await CalendarConnector(store, cal, "googlecalendar", now=lambda: NOW).sync("acc")
+    assert when(events(store)["night"]) == slot("2027-03-28", 1.0, 4.0)
