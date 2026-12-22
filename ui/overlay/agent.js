@@ -383,6 +383,7 @@
       return p;
     };
     const ensureShown = () => {
+      if (R.companion?.active) return;
       presence.lastActive = now;
       if (visible()) return;
       fol.keep = false; // a new appearance picks its side afresh
@@ -880,6 +881,7 @@
       // Act out an emote (wave, hype, upset, remind, motivate). Skipped while a tool is on stage.
       act: (name) => { if (tool) return false; ensureShown(); actUntil = now + (k.presence === 'in' ? 4.2 : 3.3); k.startAct(name); return true; },
       show: ({ summoned = false, variant } = {}) => {
+        if (R.companion?.active) return false;
         presence.lastActive = now; presence.summoned = summoned;
         if (visible()) { if (summoned) comeToCursor(); return false; }
         const [x, y] = spot();

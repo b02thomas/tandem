@@ -520,6 +520,7 @@
       active = true;
       root.classList.add('on');
       R.guide?.clear?.();
+      R.tiles?.find((tile) => tile.creature?.agent)?.creature.agent.hide({ instant: true });
     }
     startLoop();
   }

@@ -54,12 +54,19 @@ for (const theme of ['dark', 'light']) {
     const errs = watchErrors(page);
     await bootOverlay(page, { theme });
 
+    const sidekickVisible = () => page.evaluate(() => Jarvis.tiles.find(t => t.creature?.agent).creature.agent.visible);
+    await page.evaluate(() => window.__jarvisHost({ kind: 'summon', show: true }));
+    expect(await sidekickVisible()).toBe(true);
+
     // Start + move step 2/5
     await emitBrain(page, { event: 'screen.step', data: { runId: 'r1', step: 2, total: 5, phase: 'start', action: 'click_text', label: 'Neue E-Mail' } });
     await emitBrain(page, { event: 'screen.step', data: { runId: 'r1', step: 2, total: 5, phase: 'move', action: 'click_text', label: 'Neue E-Mail', bounds: [420, 260, 120, 32] } });
 
     const root = page.locator('#tandem-companion-root');
     await expect(root).toHaveClass(/\bon\b/);
+    expect(await sidekickVisible()).toBe(false);
+    await page.evaluate(() => window.__jarvisHost({ kind: 'live', state: 'listening' }));
+    expect(await sidekickVisible()).toBe(false);
     await expect(root).toHaveAttribute('data-theme', theme);
     await expect(page.locator('.tc-ti')).toHaveText('Klicke „Neue E-Mail“');
     await expect(page.locator('.tc-no')).toHaveText('2/5');
