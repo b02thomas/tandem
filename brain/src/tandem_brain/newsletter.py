@@ -45,6 +45,7 @@ DEFAULT_NEWSLETTER_CONFIG: dict[str, Any] = {
     "time": "08:00",
     "eveningEnabled": True,
     "eveningTime": "20:00",
+    "customEditions": [],
     "days": [1, 1, 1, 1, 1, 1, 0],
     "schedule": "every day 08:00",
     "catchUp": True,
@@ -267,6 +268,32 @@ def _clean_source(s: dict[str, Any], valid_sections: set[str], default_section: 
     return out
 
 
+def _normalize_custom_editions(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()[:48]
+        if not name:
+            continue
+        eid = str(item.get("id") or f"custom-{i + 1}").strip()[:40]
+        if not eid or eid in seen:
+            eid = f"custom-{len(out) + 1}"
+        seen.add(eid)
+        out.append({
+            "id": eid,
+            "name": name,
+            "time": _normalize_time(item.get("time"), "12:30"),
+            "enabled": bool(item.get("enabled", True)),
+        })
+        if len(out) >= 8:
+            break
+    return out
+
+
 def get_config(store: Store) -> dict[str, Any]:
     raw = store.settings_get().get(SETTINGS_KEY)
     cfg = dict(DEFAULT_NEWSLETTER_CONFIG)
@@ -274,6 +301,7 @@ def get_config(store: Store) -> dict[str, Any]:
     cfg["sources"] = [dict(s) for s in DEFAULT_NEWSLETTER_CONFIG["sources"]]
     cfg["watchlist"] = list(DEFAULT_NEWSLETTER_CONFIG["watchlist"])
     cfg["days"] = list(DEFAULT_NEWSLETTER_CONFIG["days"])
+    cfg["customEditions"] = []
     if isinstance(raw, dict):
         for k in ("title", "schedule", "catchUp", "project", "style", "morningEnabled", "eveningEnabled"):
             if k in raw and raw[k] is not None:
@@ -284,6 +312,8 @@ def get_config(store: Store) -> dict[str, Any]:
             cfg["time"] = _normalize_time(raw["schedule"], cfg["time"])
         if "eveningTime" in raw and raw["eveningTime"] is not None:
             cfg["eveningTime"] = _normalize_time(raw["eveningTime"], cfg["eveningTime"])
+        if "customEditions" in raw:
+            cfg["customEditions"] = _normalize_custom_editions(raw.get("customEditions"))
         if "days" in raw:
             cfg["days"] = _normalize_days(raw.get("days"))
         if "sections" in raw:
@@ -315,6 +345,8 @@ def save_config(store: Store, patch: dict[str, Any]) -> dict[str, Any]:
         cfg["time"] = _normalize_time(patch["schedule"], cfg["time"])
     if "eveningTime" in patch and patch["eveningTime"] is not None:
         cfg["eveningTime"] = _normalize_time(patch["eveningTime"], cfg["eveningTime"])
+    if "customEditions" in patch:
+        cfg["customEditions"] = _normalize_custom_editions(patch.get("customEditions"))
     if "days" in patch:
         cfg["days"] = _normalize_days(patch.get("days"))
     if isinstance(patch.get("sections"), list):
