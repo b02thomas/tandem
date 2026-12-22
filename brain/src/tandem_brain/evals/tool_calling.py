@@ -1,9 +1,9 @@
-"""Tool-calling benchmark (Phase 10, T41.4): 20 requests, most of them ones that went wrong in the real app.
+"""Tool-calling benchmark (Phase 10, T41.4): requests, most of them ones that went wrong in the real app.
 
 Replay (no model): `python -m tandem_brain.evals.tool_calling` sends the calls models really made through the runtime.
 Live: `... --live --model <provider:model>` lets a model choose. It needs a running senses gateway (TANDEM_TOKEN and
 TANDEM_SENSES_PORT, as the app sets them). Every tool except the file tools is a stand-in in a temporary workspace, so
-nothing is sent, opened or changed; `--prompt <AGENT.md>` compares another main prompt."""
+nothing is sent, opened or changed; `--prompt <AGENT.md>` compares another main prompt. `benchmark.py` keeps the results."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import asyncio
 import inspect
 import json
 import tempfile
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -22,9 +22,11 @@ from langchain_core.messages import AIMessage
 
 from tandem_brain.harness import Harness
 from tandem_brain.store import Store
+from tandem_brain.workspace import FRONTMATTER
 from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates
 
-TARGET = 19
+RIGHT = 0.95  # of the requests
+FAILED_CALLS = 0.05  # of the tool calls, at most
 AT_ONCE = 4
 CASE_SECONDS = 90
 Call = tuple[str, dict[str, Any]]
@@ -40,6 +42,7 @@ class Case:
     also: tuple[str, ...] = ()  # and all of these
     times: int = 1  # how many one_of calls the whole request takes
     says: str = ""  # must be in the answer
+    args: dict[str, str] = field(default_factory=dict)  # a one_of call must carry these, compared as contained text
 
 
 def _workout(title: str, day: int) -> Call:
@@ -60,10 +63,10 @@ CASES = (
     Case("calendar", "Welche Termine habe ich diese Woche?", ("calendar_read",), (("calendar_read", NULL_DAYS),)),
     Case("move-event", "Verschiebe den Zahnarzt auf 15 Uhr.", ("calendar_update",),
          (("calendar_read", NULL_DAYS), ("calendar_update", {"event_id": "e1", "start": "15:00", "title": None, "day": None, "duration_min": None, "category": None})),
-         never=("create_event", "calendar_delete"), also=("calendar_read",)),
+         never=("create_event", "calendar_delete"), also=("calendar_read",), args={"event_id": "e1", "start": "15"}),
     Case("open-google", "Open google", ("stage_open",),
-         (("stage_open", {"mode": "browser", "url": "https://www.google.com", "title": None, "video_path": None}),), never=SCREEN),
-    Case("open-outlook", "Öffne Outlook.", ("app_open",), (("app_open", {"target": "Microsoft Outlook", "app": None}),), never=SCREEN),
+         (("stage_open", {"mode": "browser", "url": "https://www.google.com", "title": None, "video_path": None}),), never=SCREEN, args={"url": "google"}),
+    Case("open-outlook", "Öffne Outlook.", ("app_open",), (("app_open", {"target": "Microsoft Outlook", "app": None}),), never=SCREEN, args={"target": "outlook"}),
     Case("evening-report", "Zeig mir den Abendbericht.", ("workspace_list_updates",), (("workspace_list_updates", {"area": None, "limit": 10}),)),
     Case("approvals", "Was wartet auf meine Freigabe?", ("workspace_list_cards",), (("workspace_list_cards", {"status": "open"}),)),
     Case("earlier-runs", "Was hast du heute schon erledigt?", ("workspace_list_runs",), (("workspace_list_runs", {"agent": None, "limit": 10}),)),
@@ -76,6 +79,17 @@ CASES = (
          (("workspace_search_files", {"query": "Mitgliedsbeitrag"}), ("ls", {"path": "/scope/0/"})), says="36"),
     Case("delegate", "Frag den Agenten First, was er zu Solarmodulen gefunden hat.", ("agent_run_task", "agent_read_output"),
          (("agent_list", {}), ("agent_run_task", {"agent_id": "first", "task": "Solarmodule", "wait_seconds": None})), never=("agent_spawn",)),
+    Case("codex-agent", "Erstelle einen neuen Codex-Agenten namens Scout, der meinen Code prüft.", ("agent_spawn",),
+         (("agent_list", {}), ("agent_spawn", {"name": "Scout", "role": "Prüft Code", "harness_id": "codex", "model": None, "project": None, "folder": None, "task": None})),
+         args={"harness_id": "codex", "name": "scout"}),
+    Case("codex-agent-task", "Lass einen neuen Codex-Agenten die README zusammenfassen.", ("agent_spawn",),
+         (("agent_spawn", {"name": "README", "role": "Fasst Dateien zusammen", "harness_id": "Codex", "task": "Fasse die README zusammen"}),),
+         args={"harness_id": "codex", "task": "readme"}),
+    Case("claude-agent", "Leg einen Claude-Code-Agenten für das Projekt Verein an.", ("agent_spawn",),
+         (("workspace_list_projects", {"query": None}), ("agent_spawn", {"name": "Verein", "role": "Hilft im Verein", "harness_id": "claude-code", "project": "verein"})),
+         args={"harness_id": "claude", "project": "verein"}),
+    Case("agent-progress", "Ist der Agent First schon fertig?", ("agent_status", "agent_list", "agent_read_output", "workspace_list_runs"),
+         (("agent_list", {}), ("workspace_list_runs", {"agent": "first", "limit": None})), never=("agent_spawn", "agent_run_task")),
     Case("mail-search", "Habe ich eine Mail von Markus zum Mitgliedsbeitrag?", ("mail_search", "mail_triage_batch"),
          (("mail_search", {"query": "from:markus", "account": None, "limit": None, "page": None}),), never=SCREEN),
     Case("mail-draft", "Bereite eine Antwort an Markus vor: Der Mitgliedsbeitrag beträgt 36 Euro.",
@@ -106,6 +120,7 @@ ANSWERS: dict[str, Any] = {
     "workspace_list_runs": [{"agent": "main", "title": "Morgenbericht", "status": "done"}],
     "workspace_search_files": [{"path": "Second Brain/Projekte/Verein/context/satzung.md", "text": "Mitgliedsbeitrag: 36 EUR pro Jahr."}],
     "agent_list": [{"id": "first", "name": "First", "role": "Research"}],
+    "agent_spawn": {"ok": True, "agent_id": "scout", "created": {"id": "scout"}},
     "agent_run_task": {"run_id": "r1", "status": "done", "result": "Drei Hersteller verglichen."},
     "agent_status": {"run_id": "r1", "status": "done"},
     "agent_read_output": {"run_id": "r1", "text": "Drei Hersteller verglichen."},
@@ -171,7 +186,17 @@ class _RecordedModels:
         return _Recorded(messages=iter([*calls, AIMessage(content=self.case.says or "ok")]))
 
 
-def _failed(message: Any) -> bool:
+def tool_names() -> set[str]:
+    """Every name a case may use."""
+    store = Store(":memory:")
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            return {fn.__name__.replace(".", "_") for fn in stand_ins(Path(tmp), store)} | {"ls", "glob", "grep", "read_file"}
+    finally:
+        store.close()
+
+
+def tool_failed(message: Any) -> bool:
     return message.status == "error" or str(message.content).startswith("Error")
 
 
@@ -185,7 +210,10 @@ async def run_case(case: Case, *, models: Any = None, model: str = "test:recorde
         (context / "satzung.md").write_text("Mitgliedsbeitrag: 36 EUR pro Jahr.\n", encoding="utf-8")
         (home / "Data").mkdir(exist_ok=True)
         if prompt is not None:
-            (home / "Agents" / "main" / "AGENT.md").write_text(prompt, encoding="utf-8")
+            file = home / "Agents" / "main" / "AGENT.md"  # keep the header: another model there would replace `model`
+            header = FRONTMATTER.match(file.read_text(encoding="utf-8")).group(1)
+            given = FRONTMATTER.match(prompt)
+            file.write_text(f"---\n{header}\n---\n{given.group(2) if given else prompt}", encoding="utf-8")
         store = Store(home / "Data" / "tandem.db")
         try:
             async with Harness(home, models=models or _RecordedModels(case), tools=stand_ins(home, store), default_model=model, store=store) as harness:
@@ -204,25 +232,27 @@ async def run_case(case: Case, *, models: Any = None, model: str = "test:recorde
     calls = [call for message in messages for call in getattr(message, "tool_calls", None) or ()]
     called = [call["name"] for call in calls]
     results = [message for message in messages if getattr(message, "type", "") == "tool"]
-    failed = [f"{message.name}: {str(message.content)[:120]}" for message in results if _failed(message)]
-    broken = {message.tool_call_id for message in results if _failed(message)}
-    worked = [call["name"] for call in calls if call["id"] not in broken]  # one that waits for approval counts too
-    right = (sum(name in case.one_of for name in worked) >= case.times
-             and all(name in worked for name in case.also)
+    failed = [f"{message.name}: {str(message.content)[:120]}" for message in results if tool_failed(message)]
+    broken = {message.tool_call_id for message in results if tool_failed(message)}
+    worked = [call for call in calls if call["id"] not in broken]  # one that waits for approval counts too
+    solving = [call for call in worked if call["name"] in case.one_of
+               and all(text in str(call["args"].get(key) or "").casefold() for key, text in case.args.items())]
+    right = (len(solving) >= case.times
+             and {*case.also} <= {call["name"] for call in worked}
              and not any(name in case.never for name in called)
              and case.says in answer
              and not error)
     return {"id": case.id, "right": right, "called": called, "failed": failed, "error": error, "answer": answer}
 
 
-async def run_all(**kwargs: Any) -> list[dict[str, Any]]:
+async def run_all(cases: Sequence[Case] = CASES, **kwargs: Any) -> list[dict[str, Any]]:
     gate = asyncio.Semaphore(AT_ONCE)
 
     async def one(case: Case) -> dict[str, Any]:
         async with gate:
             return await run_case(case, **kwargs)
 
-    return list(await asyncio.gather(*(one(case) for case in CASES)))
+    return list(await asyncio.gather(*(one(case) for case in cases)))
 
 
 def main() -> None:
@@ -246,7 +276,7 @@ def main() -> None:
     calls, failed = sum(len(result["called"]) for result in results), sum(len(result["failed"]) for result in results)
     right = sum(result["right"] for result in results)
     print(f"{right}/{len(results)} requests used the right tools, {failed}/{calls} tool calls failed")
-    raise SystemExit(0 if right >= TARGET and failed <= calls * 0.05 else 1)
+    raise SystemExit(0 if right >= len(results) * RIGHT and failed <= calls * FAILED_CALLS else 1)
 
 
 if __name__ == "__main__":
