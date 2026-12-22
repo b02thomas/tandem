@@ -148,6 +148,13 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
 
         if not card.get("run") and card.get("tool") == "screen.act":  # no run waits for it: the brain carries it out itself
             return asyncio.to_thread(_SCREEN_ENGINE.run_card, card)
+        if not card.get("run") and card.get("tool") == "browser.click":
+            if _SCREEN_ENGINE.gate.aborted:
+                raise RuntimeError("Aborted by Esc×2 emergency stop.")
+            fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
+            payload = {"ok": True, "action": "click", "text": str(fields.get("text") or ""), "selector": str(fields.get("selector") or "")}
+            hub.publish("browser.dom", payload)
+            return {"status": "done", **payload}
         if (card.get("fields") or {}).get("mcp_approval") and cli_approvals.resolve(card, approved=True):
             return {"status": "approved_cli_tool"}
         return resume_from_card(harness_runner, card)

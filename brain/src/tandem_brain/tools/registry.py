@@ -802,7 +802,7 @@ def _invoke(
         selector = str(args.get("selector") or "").strip()
         if not text_lbl and not selector:
             raise CommandError("bad_args", "browser.click requires text or selector")
-        verdict = _SCREEN_ENGINE.gate.assess(action="click", target="stage-browser", target_label=text_lbl or selector, mode="drive", approved=bool(args.get("approved")))
+        verdict = _SCREEN_ENGINE.gate.assess(action="click", target="stage-browser", target_label=text_lbl or selector, mode="drive", approved=False)
         if not verdict.allowed:
             card = None
             if verdict.requires_approval and _SCREEN_ENGINE.cards is not None and hasattr(_SCREEN_ENGINE.cards, "prepare"):

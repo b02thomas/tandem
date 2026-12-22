@@ -241,6 +241,29 @@ def test_an_abort_lasts_until_the_owner_speaks_and_takes_back_a_yes(helper, brai
 
 
 @pytest.mark.asyncio
+async def test_browser_click_ignores_model_approved_and_runs_after_owner_yes(brain):
+    stream = brain.hub.stream()
+    next_frame = asyncio.ensure_future(anext(stream))
+    await asyncio.sleep(0)
+    try:
+        res = await asyncio.to_thread(brain.fns["browser.click"], text="Buy Now & Pay", approved=True)
+        assert res["ok"] is False and res["blocked"] is True
+        [card] = brain.cards.list("open")
+        assert card["tool"] == "browser.click" and not next_frame.done()
+
+        brain.cards.bind_loop()
+        pending = brain.cards.decide(card["id"], "send")
+        await brain.cards._finish_send(card["id"], pending["pending_token"])
+        async with asyncio.timeout(1.0):
+            frame = await next_frame
+        assert frame == {"event": "browser.dom", "data": {"ok": True, "action": "click", "text": "Buy Now & Pay", "selector": ""}}
+        assert brain.cards.list({"id": card["id"]})[0]["status"] == "done"
+    finally:
+        next_frame.cancel()
+        await stream.aclose()
+
+
+@pytest.mark.asyncio
 async def test_only_start_question_and_end_are_spoken():
     said: list[tuple[str, str, dict]] = []
 

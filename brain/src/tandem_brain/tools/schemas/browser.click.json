@@ -6,7 +6,7 @@
     "properties": {
       "text": { "type": "string", "description": "Visible button or link text to click." },
       "selector": { "type": "string", "description": "Optional CSS selector if clicking by selector." },
-      "approved": { "type": "boolean", "description": "True only after Approval-Card confirmation for risky clicks." }
+      "approved": { "type": "boolean", "description": "Ignored. Only the user's own click on the Approval-Card approves a risky click; it then runs by itself." }
     },
     "required": [],
     "additionalProperties": false
