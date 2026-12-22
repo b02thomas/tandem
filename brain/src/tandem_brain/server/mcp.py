@@ -39,7 +39,7 @@ class CliApprovalHub:
             "kind": "action",
             "app": "tandem",
             "title": f"Approve {tool}",
-            "goal": f"CLI agent {agent_id or 'cli'} wants to run {tool}",
+            "goal": f"Agent {agent_id or 'cli'} wants to run {tool}",
             "why": f"Approval required before {tool} runs.",
             "cta": "Approve",
             **{k: v for k, v in extra.items() if k != "fields"},

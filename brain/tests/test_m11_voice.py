@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
+import pytest
 from starlette.testclient import TestClient
 
 from tandem_brain.cards import Cards, create_tool as cards_tool
 from tandem_brain.chat import Chat
 from tandem_brain.config import Config
+from tandem_brain.errors import CommandError
 from tandem_brain.events import Hub
 from tandem_brain.harness import Harness
 from tandem_brain.memory import Memory, create_tools as memory_tools
@@ -211,3 +214,141 @@ def test_overlay_chat_send_via_bridge_shares_main_history(tmp_path: Path):
             assert any(m["who"] == "main" and m["text"] == "Morgen 18:30 ist frei." for m in msgs)
     finally:
         store.close()
+
+
+class _Gate:
+    """Stands in for the Approval-Card hub: records what was asked, answers when the test says so."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, dict[str, Any]]] = []
+        self.answer: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+
+    async def request(self, _run_id: str, _agent_id: str, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+        self.asked.append((tool, args))
+        return await self.answer
+
+
+def _live_bridge(tmp_path: Path, gate: Any = None, tools: tuple[Any, ...] = ()):
+    home = tmp_path / "Tandem"
+    copy_missing_templates(TEMPLATE_ROOT, home)
+    (home / "Data").mkdir(parents=True, exist_ok=True)
+    store = Store(home / "Data" / "tandem.db")
+    registry = create_registry(store)
+    published: list[tuple[str, dict[str, Any]]] = []
+    voice = VoiceBridge(
+        home, store=store, chat=None, harness=None, tool_schemas=registry.listing(),
+        tool_functions=(*registry.functions, *tools), publish_event=lambda event, data: published.append((event, data)),
+        approval_gate=gate.request if gate else None,
+    )
+    return voice, store, published
+
+
+async def _others_done() -> None:
+    await asyncio.wait_for(asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()})), 2)
+
+
+EVENT = {"title": "Zahnarzt", "day": 2, "start": "10:00", "duration_min": 60, "category": "personal"}
+
+
+def test_live_call_waits_for_the_owner_before_a_tool_on_the_approval_list_runs(tmp_path: Path):
+    async def scenario() -> None:
+        gate = _Gate()
+        voice, store, published = _live_bridge(tmp_path, gate)
+        before = len(store.read({"entity": "event"}))
+        try:
+            reply = await asyncio.wait_for(voice.execute_tool("create_event", EVENT), 2)  # the call goes on meanwhile
+            assert reply["waitingApproval"] is True
+            assert gate.asked == [("create_event", EVENT)]
+            assert len(store.read({"entity": "event"})) == before
+
+            gate.answer.set_result({"approved": True})
+            await _others_done()
+            assert len(store.read({"entity": "event"})) == before + 1
+            assert any(event == "notify" and data["kind"] == "ok" for event, data in published)
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_live_call_does_nothing_when_the_owner_says_no(tmp_path: Path):
+    async def scenario() -> None:
+        gate = _Gate()
+        voice, store, _published = _live_bridge(tmp_path, gate)
+        before = len(store.read({"entity": "event"}))
+        try:
+            await voice.execute_tool("create_event", EVENT)
+            gate.answer.set_result({"approved": False})
+            await _others_done()
+            assert len(store.read({"entity": "event"})) == before
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_live_call_refuses_an_approval_tool_when_nobody_can_be_asked(tmp_path: Path):
+    async def scenario() -> None:
+        voice, store, _published = _live_bridge(tmp_path)
+        before = len(store.read({"entity": "event"}))
+        try:
+            with pytest.raises(CommandError) as refused:
+                await voice.execute_tool("create_event", EVENT)
+            assert refused.value.code == "approval_required"
+            assert len(store.read({"entity": "event"})) == before
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_live_call_cannot_run_a_tool_it_was_never_offered(tmp_path: Path):
+    ran: list[bool] = []
+
+    def shell_run() -> str:
+        ran.append(True)
+        return "done"
+
+    async def scenario() -> None:
+        voice, store, _published = _live_bridge(tmp_path, tools=(shell_run,))
+        try:
+            with pytest.raises(CommandError) as refused:
+                await voice.execute_tool("shell_run")
+            assert refused.value.code == "unknown_tool"
+            assert ran == []
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_live_call_never_asks_about_a_call_that_cannot_run(tmp_path: Path):
+    async def scenario() -> None:
+        gate = _Gate()
+        voice, store, _published = _live_bridge(tmp_path, gate)
+        try:
+            with pytest.raises(CommandError) as refused:
+                await voice.execute_tool("create_event", {"title": "Zahnarzt"})
+            assert refused.value.code == "bad_args"
+            assert gate.asked == []
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_live_call_reports_an_approved_tool_that_did_nothing_as_not_done(tmp_path: Path):
+    async def scenario() -> None:
+        gate = _Gate()
+        voice, store, published = _live_bridge(tmp_path, gate)
+        try:
+            await voice.execute_tool("connect_app", {"app_id": "slack"})
+            gate.answer.set_result({"approved": True})
+            await _others_done()
+            [notice] = [data for event, data in published if event == "notify"]
+            assert notice["kind"] == "warn"
+            assert "not connected" in notice["body"]
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
