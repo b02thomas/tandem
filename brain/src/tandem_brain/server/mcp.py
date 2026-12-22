@@ -14,6 +14,7 @@ from typing import Any
 from tandem_brain import __version__
 from tandem_brain.harness.context import CURRENT_RUN
 from tandem_brain.server.run_tokens import CURRENT_TOKEN, RunTokens
+from tandem_brain.tools.agents_tools import SPAWN_APPROVED, SPAWN_TOOL_NAMES, as_bool, spawn_needs_approval
 from tandem_brain.tools.arguments import required_fields, without_nulls
 
 INVALID_PARAMS = -32602
@@ -94,6 +95,7 @@ def create_mcp(
         allowed = run_tokens.tools_for(token)
         if allowed is None:
             raise MCPError(INVALID_PARAMS, "This run's token is not valid")
+        spawn_approved = None
         if ctx.method == "tools/call":
             params = ctx.params or {}
             name = params.get("name")
@@ -101,22 +103,41 @@ def create_mcp(
                 raise MCPError(INVALID_PARAMS, f"The tool {name} is not allowed in this run")
             if params.get("arguments"):
                 params["arguments"] = without_nulls(params["arguments"], required.get(name, frozenset()))
-            if approval_gate is not None and name in run_tokens.approvals_for(token):
-                meta = run_tokens.meta_for(token)
+            args = dict(params.get("arguments") or {})
+            meta = run_tokens.meta_for(token)
+            if name in SPAWN_TOOL_NAMES and spawn_needs_approval(args):
+                agent_id = meta.get("agent_id", "")
+                if agent_id != "main":
+                    token_scope = run_tokens.scope_for(token)
+                    if as_bool(args.get("network")) and not getattr(token_scope, "network", False):
+                        raise MCPError(INVALID_PARAMS, "scope_denied: Cannot create an agent with network access because this agent does not have network access")
+                    if as_bool(args.get("terminal")) and not getattr(token_scope, "terminal", False):
+                        raise MCPError(INVALID_PARAMS, "scope_denied: Cannot create an agent with terminal access because this agent does not have terminal access")
+                if approval_gate is None:
+                    raise MCPError(INVALID_PARAMS, "approval_required: Creating an agent with network or terminal access requires owner approval")
+                verdict = await approval_gate(meta.get("run_id", ""), agent_id, str(name), args)
+                if not verdict.get("approved"):
+                    raise MCPError(INVALID_PARAMS, verdict.get("reason") or "The owner dismissed the Approval-Card. Nothing was done.")
+                spawn_approved = SPAWN_APPROVED.set(True)
+            elif approval_gate is not None and name in run_tokens.approvals_for(token):
                 verdict = await approval_gate(
                     meta.get("run_id", ""),
                     meta.get("agent_id", ""),
                     str(name),
-                    dict(params.get("arguments") or {}),
+                    args,
                 )
                 if not verdict.get("approved"):
                     raise MCPError(INVALID_PARAMS, verdict.get("reason") or "The owner dismissed the Approval-Card. Nothing was done.")
+                if name in SPAWN_TOOL_NAMES:
+                    spawn_approved = SPAWN_APPROVED.set(True)
         current = CURRENT_TOKEN.set(token)
         run_id = run_tokens.meta_for(token).get("run_id")
         current_run = CURRENT_RUN.set(run_id) if run_id else None
         try:
             result = await call_next(ctx)
         finally:
+            if spawn_approved is not None:
+                SPAWN_APPROVED.reset(spawn_approved)
             CURRENT_TOKEN.reset(current)
             if current_run is not None:
                 CURRENT_RUN.reset(current_run)

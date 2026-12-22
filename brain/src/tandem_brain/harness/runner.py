@@ -29,10 +29,11 @@ def _now() -> datetime:
 
 
 class Run:
-    def __init__(self, manager: Harness, run_id: str, folder: Path, agent: dict[str, Any], task: str, adapter: Any, *, state: str = "running", ask: dict[str, Any] | None = None, max_steps: int = 30):
+    def __init__(self, manager: Harness, run_id: str, folder: Path, agent: dict[str, Any], task: str, adapter: Any, *, state: str = "running", ask: dict[str, Any] | None = None, max_steps: int = 30, scope: Any = None):
         self.manager, self.id, self.folder = manager, run_id, folder
         self.agent, self.task, self.adapter = agent, task, adapter
         self.state, self.ask = state, ask
+        self.scope = scope if scope is not None else getattr(adapter, "scope", None)
         self.max_steps = max(1, int(max_steps or 30))
         self.steps_count = 0
         self.last_result: dict[str, Any] | None = None
@@ -387,6 +388,11 @@ class Harness:
             if cli:
                 options.update(harness=harness, tool_names=tool_names, mcp_url=self.mcp_url, run_token=run_token, probe=agent.get("_cli_probe") or self.probes.get(agent.get("harness")))
             adapter = factory(**options)
+            if getattr(adapter, "scope", None) is None:
+                try:
+                    adapter.scope = scoped
+                except (AttributeError, TypeError):
+                    pass
         except Exception:
             self._revoke_token(run_id)
             raise

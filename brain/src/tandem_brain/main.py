@@ -43,6 +43,7 @@ from tandem_brain.store import Store
 from tandem_brain.store.commands import store_commands
 from tandem_brain.suggestions import Suggestions
 from tandem_brain.tasks import Tasks
+from tandem_brain.tools.agents_tools import describe_spawn_ask
 from tandem_brain.tools.mail import WRITE_TOOLS as MAIL_WRITE_TOOLS, create_tools as mail_tools, describe_ask
 from tandem_brain.briefing import BriefingService
 from tandem_brain.newsletter import NewsletterService, build_podcast_script
@@ -159,7 +160,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         reject_run=reject_card,
         on_notify=hub.publish,
     )
-    cli_approvals = CliApprovalHub(cards, lambda tool, args: describe_ask(store, tool, args))
+    cli_approvals = CliApprovalHub(cards, lambda tool, args: describe_ask(store, tool, args) or describe_spawn_ask(tool, args))
     cli_approvals_box.append(cli_approvals)
     from tandem_brain.tools.registry import _SCREEN_ENGINE
     _SCREEN_ENGINE.cards = cards
@@ -305,6 +306,8 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
             harness=harness_runner,
             chat=chat,
             agent_cmds_getter=lambda: agent_cmds_box,
+            run_tokens=run_tokens,
+            cards=cards,
         ),
     )
     git_read_tools, terminal_shell_tools = shell_tools(config.home, run_tokens, harness=harness_runner)
@@ -318,7 +321,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     )
     harness_runner.tools = functions
     harness_runner._agent_cmds_box = agent_cmds_box
-    ask_card = ask_to_card(cards, lambda tool, args: describe_ask(store, tool, args))
+    ask_card = ask_to_card(cards, lambda tool, args: describe_ask(store, tool, args) or describe_spawn_ask(tool, args))
 
     def on_run_event(event: dict[str, Any]) -> None:
         chat.on_run_event(event)

@@ -103,7 +103,7 @@ async def run(
                 raise CliError("Harness MCP needs a run token and brain URL")
             if harness.get("mcp_format") == "codex":
                 env["CODEX_MCP_TOKEN"] = run_token
-                config = f'mcp_servers.tandem={{url={json.dumps(mcp_url)},bearer_token_env_var="CODEX_MCP_TOKEN",required=true,default_tools_approval_mode="approve",startup_timeout_sec=30}}'
+                config = f'mcp_servers.tandem={{url={json.dumps(mcp_url)},bearer_token_env_var="CODEX_MCP_TOKEN",required=true,default_tools_approval_mode="approve",startup_timeout_sec=30,tool_timeout_sec=660}}'
                 insert_at = args.index("-") if "-" in args else len(args)
                 args[insert_at:insert_at] = ["-c", config]
             else:

@@ -14,6 +14,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.errors import GraphBubbleUp
 
 from tandem_brain.errors import CommandError
+from tandem_brain.tools.agents_tools import SPAWN_APPROVED, SPAWN_TOOL_NAMES, can_request_spawn, spawn_needs_approval
 from tandem_brain.tools.arguments import without_nulls
 from tandem_brain.tools.mail import PROVIDERS, WRITE_TOOLS
 
@@ -65,18 +66,38 @@ def _verdict(call: Mapping[str, Any], same: Sequence[ToolMessage]) -> str | None
 
 
 class ToolGuard(AgentMiddleware):
-    def __init__(self, approved: Sequence[str] = ()):
+    def __init__(
+        self,
+        approved: Sequence[str] = (),
+        *,
+        scope: Any = None,
+        confined: bool = False,
+    ):
         super().__init__()
         self._approved = frozenset(approved)  # the user decides about each of these calls, also about a repeated one
+        self._scope = scope
+        self._confined = confined
 
     async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
         call = request.tool_call
-        if call["name"] not in self._approved and (reason := _repeat(call, request.state.get("messages", ()))):
-            return ToolMessage(content=reason, name=call["name"], tool_call_id=call["id"], status="error")
+        name = call["name"]
+        args = call.get("args") or {}
+        spawn_gated = name in SPAWN_TOOL_NAMES and (
+            name in self._approved or can_request_spawn(args, scope=self._scope, confined=self._confined)
+        )
+        if name not in self._approved and not spawn_gated and (reason := _repeat(call, request.state.get("messages", ()))):
+            return ToolMessage(content=reason, name=name, tool_call_id=call["id"], status="error")
         if request.tool is not None:
             required = request.tool.get_input_schema().model_json_schema().get("required", ())
-            request = request.override(tool_call={**call, "args": without_nulls(call.get("args") or {}, required)})
-        return await handler(request)
+            request = request.override(tool_call={**call, "args": without_nulls(args, required)})
+        # HumanInTheLoopMiddleware runs strictly outside ToolGuard, so reaching here on a gated spawn call means
+        # the owner explicitly approved it. Mark this single invocation approved for agent.spawn's own check.
+        grant_token = SPAWN_APPROVED.set(True) if (spawn_gated and spawn_needs_approval(args)) else None
+        try:
+            return await handler(request)
+        finally:
+            if grant_token is not None:
+                SPAWN_APPROVED.reset(grant_token)
 
 
 def _explain(error: Exception, request: Any) -> str | None:
@@ -91,12 +112,19 @@ def _explain(error: Exception, request: Any) -> str | None:
     return "Error: the tool stopped unexpectedly. It may have already done part of the work: check the current state before trying again."
 
 
-def tool_middleware(approved: Sequence[str]) -> list[AgentMiddleware]:
+def tool_middleware(approved: Sequence[str], *, scope: Any = None, confined: bool = False) -> list[AgentMiddleware]:
     """A fresh list per agent, outermost first."""
-    approvals = [HumanInTheLoopMiddleware(interrupt_on=dict.fromkeys(approved, True), interrupt_mode="per_call")] if approved else []
+    interrupt_on: dict[str, Any] = dict.fromkeys(approved, True)
+    # T42.5: spawning an agent with network or terminal always needs owner approval (unless refused for escalation).
+    spawn_config = {
+        "allowed_decisions": ["approve", "reject"],
+        "when": lambda req: can_request_spawn(req.tool_call.get("args"), scope=scope, confined=confined),
+    }
+    for spawn_name in SPAWN_TOOL_NAMES:
+        interrupt_on.setdefault(spawn_name, spawn_config)
     return [
-        *approvals,
-        ToolGuard(approved),
+        HumanInTheLoopMiddleware(interrupt_on=interrupt_on, interrupt_mode="per_call"),
+        ToolGuard(approved, scope=scope, confined=confined),
         ToolErrorMiddleware(_explain),
         ToolRetryMiddleware(tools=sorted(RETRY_READS), max_retries=2, retry_on=TRANSIENT, on_failure="error", initial_delay=RETRY_DELAY),
     ]

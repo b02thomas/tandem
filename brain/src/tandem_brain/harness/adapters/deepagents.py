@@ -75,6 +75,7 @@ class DeepAgentsAdapter:
         self.checkpoint_thread_id = checkpoint_thread_id or run_id
         self.config = {"configurable": {"thread_id": self.checkpoint_thread_id}}
         self.agent = agent
+        self.scope = scope
         self.run_dir = Path(run_dir)
         self.tools, aliases = _provider_tools(tools)
         self._aliases = dict(aliases)
@@ -82,14 +83,15 @@ class DeepAgentsAdapter:
         self.backend, permissions = _backend(self.run_dir, scope)
         self.permissions = tuple(permissions)
         approved = [aliases.get(name, name) for name in approved_tools]
+        confined = agent.get("id") != "main" or agent.get("sandboxed") is True
         self.graph = create_deep_agent(
             model=model,
             tools=self.tools,
             system_prompt=_prompt(agent, scope),
-            middleware=tool_middleware(approved),
+            middleware=tool_middleware(approved, scope=scope, confined=confined),
             # Deep Agents adds this helper by itself, with every tool but none of the middleware above. Naming it here
             # is the only way its calls need the same approvals.
-            subagents=[{**GENERAL_PURPOSE_SUBAGENT, "middleware": tool_middleware(approved)}],
+            subagents=[{**GENERAL_PURPOSE_SUBAGENT, "middleware": tool_middleware(approved, scope=scope, confined=confined)}],
             backend=self.backend,
             permissions=permissions,
             checkpointer=checkpointer,

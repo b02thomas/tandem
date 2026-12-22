@@ -15,15 +15,241 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Annotated, Any
 
 from pydantic import Field
 
 from tandem_brain.errors import CommandError
+from tandem_brain.folders import RESEARCH, below, pick
 from tandem_brain.harness.context import CURRENT_RUN
+from tandem_brain.server.run_tokens import CURRENT_TOKEN
+from tandem_brain.workspace import _git_repo_root, _validate_external_folder
 from tandem_brain.workspace import load as load_workspace
+from tandem_brain.workspace import scope as workspace_scope
+
+SPAWN_TOOL_NAMES = frozenset({"agent.spawn", "agent_spawn"})
+# Set strictly for a single approved agent.spawn call by ToolGuard (after HITL approval) or MCP (after approval_gate).
+SPAWN_APPROVED: ContextVar[bool] = ContextVar("tandem_spawn_approved", default=False)
+
+
+def as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
+
+
+def spawn_needs_approval(args: Mapping[str, Any] | None) -> bool:
+    """Creating an agent with network or terminal access always needs the owner's approval (T42.5)."""
+    if not isinstance(args, Mapping):
+        return False
+    return as_bool(args.get("network")) or as_bool(args.get("terminal"))
+
+
+def can_request_spawn(args: Mapping[str, Any] | None, *, scope: Any = None, confined: bool = False) -> bool:
+    """Whether an elevated agent.spawn call may ask the owner for approval instead of being refused outright.
+
+    A confined agent without network/terminal must be refused with scope_denied rather than nagging the owner
+    with an Approval-Card it can never satisfy.
+    """
+    if not spawn_needs_approval(args):
+        return False
+    if not confined:
+        return True
+    if scope is None:
+        return False
+    if as_bool((args or {}).get("network")) and not getattr(scope, "network", False):
+        return False
+    if as_bool((args or {}).get("terminal")) and not getattr(scope, "terminal", False):
+        return False
+    return True
+
+
+def describe_spawn_ask(tool: str, args: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Card copy when agent.spawn asks the owner for internet or terminal access."""
+    if tool not in SPAWN_TOOL_NAMES:
+        return None
+    name = str(args.get("name") or "New agent").strip() or "New agent"
+    rights = []
+    if as_bool(args.get("network")):
+        rights.append("internet (network)")
+    if as_bool(args.get("terminal")):
+        rights.append("terminal (shell)")
+    rights_text = " and ".join(rights) or "elevated access"
+    harness_id = str(args.get("harness_id") or "deepagents").strip() or "deepagents"
+    return {
+        "kind": "action",
+        "app": "tandem",
+        "title": f"Allow {name} with {rights_text}",
+        "goal": f"Create agent {name} ({harness_id}) with {rights_text}.",
+        "why": f"Creating an agent with {rights_text} requires your approval.",
+        "cta": "Allow",
+        "fields": {},
+    }
+
+
+def _second_brain_locations(root: Path, store: Any, harness: Any) -> dict[str, str] | None:
+    if harness is not None and hasattr(harness, "_effective_second_brain"):
+        return harness._effective_second_brain(load_workspace(root))
+    saved = store.settings_get().get("secondBrain") if store is not None else None
+    if isinstance(saved, str):
+        saved = {"root": saved}
+    if not isinstance(saved, dict) or not isinstance(saved.get("root"), str) or not saved["root"].strip():
+        saved = load_workspace(root).second_brain
+    return saved if isinstance(saved, dict) and saved.get("root") else None
+
+
+def _project_dir(root: Path, store: Any, harness: Any, project_id: Any) -> Path | None:
+    if not isinstance(project_id, str) or not project_id.strip() or store is None:
+        return None
+    row = next((item for item in store.read({"entity": "project"}) if item.get("id") == project_id), None)
+    saved = _second_brain_locations(root, store, harness)
+    if row is None or saved is None or not isinstance(row.get("name"), str):
+        return None
+    brain = Path(saved["root"]).expanduser().resolve()
+    projects = Path(saved.get("projects") or saved["root"]).expanduser().resolve()
+    folder = (projects / row["name"]).resolve()
+    return folder if below(folder, brain) and folder.is_dir() else None
+
+
+def _caller_context(root: Path, store: Any, harness: Any, run_tokens: Any) -> tuple[bool, Any, str]:
+    """Return `(confined, caller_scope, caller_agent_id)` from the active run/token context."""
+    token = CURRENT_TOKEN.get()
+    run_id = CURRENT_RUN.get()
+    run = getattr(harness, "runs", {}).get(run_id) if (run_id and harness is not None) else None
+    effective_tokens = run_tokens if run_tokens is not None else getattr(harness, "run_tokens", None)
+    token_scope = effective_tokens.scope_for(token) if (token and effective_tokens is not None) else None
+    token_meta = effective_tokens.meta_for(token) if (token and effective_tokens is not None) else {}
+
+    if run is not None and isinstance(getattr(run, "agent", None), dict):
+        agent_id = str(run.agent.get("id") or "")
+        confined = agent_id != "main" or run.agent.get("sandboxed") is True
+        scoped = token_scope or getattr(run, "scope", None)
+        if scoped is None and confined:
+            scoped = workspace_scope(root, run.agent, _second_brain_locations(root, store, harness))
+        return confined, scoped, agent_id or "main"
+
+    if token is not None:
+        agent_id = str(token_meta.get("agent_id") or "")
+        confined = agent_id != "main"
+        return confined, token_scope, agent_id or "cli"
+
+    return False, None, "main"
+
+
+def _path_allowed(target: Path, roots: list[Path]) -> bool:
+    return any(below(target, allowed) is not None for allowed in roots)
+
+
+def _check_spawn_scope(
+    root: Path,
+    store: Any,
+    harness: Any,
+    caller_scope: Any,
+    *,
+    project: str = "",
+    folder: str = "",
+    worktree: bool = False,
+    network: bool = False,
+    terminal: bool = False,
+    write_mode: str = "",
+) -> None:
+    """Enforce that a confined caller never spawns an agent with broader rights than its own (T42.5)."""
+    wants_network = as_bool(network)
+    wants_terminal = as_bool(terminal)
+    wants_project = bool(isinstance(project, str) and project.strip())
+    wants_folder = bool(isinstance(folder, str) and folder.strip())
+    if caller_scope is None:
+        if wants_network or wants_terminal or wants_project or wants_folder or worktree:
+            raise CommandError("scope_denied", "Cannot grant access without a caller scope")
+        return
+    if wants_network and not getattr(caller_scope, "network", False):
+        raise CommandError("scope_denied", "Cannot create an agent with network access because this agent does not have network access")
+    if wants_terminal and not getattr(caller_scope, "terminal", False):
+        raise CommandError("scope_denied", "Cannot create an agent with terminal access because this agent does not have terminal access")
+
+    read_roots = list(getattr(caller_scope, "read_roots", ()))
+    write_roots = list(getattr(caller_scope, "write_roots", ()))
+    readable = read_roots + write_roots
+    read_only = getattr(caller_scope, "read_only", None)
+    mode = str(write_mode or "").strip().lower()
+
+    req_read: list[Path] = []
+    req_write: list[Path] = []
+    if wants_project:
+        proj_dir = _project_dir(root, store, harness, project)
+        if proj_dir is None:
+            if not readable:
+                raise CommandError("scope_denied", "Cannot grant project access because this agent has no folder access")
+            return
+        req_read.append(proj_dir)
+        req_write.append(proj_dir if mode == "folder" else pick(proj_dir, RESEARCH))
+        if worktree:
+            git_top = _git_repo_root(proj_dir)
+            if git_top is not None:
+                req_read.append(git_top)
+                req_write.append(git_top)
+    elif wants_folder:
+        resolved = _validate_external_folder(folder)
+        req_read.append(resolved)
+        req_write.append(pick(resolved, RESEARCH) if mode == "research_only" else resolved)
+        if worktree:
+            git_top = _git_repo_root(resolved)
+            if git_top is not None:
+                req_read.append(git_top)
+                req_write.append(git_top)
+
+    for target in req_read:
+        if not _path_allowed(target, readable):
+            raise CommandError("scope_denied", "Cannot grant folder read access outside this agent's own scope")
+    for target in req_write:
+        if (read_only is not None and read_only.locks(target)) or not _path_allowed(target, write_roots):
+            raise CommandError("scope_denied", "Cannot grant folder write access outside this agent's own scope")
+
+
+def _check_dispatch_scope(
+    root: Path,
+    store: Any,
+    harness: Any,
+    caller_scope: Any,
+    target_agent_id: str,
+) -> None:
+    """Enforce that a confined caller cannot dispatch tasks to main or to a more privileged agent (T42.5)."""
+    if target_agent_id == "main":
+        raise CommandError("scope_denied", "A confined agent cannot dispatch tasks to main")
+    target = next((item for item in load_workspace(root).agents if item["id"] == target_agent_id and not item.get("error")), None)
+    if target is None:
+        return
+    if caller_scope is None:
+        raise CommandError("scope_denied", f"Cannot dispatch to {target_agent_id} without a caller scope")
+    target_scope = workspace_scope(root, target, _second_brain_locations(root, store, harness))
+    if target_scope.network and not getattr(caller_scope, "network", False):
+        raise CommandError("scope_denied", f"Cannot dispatch to {target_agent_id} because it has network access this agent lacks")
+    if target_scope.terminal and not getattr(caller_scope, "terminal", False):
+        raise CommandError("scope_denied", f"Cannot dispatch to {target_agent_id} because it has terminal access this agent lacks")
+    readable = list(getattr(caller_scope, "read_roots", ())) + list(getattr(caller_scope, "write_roots", ()))
+    writable = list(getattr(caller_scope, "write_roots", ()))
+    for target_path in target_scope.read_roots:
+        if not _path_allowed(target_path, readable):
+            raise CommandError("scope_denied", f"Cannot dispatch to {target_agent_id} because it can read folders outside this agent's scope")
+    for target_path in target_scope.write_roots:
+        if not _path_allowed(target_path, writable):
+            raise CommandError("scope_denied", f"Cannot dispatch to {target_agent_id} because it can write folders outside this agent's scope")
+
+
+def _has_approved_spawn_card(cards: Any) -> bool:
+    run_id = CURRENT_RUN.get()
+    if not run_id or cards is None:
+        return False
+    for tool_name in SPAWN_TOOL_NAMES:
+        for card in cards.list({"run": run_id, "tool": tool_name}):
+            if card.get("status") == "pending":
+                return True
+    return False
 
 
 def _run_depth(harness: Any, run_id: str | None) -> int:
@@ -83,6 +309,8 @@ def create_tools(
     harness: Any,
     chat: Any,
     agent_cmds_getter: Callable[[], dict[str, Callable[[dict[str, Any]], Any]]],
+    run_tokens: Any = None,
+    cards: Any = None,
 ) -> tuple[Callable[..., Any], ...]:
     root = Path(home).expanduser().resolve()
 
@@ -119,8 +347,8 @@ def create_tools(
         folder: Annotated[str, Field(description="Absolute path of a code folder outside the projects it works in. Not together with project")] = "",
         worktree: Annotated[bool, Field(description="Work on a separate Git copy of the folder instead of the folder itself")] = False,
         model: Annotated[str, Field(description="Model id as provider:model, only if the user names one. Otherwise leave it out")] = "",
-        network: Annotated[bool, Field(description="Internet access, only if the user asked for it")] = False,
-        terminal: Annotated[bool, Field(description="Shell commands, only if the user asked for them")] = False,
+        network: Annotated[bool, Field(description="Internet access, only if the user asked for it (requires owner approval)")] = False,
+        terminal: Annotated[bool, Field(description="Shell commands, only if the user asked for them (requires owner approval)")] = False,
         task: Annotated[str, Field(description="First task, started right away. Leave out to only create the agent")] = "",
         write_mode: Annotated[str, Field(description="folder: may write in the whole project or folder. research_only: only in its research folder. Leave out for the safe default")] = "",
     ) -> str:
@@ -128,6 +356,23 @@ def create_tools(
         depth = _run_depth(harness, CURRENT_RUN.get())
         if depth >= 2:
             raise CommandError("depth_limit", "Maximum subagent nesting depth (2) reached")
+        confined, caller_scope, _ = _caller_context(root, store, harness, run_tokens)
+        if confined:
+            _check_spawn_scope(
+                root,
+                store,
+                harness,
+                caller_scope,
+                project=project,
+                folder=folder,
+                worktree=worktree,
+                network=network,
+                terminal=terminal,
+                write_mode=write_mode,
+            )
+        if spawn_needs_approval({"network": network, "terminal": terminal}):
+            if not SPAWN_APPROVED.get() and not _has_approved_spawn_card(cards):
+                raise CommandError("approval_required", "Creating an agent with network or terminal access requires owner approval")
         cmds = agent_cmds_getter()
         create_fn = cmds.get("agents.create")
         if create_fn is None:
@@ -180,6 +425,9 @@ def create_tools(
         depth = _run_depth(harness, CURRENT_RUN.get())
         if depth >= 2:
             raise CommandError("depth_limit", "Maximum subagent nesting depth (2) reached")
+        confined, caller_scope, _ = _caller_context(root, store, harness, run_tokens)
+        if confined:
+            _check_dispatch_scope(root, store, harness, caller_scope, agent_id)
         started = await chat.send({"agent": agent_id, "text": task.strip(), "via": "agent"})
         run_id = started["runId"]
         run = harness.runs.get(run_id)
