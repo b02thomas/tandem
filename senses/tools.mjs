@@ -1097,6 +1097,9 @@ A drawing stays until the user clears it or the window changes; your next drawin
         lastRead = null; // an app or page comes to the front: act_in_app's "front" isn't the window read before any more
         // mailto: has no //, but it's a link too (it used to be taken for an app name and fail).
         const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^mailto:/i.test(t), isPath = /^[~/.]/.test(t) || /^[a-z]:\\/i.test(t);
+        // The sphere goes to work with the first thing it does on the screen, and opening something is that.
+        const opening = (what) => ui({ kind: 'hands', open: what });
+        const named = isUrl ? (URL.canParse(t) && new URL(t).hostname) || 'Link' : isPath ? path.basename(expand(t)) : t;
         let r;
         let openedLabel = t;
         let appLabel = app ? String(app) : '';
@@ -1118,6 +1121,7 @@ A drawing stays until the user clears it or the window changes; your next drawin
                 inApp = ['-a', normApp];
               }
             }
+            opening(named);
             r = await run('open', [...inApp, isPath ? expand(t) : t]);
           } else {
             const match = await resolveLocalMacApp(String(target));
@@ -1127,18 +1131,24 @@ A drawing stays until the user clears it or the window changes; your next drawin
               const chosen = match.candidates.find((c) => c.name === picked);
               if (!chosen) return `Multiple apps match "${target}": ${names.join(', ')}. No app was opened.`;
               openedLabel = chosen.bundleId ? `${chosen.name} (${chosen.bundleId})` : chosen.name;
+              opening(chosen.name);
               r = await run('open', chosen.bundleId ? ['-b', chosen.bundleId] : ['-a', chosen.name]);
             } else if (match.status === 'exact') {
               openedLabel = match.app.bundleId ? `${match.app.name} (${match.app.bundleId})` : match.app.name;
+              opening(match.app.name);
               r = await run('open', match.app.bundleId ? ['-b', match.app.bundleId] : ['-a', match.app.name]);
             } else {
+              opening(t);
               r = await run('open', ['-a', t]);
             }
           }
-        } else if (process.platform === 'win32') r = await winOpen(isPath ? expand(t) : t, app && (isUrl || isPath) ? String(app) : '');
-        // Linux: links and files go to xdg-open; a plain name is an app, found by its .desktop file.
-        else if (isUrl || isPath) r = await launch('xdg-open', [isPath ? expand(t) : t]);
-        else r = await openLinuxApp(t);
+        } else {
+          opening(named);
+          if (process.platform === 'win32') r = await winOpen(isPath ? expand(t) : t, app && (isUrl || isPath) ? String(app) : '');
+          // Linux: links and files go to xdg-open; a plain name is an app, found by its .desktop file.
+          else if (isUrl || isPath) r = await launch('xdg-open', [isPath ? expand(t) : t]);
+          else r = await openLinuxApp(t);
+        }
         // Not installed: say so plainly, so the model doesn't go hunting for it with scripts (which need a yes each).
         if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${appLabel || t}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; tell ${userName} and carry on with the rest.`);
         if (r.err) throw new Error(r.stderr.trim() || `Couldn't open ${t}.`);

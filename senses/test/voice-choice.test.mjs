@@ -95,7 +95,7 @@ async function survives({ tts, voice, host, stateKey }) {
 
 try {
   fs.mkdirSync(path.dirname(paths.config), { recursive: true });
-  fs.writeFileSync(paths.config, JSON.stringify({ elevenlabsKeySaved: true })); // Linux reads its keyring only then
+  fs.writeFileSync(paths.config, JSON.stringify({ elevenlabsKeySaved: true, fishKeySaved: true, geminiKeySaved: true })); // Linux reads its keyring only then
   const app = await start();
   assert.equal((await app.call('POST', '/keys/set', { id: 'openai', value: 'sk-test-1234' })).status, 200);
   const before = (await app.call('GET', '/voice/catalog')).body;
@@ -106,6 +106,26 @@ try {
 
   await survives({ tts: 'openai', voice: 'sage', host: 'api.openai.com', stateKey: 'openaiKey' });
   await survives({ tts: 'elevenlabs', voice: 'onwK4e9ZLuTAKqWW03F9', host: 'api.elevenlabs.io', stateKey: 'elevenlabsKey' });
+
+  const store = createSecrets({ hands: '', dataDir: paths.dir });
+  await store.set('fish-audio', 'fish-test-1234');
+  await store.set('gemini-tts', 'gm-test-1234');
+  // Saved by an older version: Sarah, a character with her own voice. She's gone; what was heard isn't.
+  fs.writeFileSync(paths.config, JSON.stringify({ ...JSON.parse(fs.readFileSync(paths.config, 'utf8')), tts: 'fish', look: 'sarah', geminiVoices: { sarah: 'Puck' }, ttsVoices: { openai: 'sage' }, replies: 'voice' }));
+  const old = await start(), earlier = spokenBy().length;
+  old.send({ type: 'panel_open' });
+  await old.until(() => old.msgs.some((m) => m.type === 'panel' && m.msg?.state?.fishKey), 'the Fish Audio key');
+  old.send({ type: 'voice', text: 'Hallo?' });
+  const said = await old.until(() => spokenBy().slice(earlier).find((s) => ANSWER.includes(s.text)), 'the old voice');
+  assert.equal(said.voice, '933563129e564b19a115bedd57b7406a');
+  assert.equal((await old.call('POST', '/voice/configure', { tts: 'gemini' })).body.config.voice, 'Puck');
+  await stop();
+  assert.ok(!('look' in JSON.parse(fs.readFileSync(paths.config, 'utf8'))), 'the look is out of the settings');
+
+  await survives({ tts: 'fish', voice: 'bf322df2096a46f18c579d0baa36f41d', host: 'api.fish.audio', stateKey: 'fishKey' });
+  await survives({ tts: 'gemini', voice: 'Leda', host: 'generativelanguage.googleapis.com', stateKey: 'geminiKey' });
+  await (await start()).call('POST', '/voice/configure', { tts: 'elevenlabs' });
+  await stop();
 
   // A cloned voice is the choice too, and a voice of one service is never asked of another.
   let again = await start();

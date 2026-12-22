@@ -72,7 +72,7 @@ html, body { height: 100%; background: transparent; }
 .head { display: flex; align-items: center; gap: 8px; padding: 6px var(--gut) 6px 4px; }
 .head-text { min-width: 0; flex: 1; display: grid; }
 /* Jarvis stands on a small LED pad, like the setup guide's. */
-.avatar { flex: none; width: 100px; height: 74px; margin-inline-end: -10px; background: radial-gradient(closest-side, rgba(120, 255, 226, 0.10), transparent) 50% 92% / 70% 22% no-repeat; }
+.avatar { flex: none; width: 64px; height: 64px; }
 /* Something it says (a new look, an update; not the setup guide's .quip bubble): in the status line's place for a moment, typed in its own font. */
 .head-text .by, .head-text .saying { grid-area: 2 / 1; }
 .saying {
@@ -96,15 +96,6 @@ html, body { height: 100%; background: transparent; }
 .head-quit { flex: none; margin-inline-start: auto; font-size: var(--t-small); }
 
 /* ---------- look tiles: each look, live ---------- */
-.looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
-.looktile {
-  appearance: none; border: 0; cursor: pointer; display: grid; justify-items: center; gap: 2px; padding: 6px 4px 8px;
-  --bc: var(--line); --fill: var(--panel); color: var(--ink-2);
-}
-.looktile canvas { display: block; width: 104px; height: 76px; }
-.looktile .name { font: 700 var(--t-small)/1.25 var(--mono); font-stretch: 87.5%; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
-.looktile:hover { --bc: var(--line-hi); color: var(--ink); }
-.looktile[aria-checked="true"] { --bc: var(--accent); --fill: #0a2a28; color: var(--accent); }
 
 /* ---------- About: who made it ---------- */
 

@@ -33,7 +33,8 @@ w.window.HTMLElement.prototype.focus = function () {};
 w.window.HTMLElement.prototype.getClientRects = () => [];
 w.window.HTMLElement.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, width: 10, height: 10, right: 10, bottom: 10 });
 w.window.HTMLElement.prototype.animate = () => ({ finished: Promise.resolve(), cancel() {} });
-vm.runInContext(fs.readFileSync(new URL('panel.js', ROOT), 'utf8'), vm.createContext(page));
+vm.createContext(page);
+for (const f of ['../../sphere.js', 'panel.js']) vm.runInContext(fs.readFileSync(new URL(f, ROOT), 'utf8'), page);
 // The preview's sample state goes out on a timer: give it this computer's home folder first, as the sidecar does.
 const real = page.__panel;
 page.__panel = (m) => real(m.kind === 'state' ? { ...m, state: { ...m.state, secondBrain: { saved: null, using: null, missing: false, found: [], home: HOME, name: 'Sam OS' } } } : m);

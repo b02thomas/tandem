@@ -6,7 +6,7 @@
 // Modifier state is read with CGEventSource, which needs no Input Monitoring permission.
 // The highlight chord (default ⌃⌘) is its own key: while it's held, the mic listens as for a hold of ⌃⌥ and moving
 // the cursor draws on the screen (ink.swift); the circled area goes out with what was said. ⌃⌥ never draws.
-// While listening, a small voice-bar pill rides beside the cursor (wave.swift) instead of a transcript bubble.
+// While listening, a small sphere rides beside the cursor (wave.swift) instead of a transcript bubble.
 // With the wake word on, it also listens quietly for "Hey Tandem" and starts a hands-free take on hearing it.
 import AVFoundation
 import AppKit
@@ -1758,7 +1758,7 @@ Thread.detachNewThread {
         case "cancel": DispatchQueue.main.async { voice.externalCancel() }
         case "toggle": DispatchQueue.main.async { voice.toggleListening() }
         case "listen": let wait = msg["wait"] as? Double; DispatchQueue.main.async { voice.listenNow(wait: wait) }
-        // The sidekick is answering (it appears where the cursor is): the listening pill can go.
+        // The sidekick is answering (it appears where the cursor is): the listening sphere can go.
         case "handoff": DispatchQueue.main.async { voice.wave.handoff() }
         // The sidekick following the cursor in its cursor form, drawn here (buddy.swift) until the page takes it back.
         case "buddy": DispatchQueue.main.async { if msg["on"] as? Bool == true { voice.buddy.show(msg) } else { voice.buddy.hide() } }
@@ -1768,8 +1768,13 @@ Thread.detachNewThread {
         case "highlight": if let mods = msg["mods"] as? [String] { DispatchQueue.main.async { voice.setHighlight(mods) } }
         case "watch_clicks": let on = msg["on"] as? Bool == true; DispatchQueue.main.async { voice.watchClicks = on }
         case "sound": if let on = msg["on"] as? Bool { DispatchQueue.main.async { SnapCue.soundOn = on } }
-        // The listening pill beside the cursor: off while the notch capsule shows it instead.
-        case "pill": if let on = msg["on"] as? Bool { DispatchQueue.main.async { voice.wave.off = !on; if !on { voice.wave.hide() } } }
+        // The listening sphere beside the cursor: its colours, and off while the notch capsule shows it instead.
+        case "pill":
+            let stops = msg["stops"] as? [[Double]], light = msg["light"] as? Bool == true
+            DispatchQueue.main.async {
+                if let stops { voice.wave.setLook(stops: stops, light: light) }
+                if let on = msg["on"] as? Bool { voice.wave.off = !on; if !on { voice.wave.hide() } }
+            }
         case "wake": if let on = msg["on"] as? Bool { DispatchQueue.main.async { voice.setWake(on) } }
         // The name after "Hey" (empty: Jarvis). Only whether it's custom is logged, never the word.
         case "wake_name":

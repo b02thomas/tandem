@@ -1,5 +1,5 @@
 // The Sidekick's tool performances (agent-tools.js): every tool and variant finishes on its own, none draws a prop
-// (the task tag under it says what it's doing), and their poses only set the face. Runs the browser code in a sandbox.
+// (the task tag under it says what it's doing), and what they do is look somewhere. Runs the browser code in a sandbox.
 // Run: npm test
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,8 +21,8 @@ for (const [name, def] of Object.entries(T)) {
       for (let i = 0; i < 600 && !st.status; i++) { st.age += 1 / 60; def.update?.(st, c, 1 / 60); }
       assert.ok(st.status, `${name}/${variant}${extra.live ? ' live' : ''} finishes on its own`);
       assert.equal(st.status, variant === 'fail' ? 'fail' : 'ok', `${name}/${variant} ends ${variant === 'fail' ? 'badly' : 'well'}`);
-      const pose = def.pose(st, c);
-      if (pose) for (const k of ['arms', 'tl', 'tr']) assert.equal(pose[k], undefined, `${name} pose leaves the arms alone`);
+      assert.doesNotThrow(() => def.aim?.(st, c));
+      assert.equal(def.pose, undefined, `${name} has no face to pull`);
     }
   }
 }

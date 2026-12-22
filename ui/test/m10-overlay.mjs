@@ -34,28 +34,28 @@ try {
   await page.goto(`http://127.0.0.1:${srv.address().port}/desktop.html?only=sidekick&unit=400`, { waitUntil: 'networkidle' });
   await page.evaluate(() => document.fonts.ready);
 
-  // 1. Verify Tandem LED-Globe palettes and sizes exist and switch cleanly without errors.
+  // 1. Verify the sphere's palettes and sizes exist and switch cleanly without errors.
   const orbCheck = await page.evaluate(() => {
     const R = window.Jarvis;
     const creature = R.tiles?.find((t) => t.def?.id === 'sidekick')?.creature ?? R.tiles?.[0]?.creature;
     if (!R || !creature) throw new Error('Overlay creature missing');
-    creature.appear('materialize', 640, 420);
+    creature.appear('drop', 640, 420);
     const seen = [];
     for (const theme of ['amber', 'blue', 'emerald', 'mono']) {
-      R.setOrbTheme(theme);
-      seen.push([theme, R.orbTheme, creature.palette[2].join(',')]);
+      R.setSphere({ orbTheme: theme });
+      seen.push([theme, R.sphere.palette, getComputedStyle(document.documentElement).getPropertyValue('--tandem-orb').trim()]);
     }
     for (const size of ['Small', 'Cursor', 'Default']) {
       R.setOrbSize(size);
     }
-    R.setOrbTheme('amber');
+    R.setSphere({ orbTheme: 'amber' });
     return seen;
   });
   assert.deepEqual(orbCheck, [
-    ['amber', 'amber', '245,165,36'],
-    ['blue', 'blue', '59,130,246'],
-    ['emerald', 'emerald', '16,185,129'],
-    ['mono', 'mono', '161,161,170'],
+    ['amber', 'amber', '#F59E0B'],
+    ['blue', 'blue', '#3B82F6'],
+    ['emerald', 'emerald', '#10B981'],
+    ['mono', 'mono', '#E4E4E7'],
   ]);
 
   // 2. Open Tandem speech bubble, Ask-Bar, Research Panel, Agent Corner & Notch Capsule in Dark mode.
@@ -64,7 +64,7 @@ try {
       const R = window.Jarvis;
       document.documentElement.dataset.theme = mode;
       R.glass.setTheme(mode);
-      R.setOrbTheme(mode === 'light' ? 'blue' : 'amber');
+      R.setSphere({ orbTheme: mode === 'light' ? 'blue' : 'amber' });
       const creature = R.tiles[0].creature;
       creature.mover.x = 620;
       creature.mover.y = 430;

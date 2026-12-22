@@ -64,13 +64,12 @@ test('overlay: the lit side faces where the sphere looks', async ({ page }) => {
   const errs = watchErrors(page);
   await page.goto('/desktop.html?only=sidekick&unit=400');
   const sides = await page.evaluate(() => {
-    const run = (style, look) => {
-      Jarvis.setSphere({ orbStyle: style });
+    const run = (orbStyle, look) => {
+      const canvas = document.createElement('canvas'), sphere = new TandemSphere.Sphere(canvas);
+      for (let i = 0; i < 90; i++) sphere.draw(0.016, { size: 80, state: 'listen', look, opts: TandemSphere.options({ orbStyle }) });
+      const { width: n } = canvas, px = canvas.getContext('2d').getImageData(0, 0, n, n).data;
       let left = 0, right = 0;
-      const st = { t: 1, dt: 0.016, mode: 'listen', look };
-      const draw = (put) => Jarvis.jarvis.body({ put, L: 4, th: () => 0.5 }, 0, 0, 20, st);
-      for (let i = 0; i < 90; i++) draw(() => {});
-      draw((x, y, l) => { if (x < -4) left += l; if (x > 4) right += l; });
+      for (let i = 0; i < px.length; i += 4) { const x = (i / 4) % n, l = (px[i] + px[i + 1] + px[i + 2]) * px[i + 3]; if (x < n * 0.4) left += l; if (x > n * 0.6) right += l; }
       return right / left;
     };
     return { right: run('mond', [1, 0]), left: run('mond', [-1, 0]), aurora: run('aurora', [1, 0]) };
