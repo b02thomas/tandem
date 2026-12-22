@@ -22,6 +22,7 @@ J.uid = () => Math.random().toString(36).slice(2, 8);
 
 /* ---------- icons (lucide-style paths) ---------- */
 const P = {
+  browser: '<rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M2.5 9.2h19"/><path d="M6 6.6h.01M9 6.6h.01"/>',
   globe: '<circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/>',
   home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>',
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',

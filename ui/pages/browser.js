@@ -17,7 +17,7 @@ const sheet = document.createElement('dialog');
 sheet.className = 'stage-browser';
 sheet.setAttribute('aria-label', 'Browser');
 sheet.innerHTML = `<div class="b3-sheet"><div class="b3-bar">
-  ${J.ic('globe', 16)}<strong>Browser</strong><div class="b3-tabs"></div>
+  ${J.ic('browser', 16)}<strong>Browser</strong><div class="b3-tabs"></div>
   <button class="btn sm" aria-label="New tab" title="New tab">+</button>
   <button class="btn sm" aria-label="Close browser">Esc ×</button></div>
   <form class="b3-bar">
@@ -33,7 +33,7 @@ sheet.innerHTML = `<div class="b3-sheet"><div class="b3-bar">
     : 'Enter a web address or search above. Search engines (Google, DuckDuckGo) block embedded previews, so they open in your browser.'}</div>
   <div class="b3-viewport" hidden></div>
   <div class="b3-blocked" hidden><div class="b3-blocked-card">
-    ${J.ic('globe', 26)}
+    ${J.ic('browser', 26)}
     <h3></h3>
     <p>This site blocks embedded preview inside Tandem (X-Frame-Options / CSP). Open it in your system browser to search and browse normally.</p>
     <div class="row" style="justify-content:center;gap:8px;margin-top:12px">

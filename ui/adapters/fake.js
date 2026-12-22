@@ -140,9 +140,20 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     'updates.cleanup': () => { const rows = table('notification'); const before = rows.length; for (let i = rows.length - 1; i >= 0; i--) { if (rows[i].read && !rows[i].pinned) rows.splice(i, 1); } changed('notification', '*'); return { removed: before - rows.length }; },
     'updates.get_retention': () => ({ days: Number(saved['updates.retention_days'] || 3), allowed: [2, 3, 7] }),
     'updates.set_retention': ({ days }) => { saved['updates.retention_days'] = Number(days) || 3; return { days: saved['updates.retention_days'], pruned: 0 }; },
-    'briefing.get': () => ({ config: saved['briefing.config'] || { enabled: true, time: '07:30', catchUp: true, depth: 'detailed' }, latest: saved['briefing.latest'] || null }),
-    'briefing.configure': (patch) => { saved['briefing.config'] = { ...(saved['briefing.config'] || {}), ...(patch || {}) }; return saved['briefing.config']; },
-    'briefing.generate': () => ({ ok: true, date: '2026-12-21', tiles: [], sections: [] }),
+    'briefing.get': () => ({ config: { enabled: true, time: '07:30', catchUp: true, style: 'assessed', ...saved['briefing.config'] }, latest: saved['briefing.latest'] || null }),
+    'briefing.configure': (patch) => { saved['briefing.config'] = { ...(saved['briefing.config'] || {}), ...(patch || {}) }; return handlers['briefing.get']().config; },
+    'briefing.generate': async () => {
+      const facts = saved['briefing.config']?.style === 'facts', rows = table('message'), id = 'briefmsg_20261222', at = rows.findIndex((m) => m.id === id);
+      const summary = '2 Termine heute, 3 ungelesene Mails, 1 fällige Aufgabe. Keine Karte wartet auf dich.';
+      if (at >= 0) rows.splice(at, 1);
+      rows.push({ id, agent: 'main', who: 'main', t: '14:22', text: '', ...(fakeActiveThreads.main ? { thread_id: fakeActiveThreads.main } : {}), card: {
+        kind: 'briefing', dateLabel: 'Dienstag, 22. Dezember', timeLabel: '14:22', catchUp: false, lang: 'de', summary, speech: summary, source: 'Stand: 14:22 Uhr · Gmail, Outlook, Kalender',
+        assessment: facts ? null : { text: 'Bis zum Training um 18 Uhr ist nichts fest eingeplant.', steps: ['Angebot fertig machen', 'Drei Mails beantworten'] },
+        cells: [{ k: 'Kalender', v: '2 Termine', d: '18:00 Training', go: 'calendar' }, { k: 'Posteingang', v: '3 ungelesen', d: 'Keine als wichtig eingestuft', go: 'inbox' }, { k: 'Aufgaben', v: '1 fällig', d: 'Keine Karte wartet auf dich', go: 'tasks' }],
+      } });
+      changed('message', id);
+      return { id: 'brief_demo', date: '2026-12-22', summary };
+    },
     'briefing.acknowledge': () => ({ ok: true, seen: true }),
     'newsletter.get': () => {
       const defCfg = {

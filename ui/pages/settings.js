@@ -200,6 +200,13 @@ function loadLiveTools(force = false) {
     if (J.S.page === 'settings' && ST.tab === 'tools') J.refresh();
   });
 }
+let briefingStyle = null; // loaded when the tab opens
+const loadBriefingStyle = () => request('briefing.get', {}).then(({ config }) => { briefingStyle = config.style; if (J.S.page === 'settings' && ST.tab === 'chat') J.refresh(); }).catch(() => { briefingStyle = ''; });
+J.act['set-briefing'] = async (el) => {
+  try { briefingStyle = (await request('briefing.configure', { style: el.dataset.v })).style; }
+  catch (e) { J.toast({ kind: 'warn', title: J.t('Nicht gespeichert', 'Not saved'), body: e?.message || '' }); }
+  J.refresh();
+};
 function settingsBody() {
   const S = J.S;
   if (ST.tab === 'lang') {
@@ -259,12 +266,16 @@ function settingsBody() {
       ${setRow('Default event length', 'Used by + Event and by Tandem when it proposes a slot', `<div class="seg sm">${[30, 45, 60, 90].map((m) => `<button class="${S.evLen === m ? 'on' : ''}" data-act="cal-len" data-v="${m}">${m} min</button>`).join('')}</div>`)}
       ${setRow(J.t('Kalender', 'Calendars'), shownCalendars().map((id) => esc(calName(id))).join(', '), '<button class="btn sm" data-go="apps">Manage in Connected Apps</button>')}`; }
   if (ST.tab === 'chat') {
+    if (briefingStyle === null) loadBriefingStyle();
     const sample = [{ day: 'Today' }, { who: 'me', t: '09:14', text: '@Verein-Assistent answer Markus' }, { who: 'jarvis', t: '09:14', text: 'Handed off. Draft ready in Inbox.', steps: ['Read satzung.md'] }, { who: 'verein', t: '09:15', text: 'Entwurf erstellt, wartet auf Freigabe.' }];
     const styles = [['slack', 'Slack', 'Avatars, names, flat rows'], ['grok', 'Grok', 'Centered column, your messages as pills'], ['bubbles', 'Bubbles', 'Messenger bubbles, left and right'], ['compact', 'Compact', 'Dense log, tiny avatars']];
     // A <div role="radio"> rather than a <button>: the live preview renders msgHtml(), which itself contains a
     // <button> for folded steps — nesting one button in another closes the card in the HTML parser and hoists
     // the preview out of the grid. The preview is inert so its inner controls can never take focus or clicks.
-    return `<div class="lbl" style="margin-bottom:10px">Chat style</div><div class="grid g2" role="radiogroup" aria-label="Chat style" style="margin-bottom:20px">${styles.map(([k, l, d]) => `<div class="style-card ${S.chat === k ? 'on' : ''}" role="radio" aria-checked="${S.chat === k}" tabindex="0" data-act="chat-style" data-v="${k}"><div class="chatprev" inert aria-hidden="true"><div class="msgs" data-chat="${k}">${sample.map(J.msgHtml).join('')}</div></div><div class="row"><b style="font-size:12.5px" class="sp">${l}</b>${S.chat === k ? ic('check', 14, 2.4) : ''}</div><span class="tiny muted">${d}</span></div>`).join('')}</div>
+    return setSec('Morning Briefing', J.t('Eine Karte am Morgen im Chat mit Tandem. Die Uhrzeit stellst du unter Automationen ein.', 'One card in the morning in the chat with Tandem. Set its time under Automations.'), pickCards('set-briefing', briefingStyle, 'Morning Briefing', [
+      ['assessed', J.t('Mit Einordnung', 'With assessment'), J.t('Zahlen, dazu 2 bis 4 Sätze und bis zu drei erste Schritte. Dafür liest das Chat-Modell Termine, Aufgaben, Absender und Betreffzeilen.', 'Figures, plus 2 to 4 sentences and up to three first steps. For this the chat model reads events, tasks, senders and subject lines.')],
+      ['facts', J.t('Nur Fakten', 'Facts only'), J.t('Nur die Zahlen. Es wird kein Modell gefragt.', 'Only the figures. No model is asked.')],
+    ])) + `<div class="lbl" style="margin:26px 0 10px">Chat style</div><div class="grid g2" role="radiogroup" aria-label="Chat style" style="margin-bottom:20px">${styles.map(([k, l, d]) => `<div class="style-card ${S.chat === k ? 'on' : ''}" role="radio" aria-checked="${S.chat === k}" tabindex="0" data-act="chat-style" data-v="${k}"><div class="chatprev" inert aria-hidden="true"><div class="msgs" data-chat="${k}">${sample.map(J.msgHtml).join('')}</div></div><div class="row"><b style="font-size:12.5px" class="sp">${l}</b>${S.chat === k ? ic('check', 14, 2.4) : ''}</div><span class="tiny muted">${d}</span></div>`).join('')}</div>
       <div class="lbl" style="margin-bottom:10px">Tandem avatar</div><div class="sw">${[['orb', 'Animated orb'], ['mono', 'Monogram'], ['bot', 'Robot glyph'], ['ring', 'Gradient ring']].map(([k, l]) => { const av = J.avatar(J.agents[0], 22, k); return `<button class="${S.jarvisAv === k ? 'on' : ''}" data-act="set-av" data-v="${k}" style="height:40px">${av}${l}</button>`; }).join('')}</div>`;
   }
   if (ST.tab === 'orb') {
