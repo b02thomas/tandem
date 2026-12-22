@@ -13,8 +13,6 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from mcp.server.mcpserver.exceptions import ToolError
-
 from tandem_brain.errors import CommandError
 from tandem_brain.server.run_tokens import CURRENT_TOKEN, RunTokens
 
@@ -50,8 +48,10 @@ def run_tool_names(tools: Mapping[str, Any], scope: Any, *, network: bool = Fals
     return tuple(sorted(result))
 
 
-def _refusal(error: CommandError) -> ToolError:
+def _refusal(error: CommandError) -> Exception:
     """A refusal the agent reads as the tool's answer (MCP hides other exceptions behind a generic message)."""
+    from mcp.server.mcpserver.exceptions import ToolError
+
     return ToolError(f"{error.code}: {error}")
 
 

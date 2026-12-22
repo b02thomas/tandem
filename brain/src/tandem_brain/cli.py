@@ -167,6 +167,8 @@ def _handle_agent_cmd(ns: argparse.Namespace, url: str | None, token: str | None
                     payload["model"] = ns.model
                 if ns.worktree:
                     payload["worktree"] = True
+                if ns.sandbox:
+                    payload["sandbox"] = ns.sandbox
                 if ns.network:
                     payload["network"] = True
                 if ns.terminal:
@@ -290,9 +292,13 @@ def run_cli(argv: list[str] | None = None, *, home: Path | None = None) -> tuple
     parser.add_argument("--home", default=None, help="Path to Tandem workspace (defaults to $TANDEM_HOME or ~/Tandem)")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_ctx = sub.add_parser("context", help="Print assembled ICM context for an agent or project")
+    p_ctx = sub.add_parser("context", help="Print assembled 4-layer ICM context for an agent or project")
     p_ctx.add_argument("--project", default=None, help="Optional project slug under Projekte/")
-    p_ctx.add_argument("--task", default=None, help="Optional task hint for selective skill loading")
+    p_ctx.add_argument("--folder", default=None, help="Optional explicit folder path")
+    p_ctx.add_argument("--task", default=None, help="Optional task hint for selective skill & context ranking")
+    p_ctx.add_argument("--budget", type=int, default=8000, help="Approximate token budget (default: 8000, 0 = unlimited)")
+    p_ctx.add_argument("--no-deliverables", action="store_true", help="Exclude deliverables/, research/, sources/ index")
+    p_ctx.add_argument("--attach-thread", default=None, help="Optional persistent threadId to attach this context to")
     p_ctx.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON instead of Markdown")
 
     p_mem = sub.add_parser("memory", help="Search or append to canonical Tandem Memory")
@@ -332,6 +338,7 @@ def run_cli(argv: list[str] | None = None, *, home: Path | None = None) -> tuple
     p_ag_spawn.add_argument("--folder", default=None)
     p_ag_spawn.add_argument("--model", default=None)
     p_ag_spawn.add_argument("--worktree", action="store_true")
+    p_ag_spawn.add_argument("--sandbox", default="seatbelt", choices=["seatbelt", "worktree", "direct"], help="OS sandbox mode for coding agents")
     p_ag_spawn.add_argument("--network", action="store_true")
     p_ag_spawn.add_argument("--terminal", action="store_true")
     p_ag_spawn.add_argument("--task", default=None)
@@ -440,10 +447,23 @@ def run_cli(argv: list[str] | None = None, *, home: Path | None = None) -> tuple
         db_path = ws_home / "Data" / "tandem.db"
         store = Store(db_path) if db_path.is_file() else None
         try:
-            ctx = build_context(ws_home, project=ns.project, task=ns.task, store=store)
+            ctx = build_context(
+                ws_home,
+                project=ns.project,
+                folder=ns.folder,
+                task=ns.task,
+                budget_tokens=int(ns.budget or 0),
+                include_deliverables=not bool(ns.no_deliverables),
+                store=store,
+            )
         finally:
             if store is not None:
                 store.close()
+        if ns.attach_thread:
+            url, token = _brain_url_and_token(ws_home)
+            if url and token:
+                with _BridgeClient(url, token) as client:
+                    client.request("chat.send", agent="main", threadId=ns.attach_thread, text=f"Project context attached ({ctx.get('project') or ns.folder}):\n\n{ctx['text']}", via="cli")
         return 0, (json.dumps(ctx, indent=2, ensure_ascii=False) if ns.as_json else ctx["text"])
 
     url, token = _brain_url_and_token(ws_home)

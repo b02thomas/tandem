@@ -146,15 +146,16 @@ def test_m36_project_onboard_tool_always_creates_approval_card(tmp_path: Path):
 
 
 def test_security_hardening_shell_env_app_open_and_onboarding(tmp_path: Path, monkeypatch):
+    import os
     import pytest
     from tandem_brain.errors import CommandError
-    from tandem_brain.tools.shell import _clean_env
+    from tandem_brain.safety.policy import sanitize_env
     from tandem_brain.workspace.project_onboarding import apply_onboarding
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret")
     monkeypatch.setenv("MY_CUSTOM_TOKEN", "tok-test-secret")
     monkeypatch.setenv("TANDEM_TOKEN", "tandem-secret")
-    env = _clean_env()
+    env = sanitize_env(os.environ)
     assert "OPENAI_API_KEY" not in env
     assert "MY_CUSTOM_TOKEN" not in env
     assert "TANDEM_TOKEN" not in env

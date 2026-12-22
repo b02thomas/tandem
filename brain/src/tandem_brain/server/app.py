@@ -89,8 +89,30 @@ def create_app(
 ) -> ASGIApp:
     """`events`, when given, is read for the app's lifetime; each event it yields goes to every signed-in socket."""
     run_tokens = run_tokens if run_tokens is not None else RunTokens()
-    mcp = create_mcp(run_tokens, tool_functions or (), approval_gate=approval_gate)
-    mcp_routes = mcp.streamable_http_app(streamable_http_path="/mcp").routes
+    tool_list = tuple(tool_functions or ())
+    mcp_state: dict[str, Any] = {
+        "app": None,
+        "requested": asyncio.Event(),
+        "ready": asyncio.Event(),
+        "error": None,
+    }
+
+    async def ensure_mcp_app() -> ASGIApp:
+        if mcp_state["app"] is not None:
+            return mcp_state["app"]
+        mcp_state["requested"].set()
+        await mcp_state["ready"].wait()
+        if mcp_state["error"] is not None:
+            raise mcp_state["error"]
+        return mcp_state["app"]
+
+    class _LazyMcpEndpoint:
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            sub_app = await ensure_mcp_app()
+            await sub_app(scope, receive, send)
+
+    lazy_mcp = _LazyMcpEndpoint()
+
     table: dict[str, Handler] = dict(commands or {})
     # The brain's agents module registers the v2 commands (§18); these are the fallback without it.
     table.setdefault("agents.create", lambda args: create_agent(config.home, args))
@@ -284,20 +306,64 @@ def create_app(
                     publish_event, "workspace", {"agents": snapshot.agents, "harnesses": snapshot.harnesses}
                 ),
             )
-        try:
+        warmup_task: asyncio.Task[None] | None = None
+        mcp_runner_task: asyncio.Task[None] | None = None
+        mcp_stop = asyncio.Event()
+
+        async def _warmup_harness() -> None:
             if harness:
-                await harness.open()
-                if hasattr(harness, "recover_interrupted"):
-                    await harness.recover_interrupted(getattr(voice, "store", None))
+                try:
+                    # Yield briefly so the first /health and /bridge handshake aren't blocked by langgraph imports.
+                    await asyncio.sleep(0.05)
+                    await harness.open()
+                    if hasattr(harness, "recover_interrupted"):
+                        await harness.recover_interrupted(getattr(voice, "store", None))
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    log.exception("harness: background open failed")
+
+        async def _mcp_host() -> None:
+            try:
+                await mcp_state["requested"].wait()
+                if mcp_stop.is_set():
+                    return
+                mcp_server = create_mcp(run_tokens, tool_list, approval_gate=approval_gate)
+                sub_app = mcp_server.streamable_http_app(streamable_http_path="/mcp")
+                async with mcp_server.session_manager.run():
+                    mcp_state["app"] = sub_app
+                    mcp_state["ready"].set()
+                    await mcp_stop.wait()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                mcp_state["error"] = exc
+                mcp_state["ready"].set()
+
+        try:
+            mcp_state["app"] = None
+            mcp_state["error"] = None
+            mcp_state["requested"] = asyncio.Event()
+            mcp_state["ready"] = asyncio.Event()
             if memory:
                 memory.import_legacy()
             if scheduler:
                 scheduler.import_legacy_jobs()
                 scheduler.bind_loop(loop)
                 scheduler.start()
-            async with mcp.session_manager.run():
-                yield
+            mcp_runner_task = asyncio.create_task(_mcp_host())
+            if harness:
+                warmup_task = asyncio.create_task(_warmup_harness())
+            yield
         finally:
+            mcp_stop.set()
+            mcp_state["requested"].set()
+            if mcp_runner_task is not None:
+                await asyncio.gather(mcp_runner_task, return_exceptions=True)
+            if warmup_task is not None:
+                warmup_task.cancel()
+                await asyncio.gather(warmup_task, return_exceptions=True)
+            mcp_state["app"] = None
             if scheduler:
                 scheduler.stop()
             if watcher:
@@ -342,6 +408,7 @@ def create_app(
         Route("/voice/chat", voice_chat, methods=["POST"]),
         Route("/voice/state", voice_state_endpoint, methods=["POST"]),
         WebSocketRoute("/bridge", bridge),
-        *mcp_routes,
+        Route("/mcp", lazy_mcp),
+        Route("/mcp/", lazy_mcp),
     ]
     return BearerAuth(Starlette(routes=routes, lifespan=lifespan), config.token, run_tokens)

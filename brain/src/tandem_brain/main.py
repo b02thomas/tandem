@@ -40,13 +40,17 @@ from tandem_brain.server.mcp import CliApprovalHub
 from tandem_brain.server.run_tokens import RunTokens
 from tandem_brain.store import Store
 from tandem_brain.store.commands import store_commands
+from tandem_brain.suggestions import Suggestions
+from tandem_brain.tasks import Tasks
 from tandem_brain.tools.mail import WRITE_TOOLS as MAIL_WRITE_TOOLS, create_tools as mail_tools, describe_ask
+from tandem_brain.briefing import BriefingService
+from tandem_brain.newsletter import NewsletterService, build_podcast_script
 from tandem_brain.tools.registry import create_registry
 from tandem_brain.voice import VoiceBridge
 from tandem_brain.workspace import load as load_workspace
 from tandem_brain.workspace import migrate_folders
 from tandem_brain.workspace import agents as agents_mod
-from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates, ensure_approval_tools, sync_second_brain_projects, workspace_commands
+from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates, ensure_approval_tools, sync_missing_skills_and_workflows, sync_project_folders, sync_second_brain_projects, workspace_commands
 
 
 @dataclass
@@ -128,6 +132,14 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
                 return Outlook(store, client).send(approved)
             if card.get("src") == "gmail":
                 return Gmail(store, client).send(approved)
+        if not card.get("run") and card.get("kind") == "post" and senses is not None:
+            from tandem_brain.connectors.composio import LinkedInConnector, SensesComposioClient, XConnector
+            client = SensesComposioClient(store, senses)
+            approved = {**card, "approved": True}
+            if card.get("src") == "linkedin":
+                return LinkedInConnector(store, client).post(approved)
+            if card.get("src") == "x":
+                return XConnector(store, client).post(approved)
         if (card.get("fields") or {}).get("mcp_approval") and cli_approvals.resolve(card, approved=True):
             return {"status": "approved_cli_tool"}
         return resume_from_card(harness_runner, card)
@@ -144,6 +156,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         config.home, store,
         resume_run=resume_card,
         reject_run=reject_card,
+        on_notify=hub.publish,
     )
     cli_approvals = CliApprovalHub(cards, lambda tool, args: describe_ask(store, tool, args))
     cli_approvals_box.append(cli_approvals)
@@ -162,19 +175,108 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     memory = Memory(config.home, store, dream_model=resolve_dream_model)
     user_tools = user_mcp_tools(senses) if senses else ()
     mail = mail_tools(store, SensesComposioClient(store, senses), cards=cards) if senses else ()
+    newsletter_code = NewsletterService(config.home, store, updates=updates)
+
+    async def _run_newsletter_morning(_row: dict[str, Any]) -> str:
+        edition = await newsletter_code.run_now({"editionType": "morning", "fetchLive": True})
+        return f"Published {edition.get('title', 'Morning edition')} to Updates"
+
+    async def _run_newsletter_evening(_row: dict[str, Any]) -> str:
+        edition = await newsletter_code.run_now({"editionType": "evening", "fetchLive": True})
+        return f"Published {edition.get('title', 'Evening edition')} to Updates"
+
     automations = Automations(
         config.home, store,
         start_run=lambda *args, **kwargs: harness_runner.start(*args, **kwargs),
         models=lambda: available_models(config.home, senses),
         default_model=lambda: automation_default_model(),
         publish=hub.publish,
+        code_actions={
+            "auto-newsletter-morning": _run_newsletter_morning,
+            "auto-newsletter-evening": _run_newsletter_evening,
+        },
     )
     # Agents create automations through the same checks as the dialog (model offered, folder exists, armed at once).
     registry_functions = tuple(automations.agent_tool(fn) if fn.__name__ == "create_automation" else fn
                                for fn in tool_registry.functions)
     run_tokens = RunTokens()
     agent_cmds_box: dict[str, Any] = {}
-    functions = (*registry_functions, *reach("local", (cards_tool(cards), *memory_tools(memory), *fs_tools(run_tokens))),
+    def news_podcast_tool(section: str = "", edition_id: str = "") -> str:
+        """Read today's newspaper edition (AI & Agents, Aktien & Depot, Welt & Wirtschaft) as a spoken German podcast script for voice playback (e.g. Gemini Live or AI TTS). Use when the user asks to read today's news aloud or play a news podcast."""
+        return json.dumps(build_podcast_script(store, section=section or None, edition_id=edition_id or None), ensure_ascii=False)
+
+    news_podcast_tool.__name__ = news_podcast_tool.__qualname__ = "news.podcast"
+
+    from tandem_brain.open_loops import add_loop, list_loops, resolve_loop
+    from tandem_brain.tools.skills_tools import create_skill, list_skill_summaries, test_skill
+    from tandem_brain.tools.mac_tools import apple_notes_create, apple_notes_search, clipboard_read, clipboard_write, reminders_create
+
+    def loops_add_tool(title: str, waiting_on: str = "", due_date: str = "", project: str = "") -> str:
+        """Add an ongoing item to Memory/open_loops.md so Tandem tracks it across days."""
+        return json.dumps(add_loop(config.home, title, waiting_on=waiting_on, due_date=due_date, project=project), ensure_ascii=False)
+    loops_add_tool.__name__ = loops_add_tool.__qualname__ = "loops.add"
+
+    def loops_list_tool(status: str = "open", stale_days: int = 0) -> str:
+        """List open loops from Memory/open_loops.md."""
+        return json.dumps(list_loops(config.home, status=status, stale_days=stale_days if stale_days > 0 else None), ensure_ascii=False)
+    loops_list_tool.__name__ = loops_list_tool.__qualname__ = "loops.list"
+
+    def loops_resolve_tool(loop_id: str) -> str:
+        """Mark an open loop as resolved in Memory/open_loops.md."""
+        res = resolve_loop(config.home, loop_id)
+        return json.dumps({"ok": bool(res), "loop": res}, ensure_ascii=False)
+    loops_resolve_tool.__name__ = loops_resolve_tool.__qualname__ = "loops.resolve"
+
+    def skills_create_tool(name: str, description: str, steps: str, triggers: str = "") -> str:
+        """Create a new SKILL.md skill folder in ~/Tandem/Skills/. Pass steps separated by newlines and triggers separated by commas."""
+        step_list = [s.strip() for s in str(steps or "").splitlines() if s.strip()]
+        trig_list = [t.strip() for t in str(triggers or "").split(",") if t.strip()]
+        return json.dumps(create_skill(config.home, name, description=description, steps=step_list, triggers=trig_list), ensure_ascii=False)
+    skills_create_tool.__name__ = skills_create_tool.__qualname__ = "skills.create"
+
+    def skills_list_tool() -> str:
+        """List all available Skills in ~/Tandem/Skills/ with triggers."""
+        return json.dumps(list_skill_summaries(config.home), ensure_ascii=False)
+    skills_list_tool.__name__ = skills_list_tool.__qualname__ = "skills.list"
+
+    def skills_test_tool(name: str, sample_task: str) -> str:
+        """Test whether a Skill's triggers match a sample task."""
+        return json.dumps(test_skill(config.home, name, sample_task), ensure_ascii=False)
+    skills_test_tool.__name__ = skills_test_tool.__qualname__ = "skills.test"
+
+    def clip_read_tool() -> str:
+        """Read current macOS clipboard text."""
+        return json.dumps(clipboard_read(), ensure_ascii=False)
+    clip_read_tool.__name__ = clip_read_tool.__qualname__ = "clipboard.read"
+
+    def clip_write_tool(text: str) -> str:
+        """Copy text to the macOS clipboard."""
+        return json.dumps(clipboard_write(text), ensure_ascii=False)
+    clip_write_tool.__name__ = clip_write_tool.__qualname__ = "clipboard.write"
+
+    def notes_search_tool(query: str, limit: int = 10) -> str:
+        """Search Apple Notes titles/body by keyword."""
+        return json.dumps(apple_notes_search(query, limit=limit), ensure_ascii=False)
+    notes_search_tool.__name__ = notes_search_tool.__qualname__ = "apple_notes.search"
+
+    def notes_create_tool(title: str, body: str) -> str:
+        """Create a new note in Apple Notes."""
+        return json.dumps(apple_notes_create(title, body), ensure_ascii=False)
+    notes_create_tool.__name__ = notes_create_tool.__qualname__ = "apple_notes.create"
+
+    def reminders_create_tool(title: str, list_name: str = "") -> str:
+        """Create a new reminder in Apple Reminders."""
+        return json.dumps(reminders_create(title, list_name=list_name), ensure_ascii=False)
+    reminders_create_tool.__name__ = reminders_create_tool.__qualname__ = "reminders.create"
+
+    phase9_local = (
+        loops_add_tool, loops_list_tool, loops_resolve_tool,
+        skills_create_tool, skills_list_tool, skills_test_tool,
+        clip_read_tool, clip_write_tool,
+        notes_search_tool, notes_create_tool, reminders_create_tool,
+    )
+
+    functions = (*registry_functions, *reach("local", (cards_tool(cards), news_podcast_tool, *phase9_local, *memory_tools(memory), *fs_tools(run_tokens))),
                  *reach("network", (*user_tools, *mail)))
     harness_runner = harness.Harness(
         config.home,
@@ -283,6 +385,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     scheduler = Scheduler(config.home, LoopClock(), cards=cards, routes={"job": dispatch_job, "automation": automations.on_schedule, UPDATES_ROUTE: updates.route}, heartbeat=heartbeat, post=post_heartbeat, dream=memory.dream)
     automations.schedule = lambda due, payload: scheduler.at(due, "automation", payload)
     automations.arm_all()
+    automations.run_catchup()
     store.subscribe(automations.on_store_change)
     store.subscribe(updates.on_store_change)
     scheduler.every(UPDATES_TICK, UPDATES_ROUTE)  # §22: Sunday review, month summary, renewals (idempotent by id)
@@ -426,18 +529,46 @@ def seed_demo() -> None:
 
 
 _STARTER_AUTOMATIONS = (
-    {"id": "auto-morning-brief", "n": "Morning Brief", "tk": "schedule", "tl": "Daily 07:30", "act": "Workflows/daily-brief — Calendar, Inbox & Goals summary", "ap": "None (read-only)", "box": "Workspace read-only", "last": "Ready", "on": True},
-    {"id": "auto-inbox-triage", "n": "Inbox Triage", "tk": "heartbeat", "tl": "Every 30 min", "act": "Workflows/inbox-triage — BM25 scoring & cited drafts", "ap": "Approval-Card for sends", "box": "Inbox read + draft", "last": "Ready", "on": True},
-    {"id": "auto-nightly-dreaming", "n": "Nightly Dreaming", "tk": "schedule", "tl": "Daily 02:30", "act": "Consolidate Memory/buffer.md into Memory/topics/ & conflict diffs", "ap": "None (memory-only)", "box": "Memory sandbox", "last": "Ready", "on": True},
-    {"id": "auto-weekly-fitness", "n": "Weekly Fitness Review", "tk": "schedule", "tl": "Sun 18:00", "act": "Workflows/weekly-fitness-review — Deterministic workout & goal recap", "ap": "None (read-only)", "box": "Fitness read-only", "last": "Ready", "on": True},
+    {"id": "auto-morning-brief", "n": "Morning Brief", "tk": "schedule", "tl": "every day 07:30", "act": "Workflows/daily-brief — Calendar, Inbox & Goals summary", "ap": "None (read-only)", "box": "Workspace read-only", "last": "Ready", "on": True, "category": "system"},
+    {"id": "auto-inbox-triage", "n": "Inbox Triage", "tk": "heartbeat", "tl": "every 30 min", "act": "Workflows/inbox-triage — BM25 scoring & cited drafts", "ap": "Approval-Card for sends", "box": "Inbox read + draft", "last": "Ready", "on": True, "category": "mail"},
+    {"id": "auto-nightly-dreaming", "n": "Nightly Dreaming", "tk": "schedule", "tl": "every day 02:30", "act": "Consolidate Memory/buffer.md into Memory/topics/ & conflict diffs", "ap": "None (memory-only)", "box": "Memory sandbox", "last": "Ready", "on": True, "category": "system"},
+    {"id": "auto-weekly-fitness", "n": "Weekly Fitness Review", "tk": "schedule", "tl": "Sun 18:00", "act": "Workflows/weekly-fitness-review — Deterministic workout & goal recap", "ap": "None (read-only)", "box": "Fitness read-only", "last": "Ready", "on": True, "category": "fitness"},
+)
+
+_NEWSLETTER_AUTOMATIONS = (
+    {"id": "auto-newsletter-morning", "n": "Morning Newsletter (AI & News)", "tk": "schedule", "tl": "every day 08:00", "act": "Build daily AI & Agents, Aktien & Depot, and Welt & Wirtschaft edition into Updates", "ap": "No external effect", "box": "Updates · Newsletter", "last": "Ready", "on": True, "category": "projects", "model": "code"},
+    {"id": "auto-newsletter-evening", "n": "Evening Newsletter (Abendausgabe)", "tk": "schedule", "tl": "every day 20:00", "act": "Build evening newspaper edition (5-6 pages + Git digest) into Updates", "ap": "No external effect", "box": "Updates · Newsletter", "last": "Ready", "on": True, "category": "projects", "model": "code"},
+)
+
+_STARTER_SUGGESTIONS = (
+    {"id": "sug-nl-cleanup", "title": "Newsletter cleanup", "category": "mail", "why": "Archive newsletters in bulk and ask before every move.", "ev": ["12 archived", "3 senders"], "tl": "Fri 17:00", "tk": "schedule", "act": "Run skill newsletter-cleanup"},
+    {"id": "sug-member-replies", "title": "Member questions", "category": "mail", "why": "Draft replies for recurring club member fee questions using your docs.", "ev": ["4 replies", "Satzung §7"], "tl": "Mail from a club member", "tk": "mail", "act": "Draft a reply with antwort-mitglied"},
+    {"id": "sug-tax-export", "title": "Monthly tax export", "category": "finance", "why": "Group and export receipts into research/exports/ on a regular cadence.", "ev": ["2 exports", "42 receipts"], "tl": "Mon 09:00", "tk": "schedule", "act": "Export receipts to research/exports/"},
 )
 
 
 def _ensure_starter_automations(store: Store) -> None:
-    if store.read({"entity": "automation"}):
+    existing = {row["id"] for row in store.read({"entity": "automation"})}
+    if not existing:
+        for row in _STARTER_AUTOMATIONS:
+            store.apply({"entity": "automation", "op": "insert", "data": row}, by="system")
+            existing.add(row["id"])
+    for row in _NEWSLETTER_AUTOMATIONS:
+        if row["id"] not in existing:
+            store.apply({"entity": "automation", "op": "insert", "data": row}, by="system")
+
+
+def _ensure_starter_suggestions(store: Store) -> None:
+    settings = store.settings_get()
+    if settings.get("automation.suggestions_seeded") or store.read({"entity": "automation_suggestion"}):
         return
-    for row in _STARTER_AUTOMATIONS:
-        store.apply({"entity": "automation", "op": "insert", "data": row}, by="system")
+    dismissed = set(settings.get("automation.dismissed") or [])
+    for row in _STARTER_SUGGESTIONS:
+        pattern = "|".join(str(row.get(k) or "").strip().casefold() for k in ("title", "tk", "act"))
+        if pattern in dismissed:
+            continue
+        store.apply({"entity": "automation_suggestion", "op": "insert", "data": row}, by="system")
+    store.settings_set({"automation.suggestions_seeded": True}, by="system")
 
 
 def main() -> None:
@@ -449,8 +580,15 @@ def main() -> None:
     # Step 3 detects harnesses before step 5 chooses a project folder (possibly an existing vault).
     if config.senses_port and not config_file(config.home, "owner.md").exists():
         copy_missing_templates(TEMPLATE_ROOT, config.home)
+    try:
+        synced = sync_missing_skills_and_workflows(TEMPLATE_ROOT, config.home)
+        if synced["Skills"] or synced["Workflows"]:
+            log.info("templates: synced %d skill file(s), %d workflow file(s)", len(synced["Skills"]), len(synced["Workflows"]))
+    except Exception:
+        log.exception("templates: skill/workflow sync failed")
     store = Store(config.home / "Data" / "tandem.db")
     _ensure_starter_automations(store)
+    _ensure_starter_suggestions(store)
     # Without a senses port (the brain started on its own) there is no one to relay sign-ins and keys to.
     senses = Senses(config) if config.senses_port else None
     hub = Hub(senses.auth_events) if senses else Hub()
@@ -545,8 +683,24 @@ def main() -> None:
         log.exception("folder migration plan failed")
     commands.update(_run_commands(modules.harness))
     commands.update(modules.automations.commands())
+    task_module = Tasks(store, modules.chat.send)
+    commands.update(task_module.commands())
+    commands.update(Suggestions(store, tasks=task_module, send=modules.chat.send, automations=modules.automations).commands())
+    sync_project_folders(config.home, store)
+    modules.scheduler.routes["projects.sync"] = lambda _payload=None: sync_project_folders(config.home, store)
+    modules.scheduler.every(300, "projects.sync")
     commands.update(modules.fitness.commands())
     commands.update(modules.updates.commands())
+    briefing_svc = BriefingService(config.home, store)
+    newsletter_svc = NewsletterService(config.home, store, updates=modules.updates)
+    commands.update(briefing_svc.commands())
+    commands.update(newsletter_svc.commands())
+    try:
+        pruned = modules.updates.prune_expired()
+        if pruned:
+            log.info("updates: pruned %d expired update(s)", pruned)
+    except Exception:
+        log.exception("updates: prune failed")
     commands.update(remote_commands(config.home))
     app = create_app(
         config,

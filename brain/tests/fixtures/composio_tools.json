@@ -563,6 +563,39 @@
   },
   "version": "20261208_00"
  },
+ "LINKEDIN_CREATE_ARTICLE_OR_URL_SHARE": {
+  "params": [
+   "commentary",
+   "url",
+   "title"
+  ],
+  "required": [
+   "commentary",
+   "url"
+  ],
+  "types": {
+   "commentary": "string",
+   "title": "string",
+   "url": "string"
+  },
+  "version": "20261211_00"
+ },
+ "LINKEDIN_CREATE_LINKED_IN_POST": {
+  "params": [
+   "commentary",
+   "visibility",
+   "author"
+  ],
+  "required": [
+   "commentary"
+  ],
+  "types": {
+   "author": "string",
+   "commentary": "string",
+   "visibility": "string"
+  },
+  "version": "20261211_00"
+ },
  "ONE_DRIVE_DOWNLOAD_FILE": {
   "params": [
    "drive_id",
@@ -1315,5 +1348,80 @@
    "per_page": "integer"
   },
   "version": "20260422_01"
+ },
+ "TWITTER_CREATION_OF_A_POST": {
+  "params": [
+   "text",
+   "quote_tweet_id",
+   "reply"
+  ],
+  "required": [
+   "text"
+  ],
+  "types": {
+   "quote_tweet_id": "string",
+   "reply": "object",
+   "text": "string"
+  },
+  "version": "20261211_00"
+ },
+ "VERCEL_ADD_ENVIRONMENT_VARIABLE": {
+  "params": [
+   "idOrName",
+   "key",
+   "value",
+   "target"
+  ],
+  "required": [
+   "idOrName",
+   "key",
+   "value"
+  ],
+  "types": {
+   "idOrName": "string",
+   "key": "string",
+   "target": "array",
+   "value": "string"
+  },
+  "version": "20261211_00"
+ },
+ "VERCEL_ADD_PROJECT_DOMAIN": {
+  "params": [
+   "idOrName",
+   "name"
+  ],
+  "required": [
+   "idOrName",
+   "name"
+  ],
+  "types": {
+   "idOrName": "string",
+   "name": "string"
+  },
+  "version": "20261211_00"
+ },
+ "VERCEL_CANCEL_DEPLOYMENT": {
+  "params": [
+   "id"
+  ],
+  "required": [
+   "id"
+  ],
+  "types": {
+   "id": "string"
+  },
+  "version": "20261211_00"
+ },
+ "VERCEL_GET_PROJECTS": {
+  "params": [
+   "limit",
+   "teamId"
+  ],
+  "required": [],
+  "types": {
+   "limit": "integer",
+   "teamId": "string"
+  },
+  "version": "20261211_00"
  }
 }

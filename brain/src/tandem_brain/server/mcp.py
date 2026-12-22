@@ -11,9 +11,6 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
-from mcp.server import MCPServer
-from mcp.shared.exceptions import MCPError
-
 from tandem_brain import __version__
 from tandem_brain.harness.context import CURRENT_RUN
 from tandem_brain.server.run_tokens import CURRENT_TOKEN, RunTokens
@@ -79,7 +76,10 @@ def create_mcp(
     tools: Iterable[Callable[..., Any]],
     *,
     approval_gate: ApprovalGate | None = None,
-) -> MCPServer:
+) -> Any:
+    from mcp.server import MCPServer
+    from mcp.shared.exceptions import MCPError
+
     server = MCPServer(name="tandem", version=__version__)
     for fn in tools:
         server.add_tool(fn)

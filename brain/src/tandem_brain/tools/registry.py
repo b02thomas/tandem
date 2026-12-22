@@ -15,6 +15,7 @@ from typing import Any
 
 from tandem_brain.calc.calendar import calendar_week
 from tandem_brain.automations import CATEGORIES, NO_FOLDER, default_category, folder_name
+from tandem_brain import tasks
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import ReadOnly, below
 from tandem_brain.screen import FreefallScreenEngine
@@ -198,47 +199,11 @@ def _invoke(
         store.apply({"entity": "event", "op": "delete", "id": eid}, by="agent")
         return {"ok": True, "deleted": eid}
     if name == "tasks.create":
-        title = str(args["title"]).strip()
-        if not title:
-            raise CommandError("bad_args", "Task title is required")
-        tasks = list(store.settings_get().get("workspace.tasks") or [])
-        item = {
-            "id": _id(),
-            "title": title,
-            "due": str(args.get("due") or "").strip(),
-            "project": str(args.get("project") or "").strip(),
-            "notes": str(args.get("notes") or "").strip(),
-            "status": "open",
-            "createdAt": datetime.now().astimezone().isoformat(timespec="seconds"),
-        }
-        tasks.append(item)
-        store.settings_set({"workspace.tasks": tasks}, by="agent")
-        return item
+        return tasks.tool_create(store, args)
     if name == "tasks.list":
-        status = str(args.get("status") or "open").strip().lower()
-        proj = str(args.get("project") or "").strip()
-        tasks = list(store.settings_get().get("workspace.tasks") or [])
-        filtered = [
-            t for t in tasks
-            if isinstance(t, dict)
-            and (status in {"", "all"} or str(t.get("status") or "open").lower() == status)
-            and (not proj or str(t.get("project") or "") == proj)
-        ]
-        return {"count": len(filtered), "tasks": filtered}
+        return tasks.tool_list(store, args)
     if name == "tasks.complete":
-        tid = str(args["task_id"]).strip()
-        tasks = list(store.settings_get().get("workspace.tasks") or [])
-        updated = None
-        for t in tasks:
-            if isinstance(t, dict) and t.get("id") == tid:
-                t["status"] = "done"
-                t["completedAt"] = datetime.now().astimezone().isoformat(timespec="seconds")
-                updated = t
-                break
-        if updated is None:
-            raise CommandError("not_found", f"No task {tid}")
-        store.settings_set({"workspace.tasks": tasks}, by="agent")
-        return updated
+        return tasks.tool_complete(store, args)
     if name == "app.open":
         import subprocess
         target = str(args["target"]).strip()

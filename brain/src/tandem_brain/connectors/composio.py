@@ -798,6 +798,47 @@ class DriveConnector:
         raise CommandError("not_ready", "Drive sharing requires an approved connector write slug")
 
 
+class LinkedInConnector:
+    """Approval-gated LinkedIn posting via Composio (never posts without Approval-Card + one-time grant)."""
+
+    def __init__(self, store: Store, client: Any):
+        self.store = store
+        self.client = client
+
+    async def post(self, card: dict[str, Any]) -> dict[str, Any]:
+        account, card_id = _require_approval(card, "Posting to LinkedIn")
+        text = str(card.get("draft") or card.get("body") or "").strip()
+        if not text:
+            raise CommandError("bad_card", "LinkedIn post draft cannot be empty")
+        if len(text) > 3000:
+            raise CommandError("bad_card", "LinkedIn post exceeds 3000 characters")
+        fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
+        url = str(fields.get("url") or "").strip()
+        slug = "LINKEDIN_CREATE_ARTICLE_OR_URL_SHARE" if url else "LINKEDIN_CREATE_LINKED_IN_POST"
+        args: dict[str, Any] = {"commentary": text} if not url else {"commentary": text, "url": url}
+        grant = await self.client.request_grant(slug, account, card_id)
+        return await self.client.execute(slug, account, args, grant=grant)
+
+
+class XConnector:
+    """Approval-gated X (Twitter) posting via Composio (never posts without Approval-Card + one-time grant)."""
+
+    def __init__(self, store: Store, client: Any):
+        self.store = store
+        self.client = client
+
+    async def post(self, card: dict[str, Any]) -> dict[str, Any]:
+        account, card_id = _require_approval(card, "Posting to X")
+        text = str(card.get("draft") or card.get("body") or "").strip()
+        if not text:
+            raise CommandError("bad_card", "X post draft cannot be empty")
+        if len(text) > 280:
+            raise CommandError("bad_card", "X post exceeds 280 characters")
+        slug = "TWITTER_CREATION_OF_A_POST"
+        grant = await self.client.request_grant(slug, account, card_id)
+        return await self.client.execute(slug, account, {"text": text}, grant=grant)
+
+
 def gmail_commands(store: Store, senses: Any, *, sync_mail=None) -> dict[str, Any]:
     async def sync(args: dict[str, Any]) -> dict[str, Any]:
         account = args.get("account")
@@ -1463,6 +1504,50 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
         files = await DriveConnector(client, toolkit).search(account, query)
         return {"files": files}
 
+    def prepare_social_post(args: dict[str, Any]) -> dict[str, Any]:
+        """Queue an editable LinkedIn or X post draft in Prepared for you (never posts directly)."""
+        if cards is None:
+            raise CommandError("not_ready", "Cards store is not configured")
+        platform = str(args.get("platform") or "").strip().lower()
+        if platform == "twitter":
+            platform = "x"
+        if platform not in {"linkedin", "x"}:
+            raise CommandError("bad_args", "platform must be 'linkedin' or 'x'")
+        text = str(args.get("text") or "").strip()
+        if not text:
+            raise CommandError("bad_args", "text is required")
+        limit = 280 if platform == "x" else 3000
+        if len(text) > limit:
+            raise CommandError("bad_args", f"{platform} post exceeds {limit} characters")
+        account = str(args.get("account") or "").strip()
+        if not account:
+            rows = store.read({"entity": "connection", "id": platform})
+            accts = rows[0].get("accts", []) if rows else []
+            active = next((a for a in accts if a.get("on") and a.get("connectedAccountId")), None)
+            account = str(active.get("connectedAccountId") or "") if active else ""
+        if not account.startswith("ca_"):
+            raise CommandError("not_connected", f"Connect an active {platform} account first")
+        label = "LinkedIn" if platform == "linkedin" else "X"
+        title = str(args.get("title") or f"{label} Post Draft").strip()[:120]
+        why = str(args.get("why") or f"Prepared {label} post draft — waits for your approval before publishing.").strip()
+        url = str(args.get("url") or "").strip()
+        tool = "LINKEDIN_CREATE_ARTICLE_OR_URL_SHARE" if (platform == "linkedin" and url) else ("LINKEDIN_CREATE_LINKED_IN_POST" if platform == "linkedin" else "TWITTER_CREATION_OF_A_POST")
+        card_id = cards.prepare({
+            "kind": "post",
+            "app": platform,
+            "src": platform,
+            "acct": account,
+            "agent": str(args.get("agent") or "main"),
+            "to": str(args.get("to") or f"{label} Feed"),
+            "title": title,
+            "why": why,
+            "cta": f"Post to {label}",
+            "tool": tool,
+            "draft": text,
+            "fields": {"platform": platform, **({"url": url} if url else {})},
+        })
+        return {"ok": True, "cardId": card_id, "platform": platform, "tool": tool}
+
     return {
         **gmail_commands(store, senses, sync_mail=sync),
         "connectors.link": link,
@@ -1476,5 +1561,6 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
         "connectors.trash_mail_batch": trash_mail_batch,
         "mail.cleanup_propose": cleanup_propose,
         "mail.draft_with_context": draft_with_context,
+        "social.prepare_post": prepare_social_post,
         "connectors.drive_search": drive_search,
     }

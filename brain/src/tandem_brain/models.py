@@ -4,7 +4,6 @@ the sign-ins and keys: the brain only knows the gateway's address and the launch
 from typing import Any
 
 import httpx
-from langchain_openai import ChatOpenAI
 
 from tandem_brain.config import Config
 from tandem_brain.errors import CommandError
@@ -29,9 +28,11 @@ class Models:
             raise CommandError("senses_error", "Senses returned an invalid model list")
         return models
 
-    def chat_model(self, model_id: str, **options) -> ChatOpenAI:
+    def chat_model(self, model_id: str, **options) -> Any:
         """A LangChain chat model for `model_id` ("provider:model", as GET /v1/models lists it). A harness-only model
         (Claude by subscription) is refused by the gateway with the error code `use_harness`."""
+        from langchain_openai import ChatOpenAI
+
         return ChatOpenAI(
             base_url=f"{self._config.senses_url}/v1",
             api_key=self._config.token,

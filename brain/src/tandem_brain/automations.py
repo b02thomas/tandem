@@ -98,6 +98,40 @@ def _stamp(moment: datetime) -> str:
     return moment.strftime("%a %d %b %H:%M")
 
 
+def _today_scheduled_time(text: str, now: datetime) -> datetime | None:
+    """If `text` is a daily/weekday schedule that should fire on `now.date()`, return today's wall-clock datetime."""
+    raw = re.sub(r"\s+", " ", (text or "").strip().lower())
+    daily = re.fullmatch(rf"(?:(?:every day|daily|each day) )?{_CLOCK}", raw)
+    weekly = None if daily else re.fullmatch(rf"(?:every )?({_DAY_NAMES})s? {_CLOCK}", raw)
+    match = daily or weekly
+    if not match:
+        return None
+    if weekly:
+        target = next(i for i, (short, full) in enumerate(_DAYS) if weekly.group(1) in (short, full))
+        if now.weekday() != target:
+            return None
+    hour_text, minute_text, half = match.groups()[-3:]
+    hour, minute = int(hour_text), int(minute_text)
+    if half:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if half == "pm" else 0)
+    if hour > 23 or minute > 59:
+        return None
+    return _wall_clock(now.date(), hour, minute, now.tzinfo)
+
+
+def is_catchup_due(row: dict[str, Any], now: datetime) -> bool:
+    """True when an enabled timed automation missed today's run (e.g. Mac booted late) and has catch-up enabled."""
+    if not row.get("on") or row.get("tk") not in TIMED or not row.get("catchUp", True):
+        return False
+    today_iso = now.date().isoformat()
+    if str(row.get("lastRunDate") or "") == today_iso:
+        return False
+    due_today = _today_scheduled_time(str(row.get("tl") or ""), now)
+    return due_today is not None and due_today <= now
+
+
 def _pattern(row: dict[str, Any]) -> str:
     return "|".join(str(row.get(key) or "").strip().casefold() for key in ("title", "tk", "act"))
 
@@ -264,6 +298,27 @@ class Automations:
     def arm_all(self) -> int:
         return sum(self.arm(row) for row in self.store.read({"entity": "automation"}))
 
+    def run_catchup(self) -> int:
+        """Launch missed scheduled automations for today once (e.g. Mac booted after 07:30)."""
+        now = self.now()
+        started = 0
+        for row in self.store.read({"entity": "automation"}):
+            if not is_catchup_due(row, now):
+                continue
+            if not row.get("model") or self.busy(row["id"]):
+                continue
+            today_iso = now.date().isoformat()
+            last_dates = dict(self.store.settings_get().get("automation.last_run_dates") or {})
+            last_dates[row["id"]] = today_iso
+            self.store.settings_set({"automation.last_run_dates": last_dates}, by="system")
+            try:
+                self._launch({**row, "lastRunDate": today_iso}, catch_up=True)
+                started += 1
+            except RuntimeError:
+                # No running event loop (e.g. synchronous unit test)
+                continue
+        return started
+
     def on_store_change(self, event: dict[str, Any]) -> None:
         """Re-plans an automation immediately when edited or deleted via store.apply."""
         if event.get("entity") != "automation" or not event.get("id"):
@@ -318,8 +373,9 @@ class Automations:
             "automation": row["id"]}}, by="system")
         return run_id
 
-    def _launch(self, row: dict[str, Any]) -> dict[str, str]:
-        run_id = self._log_run(row, "running", "started")
+    def _launch(self, row: dict[str, Any], *, catch_up: bool = False) -> dict[str, str]:
+        detail = f"nachgeholt · geplant {row.get('tl') or row.get('tk')}" if catch_up else "started"
+        run_id = self._log_run(row, "running", detail)
         task = asyncio.get_running_loop().create_task(self._execute(row, run_id))
         self._tasks.add(task)
         self._running[row["id"]] = task
@@ -346,8 +402,12 @@ class Automations:
             self.store.apply({"entity": "automation_run", "op": "update", "id": run_id,
                               "data": {"st": "failed", "d": seconds, "x": detail[:200]}}, by="system")
         if self.store.read({"entity": "automation", "id": row["id"]}):
+            now = self.now()
             self.store.apply({"entity": "automation", "op": "update", "id": row["id"],
-                              "data": {"last": _stamp(self.now())}}, by="system")
+                              "data": {"last": _stamp(now)}}, by="system")
+            last_dates = dict(self.store.settings_get().get("automation.last_run_dates") or {})
+            last_dates[row["id"]] = now.date().isoformat()
+            self.store.settings_set({"automation.last_run_dates": last_dates}, by="system")
         if status == "waiting" and harness_run:
             self._waiting_runs()[harness_run] = (run_id, row)
         if status == "failed":

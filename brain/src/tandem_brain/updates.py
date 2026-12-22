@@ -22,11 +22,14 @@ from tandem_brain.store import Store
 
 log = logging.getLogger(__name__)
 
-AREAS = ("system", "health", "fitness", "finance", "agents")  # also the Mission Control order (§22)
+AREAS = ("system", "newsletter", "health", "fitness", "finance", "agents")  # also the Mission Control order (§22)
 ROUTE = "updates"
 TICK = timedelta(hours=1)
 THRESHOLD = "fitness.recovery_threshold"
 DEFAULT_THRESHOLD = 50
+RETENTION_KEY = "updates.retention_days"
+ALLOWED_RETENTION_DAYS = (2, 3, 7)
+DEFAULT_RETENTION_DAYS = 3
 REMINDER_TOOL = "updates.reminder"
 WEEK_REVIEW = (6, 20)  # Sunday 20:00
 RENEWAL_DAYS = 7
@@ -63,7 +66,71 @@ class Updates:
     # --- commands (§22) ------------------------------------------------------------------------------------------
 
     def commands(self) -> dict[str, Any]:
-        return {"updates.list": self.list, "updates.read": self.read, "updates.read_all": self.read_all, "updates.act": self.act}
+        return {
+            "updates.list": self.list,
+            "updates.read": self.read,
+            "updates.read_all": self.read_all,
+            "updates.act": self.act,
+            "updates.remove": self.remove,
+            "updates.cleanup": self.cleanup,
+            "updates.get_retention": lambda _args: {"days": self.retention_days(), "allowed": list(ALLOWED_RETENTION_DAYS)},
+            "updates.set_retention": self.set_retention,
+        }
+
+    def retention_days(self) -> int:
+        val = self.store.settings_get().get(RETENTION_KEY, DEFAULT_RETENTION_DAYS)
+        try:
+            days = int(val)
+        except (TypeError, ValueError):
+            return DEFAULT_RETENTION_DAYS
+        return days if days in ALLOWED_RETENTION_DAYS else DEFAULT_RETENTION_DAYS
+
+    def set_retention(self, args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            days = int((args or {}).get("days"))
+        except (TypeError, ValueError):
+            raise CommandError("bad_args", f"days must be one of {ALLOWED_RETENTION_DAYS}") from None
+        if days not in ALLOWED_RETENTION_DAYS:
+            raise CommandError("bad_args", f"days must be one of {ALLOWED_RETENTION_DAYS}")
+        self.store.settings_set({RETENTION_KEY: days}, by="you")
+        pruned = self.prune_expired()
+        return {"days": days, "pruned": pruned}
+
+    def prune_expired(self, *, days: int | None = None) -> int:
+        """Delete non-critical updates older than the configured retention period (2, 3 or 7 days)."""
+        ttl = days if isinstance(days, int) and days > 0 else self.retention_days()
+        cutoff = self.clock() - timedelta(days=ttl)
+        removed = 0
+        for row in self.store.read({"entity": "notification"}):
+            if row.get("area") not in AREAS or row.get("pinned"):
+                continue
+            raw_ts = str(row.get("created_at") or "").strip()
+            if not raw_ts:
+                continue
+            try:
+                created = datetime.fromisoformat(raw_ts)
+                if created.tzinfo is None:
+                    created = created.replace(tzinfo=cutoff.tzinfo)
+            except ValueError:
+                continue
+            if created < cutoff:
+                self.store.apply({"entity": "notification", "op": "delete", "id": row["id"]}, by="system")
+                removed += 1
+        return removed
+
+    def remove(self, args: dict[str, Any]) -> dict[str, Any]:
+        row = self._row(args.get("id"))
+        self.store.apply({"entity": "notification", "op": "delete", "id": row["id"]}, by="you")
+        return {"id": row["id"], "removed": True}
+
+    def cleanup(self, _args: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Remove expired and already-read updates immediately."""
+        removed = self.prune_expired()
+        for row in self.list({}):
+            if row.get("read") and not row.get("pinned"):
+                self.store.apply({"entity": "notification", "op": "delete", "id": row["id"]}, by="you")
+                removed += 1
+        return {"removed": removed}
 
     def list(self, args: dict[str, Any]) -> list[dict[str, Any]]:
         area = self._area(args.get("area"))
@@ -109,11 +176,16 @@ class Updates:
     # --- producers -----------------------------------------------------------------------------------------------
 
     def post(self, key: str, kind: str, area: str, title: str, body: str = "", *, action: dict[str, Any] | None = None,
-             go: str = "updates", read: bool = False) -> str:
+             go: str = "updates", read: bool = False, bullets: list[dict[str, str]] | None = None,
+             edition: dict[str, Any] | None = None) -> str:
         """Writes the update `key` once; a second call with the same key updates its text and keeps its read state."""
         now = self.clock()
-        data = {"kind": kind, "area": area, "title": title[:120], "body": body[:240], "time": now.strftime("%H:%M"),
-                "go": go, "action": action}
+        data: dict[str, Any] = {"kind": kind, "area": area, "title": title[:120], "body": body[:240], "time": now.strftime("%H:%M"),
+                                "go": go, "action": action}
+        if bullets is not None:
+            data["bullets"] = list(bullets)[:3]
+        if edition is not None:
+            data["edition"] = edition
         uid = _uid(key)
         existing = self.store.read({"entity": "notification", "id": uid})
         if existing:
@@ -163,7 +235,7 @@ class Updates:
     async def route(self, _payload: Any = None) -> None:
         """The hourly tick: Sunday review, month summary, renewals, goals. Every one is idempotent by its id."""
         now = self.clock()
-        steps = {"week_review": lambda: self._week_review(now), "month_summary": lambda: self._month_summary(now),
+        steps = {"prune": self.prune_expired, "week_review": lambda: self._week_review(now), "month_summary": lambda: self._month_summary(now),
                  "renewals": lambda: self._renewals(now), "goals": self._goal_check}
         for name, step in steps.items():
             try:

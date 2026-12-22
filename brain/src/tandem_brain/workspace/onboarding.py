@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,8 @@ def workspace_commands(
         "workspace.create": lambda args: create_workspace(home, store, args, template_root=template_root),
         "workspace.profile": lambda _args: load_profile(home, store),
         "workspace.read_asset": lambda args: read_project_asset(home, store, args),
+        "projects.sync": lambda _args: sync_project_folders(home, store),
+        "projects.create": lambda args: create_project_folder(home, store, args),
         "workspace.skill_list": lambda _: provider_skills.listing(home),
         "workspace.skill_change": lambda args: provider_skills.change(home, args),
         "onboarding.finish": finish,
@@ -379,19 +382,74 @@ def read_project_asset(home: str | Path, store: Store, args: dict[str, Any]) -> 
     }
 
 
+def _folder_key(name: str) -> str:
+    """Folder names compared as the Mac's file system does: without case, umlauts in one form."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def sync_project_folders(home: str | Path, store: Store) -> dict[str, Any]:
+    """Brings the project list in line with the folders on disk (`projects.sync`): a new folder becomes a project, a
+    project whose folder is gone is marked `missing`. Nothing is ever deleted; the mark goes when the folder is back.
+    A root that cannot be read (drive not mounted, no permission) changes nothing."""
+    root = _projects_root(home, store)
+    try:
+        folders = {_folder_key(p.name): p.name for p in root.iterdir()
+                   if p.is_dir() and not p.name.startswith(".") and p.name not in _SKIP_PROJECT_DIRS}
+    except OSError:
+        return {"ok": False, "added": [], "missing": []}
+    rows = store.read({"entity": "project"})
+    before = {row["id"] for row in rows}
+    if set(folders) - {_folder_key(row.get("folder") or row["name"]) for row in rows}:
+        sync_second_brain_projects(root, store)
+        rows = store.read({"entity": "project"})
+    for row in rows:
+        folder = folders.get(_folder_key(row.get("folder") or row["name"]))
+        change: dict[str, Any] = {}
+        if folder and row.get("folder") != folder:
+            change["folder"] = folder
+        if bool(row.get("missing")) != (folder is None):
+            change["missing"] = folder is None
+        if change:
+            store.apply({"entity": "project", "op": "update", "id": row["id"], "data": change}, by="system")
+    rows = store.read({"entity": "project"})
+    return {"ok": True, "added": [r["id"] for r in rows if r["id"] not in before], "missing": [r["id"] for r in rows if r.get("missing")]}
+
+
+def create_project_folder(home: str | Path, store: Store, args: dict[str, Any]) -> dict[str, str]:
+    """`projects.create`: the folder on disk first, then the project from it, so both always match."""
+    name = " ".join(str(args.get("name") or "").split())
+    if not name or name.startswith(".") or any(c in name for c in "/\\:") or name in _SKIP_PROJECT_DIRS:
+        raise CommandError("bad_args", "Enter a project name without / \\ or :")
+    folder = _projects_root(home, store) / name
+    if folder.exists():
+        raise CommandError("already_exists", f"There is already a folder {name}")
+    try:
+        for slot in ("context", "research", "sources", "skills", "code"):
+            (folder / slot).mkdir(parents=True)
+        (folder / "AGENTS.md").write_text(f"# {name} · Agent Rules\n\n- Read `context/` first.\n- Keep files in `sources/` unchanged.\n", encoding="utf-8")
+    except OSError as error:
+        raise CommandError("write_failed", f"Could not create {folder}: {error.strerror or error}") from None
+    sync_project_folders(home, store)
+    row = next(r for r in store.read({"entity": "project"}) if _folder_key(r.get("folder") or r["name"]) == _folder_key(name))
+    keywords = [k.strip() for k in args.get("keywords") or [] if isinstance(k, str) and k.strip()]
+    change = {"missing": False, **({"kw": keywords} if keywords else {})}
+    store.apply({"entity": "project", "op": "update", "id": row["id"], "data": change}, by="you")
+    return {"id": row["id"]}
+
+
 def sync_second_brain_projects(root: Path, store: Store) -> None:
     """Ensure folders inside the Second Brain root are represented in the store's project tables."""
     if not root.is_dir():
         return
     existing_projects = {row["id"]: row for row in store.read({"entity": "project"})}
-    existing_by_name = {row["name"].casefold(): row["id"] for row in existing_projects.values()}
+    existing_by_name = {_folder_key(row.get("folder") or row["name"]): row["id"] for row in existing_projects.values()}
     existing_file_rows = {row["id"]: row for row in store.read({"entity": "project_file"})}
     existing_files = set(existing_file_rows)
 
     for entry in sorted(root.iterdir(), key=lambda p: p.name.casefold()):
         if not entry.is_dir() or entry.name.startswith(".") or entry.name in _SKIP_PROJECT_DIRS:
             continue
-        project_id = existing_by_name.get(entry.name.casefold())
+        project_id = existing_by_name.get(_folder_key(entry.name))
         if project_id is None:
             base = _project_slug(entry.name)
             project_id = base
@@ -399,10 +457,10 @@ def sync_second_brain_projects(root: Path, store: Store) -> None:
             while project_id in existing_projects:
                 project_id = f"{base}-{suffix}"
                 suffix += 1
-            row = {"id": project_id, "name": entry.name, "mono": _project_mono(entry.name), "kw": [entry.name], "agent": None}
+            row = {"id": project_id, "name": entry.name, "mono": _project_mono(entry.name), "kw": [entry.name], "agent": None, "folder": entry.name}
             store.apply({"entity": "project", "op": "insert", "data": row}, by="system")
             existing_projects[project_id] = row
-            existing_by_name[entry.name.casefold()] = project_id
+            existing_by_name[_folder_key(entry.name)] = project_id
 
         for dirpath, dirs, filenames in os.walk(entry):
             dirs[:] = sorted(
@@ -510,6 +568,31 @@ def copy_missing_templates(source: Path, destination: Path) -> None:
         elif not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(item, target)
+
+
+def sync_missing_skills_and_workflows(source: Path, destination: Path) -> dict[str, list[str]]:
+    """Non-destructively copy missing template Skills/ and Workflows/ into an existing workspace (Phase 8 M37 · T37.1)."""
+    added: dict[str, list[str]] = {"Skills": [], "Workflows": []}
+    for folder in ("Skills", "Workflows"):
+        src_dir = source / folder
+        if not src_dir.is_dir():
+            continue
+        dst_dir = destination / folder
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for item in sorted(src_dir.rglob("*")):
+            if item.name == ".gitkeep":
+                continue
+            rel = item.relative_to(src_dir)
+            target = dst_dir / rel
+            if target.is_symlink():
+                continue
+            if item.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, target)
+                added[folder].append(rel.as_posix())
+    return added
 
 
 def _locations(root: Path) -> dict[str, str]:

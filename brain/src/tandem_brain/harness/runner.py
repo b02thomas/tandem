@@ -10,9 +10,10 @@ import subprocess
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+if TYPE_CHECKING:
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import config_file
@@ -154,6 +155,8 @@ class Harness:
         self._states: dict[str, str] = {}
 
     async def open(self) -> Harness:
+        from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         self._saver_context = AsyncSqliteSaver.from_conn_string(str(self.state_path))
         self.checkpointer = await self._saver_context.__aenter__()
