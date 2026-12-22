@@ -9,7 +9,7 @@
       "target": { "type": "string", "description": "Target app or 'front'." },
       "mode": { "type": "string", "enum": ["dry_run", "background", "drive"] },
       "steps": { "type": "array", "items": { "type": "object" }, "description": "Optional concrete steps to execute." },
-      "approved": { "type": "boolean" }
+      "approved": { "type": "boolean", "description": "Ignored. Only the user's own click on the Approval-Card approves a step; it and the steps after it then run by themselves." }
     },
     "required": ["goal"],
     "additionalProperties": false

@@ -85,6 +85,7 @@ def create_registry(
 ) -> ToolRegistry:
     """Build the bound callables consumed by the in-process agent and /mcp."""
     _SCREEN_ENGINE.cards = cards
+    _SCREEN_ENGINE.on_step = (lambda step: publish_event("screen.step", step)) if publish_event is not None else None
     schemas = load_schemas()
     functions = []
     for name, schema in schemas.items():
@@ -729,7 +730,6 @@ def _invoke(
             direction=args.get("direction", "down"),
             seconds=args.get("seconds"),
             mode=args.get("mode", "dry_run"),
-            approved=bool(args.get("approved", False)),
         )
         if publish_event is not None and isinstance(res, dict) and res.get("ok") and not res.get("dry_run"):
             label = str(args.get("target_label") or args.get("action") or "Ziel")
@@ -745,7 +745,6 @@ def _invoke(
             target=args.get("target", "front"),
             mode=args.get("mode", "dry_run"),
             steps=args.get("steps"),
-            approved=bool(args.get("approved", False)),
         )
     if name == "stage.open":
         global _LAST_STAGE_URL

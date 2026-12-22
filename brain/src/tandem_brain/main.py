@@ -50,6 +50,7 @@ from tandem_brain.newsletter import (
     CUSTOM_AUTOMATION_PREFIX, NewsletterService, build_podcast_script, get_config, sync_custom_automations,
 )
 from tandem_brain.tools.registry import create_registry
+from tandem_brain.screen.announce import announced
 from tandem_brain.voice import VoiceBridge
 from tandem_brain.workspace import load as load_workspace
 from tandem_brain.workspace import migrate_folders
@@ -144,6 +145,9 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
                 return LinkedInConnector(store, client).post(approved)
             if card.get("src") == "x":
                 return XConnector(store, client).post(approved)
+
+        if not card.get("run") and card.get("tool") == "screen.act":  # no run waits for it: the brain carries it out itself
+            return asyncio.to_thread(_SCREEN_ENGINE.run_card, card)
         if (card.get("fields") or {}).get("mcp_approval") and cli_approvals.resolve(card, approved=True):
             return {"status": "approved_cli_tool"}
         return resume_from_card(harness_runner, card)
@@ -412,6 +416,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         tool_schemas=tool_registry.listing(),
         tool_functions=functions,
         publish_event=hub.publish,
+        on_owner=lambda: _screen_control("reset"),
     )
     return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat, voice, automations, fitness, updates, cli_approvals)
 
@@ -694,6 +699,8 @@ def main() -> None:
     commands["memory.note"] = lambda args: {"id": modules.memory.note(args.get("text", ""), args.get("source", ""))}
     commands.update(modules.chat.commands())
     commands.update(_card_commands(modules.cards))
+    for name in ("chat.send", "chat.mention", "cards.decide"):
+        commands[name] = _after_abort(commands[name])
     commands["workspace.migrate_folders.plan"] = lambda _args: migrate_folders.plan(config.home, store)
     commands["workspace.migrate_folders.prepare"] = lambda _args: migrate_folders.prepare(config.home, store, modules.cards)
     try:
@@ -726,7 +733,7 @@ def main() -> None:
     app = create_app(
         config,
         commands=commands,
-        events=hub.stream,
+        events=announced(hub.stream, senses) if senses else hub.stream,
         publish_event=hub.publish,
         tool_functions=modules.tools,
         harness=modules.harness,
@@ -796,7 +803,13 @@ def _screen_control(action: str) -> dict[str, Any]:
     from tandem_brain.tools.registry import _SCREEN_ENGINE
 
     if action == "abort":
-        _SCREEN_ENGINE.gate.aborted = True
+        _SCREEN_ENGINE.abort()
+        if _SCREEN_ENGINE.cards is not None:  # an approved step still in its undo time goes back to open
+            for card in _SCREEN_ENGINE.cards.list({"status": "pending", "tool": "screen.act"}):
+                try:
+                    _SCREEN_ENGINE.cards.undo(card["id"])
+                except CommandError:
+                    pass  # it is running already, and the abort has just ended it
         return {"ok": True, "aborted": True}
     if action == "reset":
         _SCREEN_ENGINE.gate.reset()
@@ -888,6 +901,15 @@ def _list_available_skills(home: Path, store: Store, args: dict[str, Any]) -> di
         })
 
     return {"skills": items}
+
+def _after_abort(handler: Any) -> Any:
+    """A command only the owner sends: whatever they say or approve next ends an Esc Esc (see _screen_control)."""
+    def call(args: dict[str, Any]) -> Any:
+        if args.get("decision") != "dismiss":
+            _screen_control("reset")
+        return handler(args)
+
+    return call
 
 
 def _list_workspace_tools(home: Path, tools: tuple[Any, ...]) -> dict[str, Any]:

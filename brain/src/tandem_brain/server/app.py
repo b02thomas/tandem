@@ -231,6 +231,7 @@ def create_app(
             body = await request.json()
             if not isinstance(body, dict):
                 raise ValueError
+            voice.on_owner()
             result = await voice.chat_turn(
                 agent=str(body.get("agent") or "main"),
                 text=str(body.get("text") or ""),

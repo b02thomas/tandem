@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from datetime import datetime
+import asyncio
 import inspect
 import json
 from pathlib import Path
@@ -63,7 +64,9 @@ class VoiceBridge:
         tool_schemas: Sequence[dict[str, Any]] = (),
         tool_functions: Sequence[Callable[..., Any]] = (),
         publish_event: Callable[[str, dict[str, Any]], None] | None = None,
+        on_owner: Callable[[], None] = lambda: None,
     ):
+        self.on_owner = on_owner  # the owner said something (not a tool, not a schedule)
         self.home = Path(home).expanduser().resolve()
         self.store = store
         self.chat = chat
@@ -175,7 +178,8 @@ class VoiceBridge:
 
         self.set_state("executing", tool=clean_name, via="gemini-live")
         try:
-            res = fn(**call_args)
+            # A screen action takes seconds: on the loop it would hold up the whole brain, Esc Esc included.
+            res = await asyncio.to_thread(fn, **call_args) if clean_name.startswith(("screen.", "screen_")) else fn(**call_args)
             if inspect.isawaitable(res):
                 res = await res
             text = res if isinstance(res, str) else json.dumps(res, ensure_ascii=False)
@@ -243,6 +247,8 @@ class VoiceBridge:
         assistant_text = str(assistant or "").strip()
         if not user_text and not assistant_text:
             raise CommandError("bad_args", "voice turn requires user or assistant text")
+        if user_text:
+            self.on_owner()
         now = datetime.now().astimezone().strftime("%H:%M")
         inserted: list[str] = []
         if session_id:
