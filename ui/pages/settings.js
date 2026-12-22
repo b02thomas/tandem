@@ -32,6 +32,19 @@ async function loadSafetyData(force = false) {
     }).catch(() => { ST.perms = {}; });
   }
 }
+// The orb's look (sphere.js options): setting, title, explanation, choices.
+const ORB_LOOK = [
+  ['orbDensity', 'Points', 'How many dots the orb is made of', [['low', 'Few'], ['normal', 'Normal'], ['high', 'Many']]],
+  ['orbTempo', 'Tempo', 'How fast it turns and the light moves', [['calm', 'Calm'], ['normal', 'Normal'], ['lively', 'Lively']]],
+  ['orbGlow', 'Brightness', 'How strong the light is', [['soft', 'Soft'], ['normal', 'Normal'], ['strong', 'Strong']]],
+  ['orbMotion', 'Motion', 'System follows the reduced motion setting of your computer', [['system', 'System'], ['reduced', 'Reduced']]],
+];
+// The preview goes through what the orb does in real use.
+const ORB_SHOW = ['idle', 'listen', 'think', 'talk'];
+const orbPreview = () => {
+  const cv = document.getElementById('orb-preview');
+  if (cv && !cv.dataset.live) { cv.dataset.live = '1'; requestAnimationFrame(J.globe(cv, () => ORB_SHOW[Math.floor(performance.now() / 2600) % ORB_SHOW.length])); }
+};
 const TABS = () => [
   ['lang', J.t('Sprache', 'Language'), 'globe'],
   ['appearance', J.t('Darstellung', 'Appearance'), 'palette'],
@@ -257,8 +270,10 @@ function settingsBody() {
     const hk = normalizeHotkeys(S.hotkeys);
     const summary = `${formatHotkey(hk.talk)} talk · ${formatHotkey(hk.type)} type · ${formatHotkey(hk.area, { drag: true })} area · ${formatHotkey(hk.workspace)} workspace`;
     const hkSel = (slot, cur, opts) => `<select class="inp" style="width:150px" data-in="set-hk" data-v="${slot}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-    return `<div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:14px"><div style="width:72px;height:72px">${J.orbSvg(72)}</div><div class="sp"><b>The orb lives in two places</b><div class="small sub" style="margin-top:4px;line-height:1.5">Window open: docked in the ask bar (click to talk). Window closed: it flies out and follows your cursor; click for Talk · Look · Draw · Open workspace, double-click to reopen.</div></div><button class="btn a" data-act="close-win">Try it: close window</button></div>
+    return `<div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:14px"><canvas id="orb-preview" style="width:72px;height:72px;flex-shrink:0" role="img" aria-label="Preview of the orb"></canvas><div class="sp"><b>The orb lives in two places</b><div class="small sub" style="margin-top:4px;line-height:1.5">Window open: docked in the ask bar (click to talk). Window closed: it flies out and follows your cursor; click for Talk · Look · Draw · Open workspace, double-click to reopen.</div></div><button class="btn a" data-act="close-win">Try it: close window</button></div>
     <div class="lbl" style="margin-bottom:10px">Orb color</div><div class="sw" style="margin-bottom:16px">${['amber', 'blue', 'emerald', 'mono'].map((k) => `<button class="${S.orbTheme === k ? 'on' : ''}" data-act="set-orb" data-v="${k}" style="height:44px">${J.orbSvg(28, k)}${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
+    <div class="lbl" style="margin-bottom:10px">Orb style</div><div class="sw" style="margin-bottom:16px">${[['mond', 'Mondlicht'], ['aurora', 'Living Aurora']].map(([k, l]) => `<button class="${S.orbStyle === k ? 'on' : ''}" aria-pressed="${S.orbStyle === k}" data-act="set-orb-look" data-k="orbStyle" data-v="${k}" style="height:44px">${J.orbSvg(28, null, k)}${l}</button>`).join('')}</div>
+    ${ORB_LOOK.map(([k, title, sub, opts]) => setRow(title, sub, `<div class="seg sm" role="group" aria-label="${title}">${opts.map(([v, l]) => `<button class="${S[k] === v ? 'on' : ''}" aria-pressed="${S[k] === v}" data-act="set-orb-look" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</div>`)).join('')}
     ${setRow('Follow the cursor', 'When the window is closed, the orb trails your mouse', tog(S.orbFollow, 'set-follow'))}${setRow('Show orb in the window', 'Docked in the ask bar; turn off to show a plain mic', tog(S.orbShow, 'set-orbshow'))}${setRow('Active hotkeys', esc(summary), `<span class="kbd" data-hk-summary>${esc(formatHotkey(hk.workspace))}</span>`)}
     <div class="lbl" style="margin:18px 0 6px">Shortcuts · applied live</div>
     ${setRow('Talk (push-to-talk)', 'Hold to speak, release to send', hkSel('talk', hk.talk.join(','), TALK_PRESETS))}
@@ -334,6 +349,7 @@ function settingsBody() {
 J.page('settings', {
   title: () => J.t('Einstellungen', 'Settings'), icon: 'gear', sub: () => (TABS().find((t) => t[0] === ST.tab) || TABS()[0])[1],
   onGo: (o) => { if (o.tab) ST.tab = o.tab; if (J.isRemote && ST.tab === 'orb') ST.tab = 'devices'; if (ST.tab === 'devices' && !J.isRemote) loadRemote(true); if (ST.tab === 'tools') loadLiveTools(true); if (ST.tab === 'voice') loadVoiceCatalog(true); if (ST.tab === 'safety') loadSafetyData(true); },
+  after: orbPreview,
   render() { J.setCtx({ activeView: 'settings', tab: ST.tab, selection: null }); const allTabs = TABS(); const tabs = J.isRemote ? allTabs.filter(([k]) => ['lang', 'devices', 'appearance', 'chat'].includes(k)) : allTabs; return `<div style="display:flex;gap:28px;max-width:1040px"><nav class="setnav" aria-label="${J.t('Einstellungen', 'Settings')}">${tabs.map(([k, l, i]) => `<button class="${ST.tab === k ? 'on' : ''}" data-act="set-tab" data-v="${k}" ${ST.tab === k ? 'aria-current="page"' : ''}>${ic(i, 15)}${k === 'devices' && J.isRemote ? 'Web-Client' : l}</button>`).join('')}</nav><div class="sp" style="min-width:0">${settingsBody()}</div></div>`; },
   prd: {
     goal: 'All personal configuration in one place, reached only through the gear at the bottom of the sidebar.',
@@ -434,6 +450,7 @@ J.act['set-lang'] = async (el) => { const v = el.dataset.v === 'en' ? 'en' : 'de
 J.act['set-reply-lang'] = async (el) => { const v = ['auto', 'de', 'en'].includes(el.dataset.v) ? el.dataset.v : 'auto'; await J.set({ 'ui.replyLang': v }); J.refresh(); };
 J.act['set-accent'] = (el) => setP('accent', el.dataset.v);
 J.act['set-density'] = (el) => setP('density', el.dataset.v);
+J.act['set-orb-look'] = (el) => setP(el.dataset.k, el.dataset.v);
 J.act['set-orb'] = (el) => setP('orbTheme', el.dataset.v);
 J.act['set-av'] = (el) => setP('jarvisAv', el.dataset.v);
 J.act['set-follow'] = () => setP('orbFollow', !J.S.orbFollow);

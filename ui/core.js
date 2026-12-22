@@ -1,5 +1,6 @@
 /* Tandem workspace — core: state, shell, dialogs, notifications, orb, ask bar, palette, PRD drawer.
    Data comes only from ui/brain.js: J.agents, J.lanes and J.notifs read its cache, writes go through commands. */
+import './sphere.js';
 import { apply, getProfile, on, read, refresh, request, setSettings, setting, watch } from './brain.js';
 
 export const J = {};
@@ -101,18 +102,11 @@ J.icons = P;
 J.APPNAME = 'Tandem';
 J.ic = (n, s = 16, sw = 1.8) => `<svg class="ic" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${P[n] || ''}</svg>`;
 
-/* ---------- orb drawing (Tandem dot-sphere) ---------- */
-const ORB_PAL = { amber: ['#FBBF24', '#F59E0B', '#92400E'], blue: ['#7DD3FC', '#3B82F6', '#1E3A8A'], emerald: ['#6EE7B7', '#10B981', '#065F46'], mono: ['#FFFFFF', '#A1A1AA', '#3F3F46'] };
-J.orbSvg = (size, pal) => {
-  const c = ORB_PAL[pal || J.S.orbTheme] || ORB_PAL.amber; const d = [];
-  for (let i = 0; i < 95; i++) {
-    const y = 1 - (2 * (i + 0.5)) / 95, r = Math.sqrt(1 - y * y), a = i * 2.39996, x = Math.cos(a) * r, z = Math.sin(a) * r;
-    const px = 50 + x * 36, py = 50 + y * 36;
-    if (z < -0.2) d.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="1.2" fill="${c[2]}" opacity=".45"/>`);
-    else { const lit = Math.max(0, Math.min(1, -x * .35 - y * .45 + z * .72 + .35)); d.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${(1.3 + lit * 1.1).toFixed(2)}" fill="${lit > .65 ? c[0] : c[1]}" opacity="${(.5 + lit * .5).toFixed(2)}"/>`); }
-  }
-  return `<svg width="${size}" height="${size}" viewBox="0 0 100 100" fill="none"><circle cx="50" cy="50" r="49" fill="#07070a"/><g class="spin"><circle cx="50" cy="50" r="43" stroke="${c[1]}" stroke-opacity=".35" stroke-dasharray="3 4"/></g>${d.join('')}<circle cx="50" cy="50" r="7.5" fill="${c[0]}" opacity=".95"/></svg>`;
-};
+/* ---------- orb drawing (Tandem sphere) ---------- */
+// The shared renderer (sphere.js) draws every sphere; this is the still one for lists, avatars and swatches.
+// pal: a palette other than the saved one. style: likewise, for the choice in Settings.
+J.sphereOpts = (over = {}) => TandemSphere.options({ ...Object.fromEntries(SPHERE_PREFS.map((k) => [k, J.S[k]])), ...over });
+J.orbSvg = (size, pal, style) => TandemSphere.svg(size, { theme: J.S.theme, opts: J.sphereOpts({ ...(pal && { orbTheme: pal }), ...(style && { orbStyle: style }) }) });
 
 /* ---------- progress ring (shared by pages) ---------- */
 J.ring = (pct, size = 86, label = '', sub = '', color = 'var(--accent)', stroke = 8) => {
@@ -164,7 +158,8 @@ J.tile = (id, s = 18) => {
 const PRES = { active: ['Active', 'g', 'All notifications'], focus: ['Focus', 'y', 'Only Priority banners'], away: ['Away', 'm', 'Tandem answers “back later” on WhatsApp'], dnd: ['Do not disturb', 'r', 'No banners until 07:00'] };
 J.PRES = PRES;
 /* ---------- state ---------- */
-const PREFS = ['theme', 'accent', 'chat', 'orbTheme', 'orbFollow', 'orbShow', 'sources', 'sideOff', 'rightOff', 'jarvisAv', 'notifPrefs', 'density', 'presence', 'calH0', 'calH1', 'workH0', 'workH1', 'evLen'];
+const SPHERE_PREFS = ['orbTheme', 'orbStyle', 'orbDensity', 'orbTempo', 'orbGlow', 'orbMotion'];
+const PREFS = ['theme', 'accent', 'chat', ...SPHERE_PREFS, 'orbFollow', 'orbShow', 'sources', 'sideOff', 'rightOff', 'jarvisAv', 'notifPrefs', 'density', 'presence', 'calH0', 'calH1', 'workH0', 'workH1', 'evLen'];
 // View state lives here; saved preferences are read-only views of the brain's settings, changed with J.set().
 // A URL parameter (?theme=light) overrides a preference for this window only, until J.set changes it.
 J.S = { page: 'home', paused: false, agent: '' };

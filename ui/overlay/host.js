@@ -691,6 +691,7 @@
       const orbTheme = s.orbTheme || ob.color || 'amber';
       const orbSize = s.orbSize || ob.size || 'Default';
       const uiTheme = s.theme === 'light' ? 'light' : 'dark';
+      Jarvis.setSphere?.({ ...s, orbTheme });
       Jarvis.setOrbTheme?.(orbTheme);
       Jarvis.setOrbSize?.(orbSize);
       Jarvis.glass?.setTheme?.(uiTheme);

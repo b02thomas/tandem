@@ -1,8 +1,13 @@
-// Tandem LED-Globus (Option D · Living Aurora) — unified across Desktop Overlay and Workspace Ask-Bar.
-// Flowing latitude/longitude light currents over a golden-spiral 3D LED sphere across all real agent states
-// (idle, listen, think, execute, talk, done, alert). Zero legacy Jarvis heart/anger/flame cartoon emotes.
+// The Tandem sphere on the overlay's LED grid, across all real agent states (idle, listen, think, execute, talk, done,
+// alert). Two looks, picked in Settings → Orb: Mondlicht (the default; its light comes from ../sphere.js, shared with
+// the workspace) and Living Aurora (latitude/longitude light currents). No cartoon emotes.
 (() => {
-  const R = window.Jarvis;
+  const R = window.Jarvis, S = window.TandemSphere;
+  // The sphere's look (S.options), set from the saved settings by host.js.
+  R.sphere = S?.options() ?? null;
+  // lightTheme: over light windows the lit side is drawn darkest, or it would fade into them (10-dither.js).
+  R.lightTheme = false;
+  R.setSphere = (saved) => { if (S) R.sphere = S.options(saved); R.lightTheme = saved?.theme === 'light'; };
   const TAU = Math.PI * 2;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -33,8 +38,27 @@
       return 0.12 + 0.04 * Math.sin(t * 1.4);
     },
 
-    // Option D · Living Aurora body renderer.
+    // Mondlicht: the lit side turns to where it looks (or wanders), the far side stays a faint outline.
+    moon(k, cx, cy, rad, st) {
+      const { put, L, th } = k, o = R.sphere, mode = normState(st), dt = o.reduced ? 0 : (st.dt ?? 0.016) * o.tempo;
+      st.moonT = (st.moonT ?? 1) + dt;
+      st.spin = (st.spin ?? 0) + (mode === 'think' ? 0.7 : mode === 'execute' ? 0.5 : st.sleepy > 0.5 ? 0.08 : 0.2) * dt;
+      const gaze = st.look && Math.hypot(st.look[0], st.look[1]) > 0.15 ? st.look : null;
+      const to = gaze ?? (o.reduced ? [-0.5, -0.45] : S.drift(st.moonT)), ease = o.reduced ? 1 : 1 - Math.exp(-(st.dt ?? 0.016) * 4);
+      st.moon = (st.moon ?? to).map((v, i) => v + (to[i] - v) * ease);
+      const light = S.moonLight(st.moon), turn = S.turn(st.spin), swell = mode === 'talk' || mode === 'listen' ? this.level(st) * 0.07 : 0;
+      for (const p of S.points(Math.round((rad < 9 ? 260 : 620) * o.density))) {
+        const q = turn(p), [lit, v] = S.moonAt(q, p, light, mode, st.moonT), r = rad * (1 + swell * lit);
+        const x = cx + q[0] * r, y = cy + q[1] * r, d = th(Math.round(x), Math.round(y));
+        // Behind, and on the dark side: only some cells, or the grid would close into a flat disc.
+        if (q[2] < 0 ? d < 0.72 : lit < 0.06 && d < 0.35) continue;
+        const level = clamp(Math.floor((q[2] < 0 ? 0 : v * o.glow) + 1 + d * 0.9), 1, L);
+        put(x, y, k.light ? Math.min(L + 1 - level, L - 1) : level);
+      }
+    },
+
     body(k, cx, cy, rad, st) {
+      if (R.sphere?.style === 'mond') return this.moon(k, cx, cy, rad, st);
       const { put, L, th } = k, t = st.t;
       const dots = rad < 9 ? DOTS.small : DOTS.default;
       const mode = normState(st);

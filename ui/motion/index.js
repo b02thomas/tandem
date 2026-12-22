@@ -26,43 +26,18 @@ favicon.rel = 'icon';
 favicon.href = logoUrl;
 document.head.append(favicon);
 
-/* ---------- Tandem LED-Globus (Option D · Living Aurora) — identical engine to ui/overlay/jarvis.js ---------- */
-const GLOBE_COL = { amber: ['150,90,20', '245,165,36', '255,200,90', '255,236,190'], blue: ['30,58,138', '59,130,246', '125,211,252', '224,242,254'], emerald: ['6,95,70', '16,185,129', '110,231,183', '209,250,229'], mono: ['63,63,70', '161,161,170', '228,228,231', '255,255,255'], alert: ['127,29,29', '239,68,68', '252,165,165', '254,226,226'] };
-const SPH = (() => { const n = 320, out = [], g = Math.PI * (3 - Math.sqrt(5)); for (let i = 0; i < n; i++) { const y = 1 - (2 * (i + 0.5)) / n, r = Math.sqrt(1 - y * y), a = g * i; out.push([Math.cos(a) * r, y, Math.sin(a) * r]); } return out; })();
-const cl = (v, a, b) => Math.max(a, Math.min(b, v));
-J.globe = (cv, getMode, N = 30) => {
-  const ctx = cv.getContext('2d'), grid = new Uint8Array(N * N); let spin = 0, t = 0, last = performance.now(), PAL = null, palK = '';
-  const put = (x, y, l) => { const i = Math.floor(x), j = Math.floor(y); if (i < 0 || j < 0 || i >= N || j >= N) return; const k = j * N + i; if (l > grid[k]) grid[k] = l; };
+/* ---------- Tandem sphere: the shared renderer (sphere.js), as in the desktop overlay ---------- */
+// getMode: the state to show. Resting it runs at 30 fps; with reduced motion it is only drawn when something changed.
+J.globe = (cv, getMode, over) => {
+  const sphere = new TandemSphere.Sphere(cv); let last = performance.now(), shown = '';
   return function frame(now) {
     if (!cv.isConnected) return;
-    const dt = RM() ? 0 : Math.min(.05, (now - last) / 1000); last = now; t += dt;
-    const mode = getMode();
-    const k = mode === 'alert' ? 'alert' : (J.S.orbTheme in GLOBE_COL ? J.S.orbTheme : 'amber');
-    if (k !== palK) { palK = k; const c = GLOBE_COL[k].map((x) => x.split(',').map(Number)); PAL = [null, c[0], c[1], c[2], c[3]]; }
-    const D = Math.min(2, devicePixelRatio || 1), px = Math.round(cv.clientWidth * D) || 64; if (cv.width !== px) { cv.width = cv.height = px; }
-    const cx = N / 2, cy = N / 2, rad = N * 0.37, L = 4; grid.fill(0);
-    const flowSpeed = mode === 'think' ? 2.4 : mode === 'talk' ? 3.5 : mode === 'execute' ? 2.0 : mode === 'listen' ? 1.8 : 0.7;
-    spin += (mode === 'think' ? 0.9 : mode === 'execute' ? 0.65 : 0.25) * dt;
-    const cyw = Math.cos(spin), syw = Math.sin(spin), cp = Math.cos(-0.35), sp = Math.sin(-0.35);
-    const dir = mode === 'listen' ? 1 : -1;
-    for (const p of SPH) {
-      let X = p[0] * cyw + p[2] * syw, Z = -p[0] * syw + p[2] * cyw;
-      const Y = p[1] * cp - Z * sp; Z = p[1] * sp + Z * cp;
-      const phi = Math.atan2(Z, X);
-      const flow = Math.sin(phi * 2 + Y * 4.5 + dir * t * flowSpeed) * 0.5 + 0.5;
-      const swell = mode === 'talk' ? 0.09 * flow * Math.abs(Math.sin(t * 8)) : mode === 'listen' ? 0.05 * flow : mode === 'alert' ? 0.06 * Math.abs(Math.sin(t * 6.5)) : 0.02 * flow;
-      const r = rad * (1 + swell);
-      const x = cx + X * r, y = cy + Y * r;
-      if (Z < -0.15) { put(x, y, 1); continue; }
-      let lv = 1 + flow * (mode === 'idle' ? 1.55 : 2.65);
-      if (mode === 'execute' && Math.abs(Y) < 0.26) lv += 1.2;
-      if (mode === 'done') lv = 2 + 2 * (0.5 + 0.5 * Math.sin(t * 3.5));
-      if (mode === 'alert') lv = 2 + 2 * Math.abs(Math.sin(t * 7));
-      put(x, y, cl(Math.round(lv), 1, L));
-    }
-    const C = px / N; ctx.clearRect(0, 0, px, px);
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const l = grid[j * N + i]; if (!l) continue; const c = PAL[l]; ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(i * C + C * .1, j * C + C * .1, C * .8, C * .8); }
     requestAnimationFrame(frame);
+    const state = getMode(), size = cv.clientWidth, opts = J.sphereOpts(over?.()), theme = J.S.theme;
+    if (!size || (state === 'idle' && !opts.reduced && now - last < 30)) return;
+    const dt = Math.min(.05, (now - last) / 1000); last = now;
+    if (opts.reduced) { const key = [state, size, theme, JSON.stringify(opts)].join(); if (key === shown) return; shown = key; } else shown = '';
+    sphere.draw(dt, { size, state, theme, opts });
   };
 };
 J.orbMode = () => {
@@ -72,7 +47,7 @@ J.orbMode = () => {
 J.drawOrb = () => {
   const o = $('#orb'); o.classList.toggle('hidden', !J.S.orbShow && J.orb.mode === 'docked');
   if (o.querySelector('canvas.globe')) return;
-  o.innerHTML = '<canvas class="globe" aria-hidden="true"></canvas>'; requestAnimationFrame(J.globe(o.firstChild, J.orbMode, 30));
+  o.innerHTML = '<canvas class="globe" aria-hidden="true"></canvas>'; requestAnimationFrame(J.globe(o.firstChild, J.orbMode));
 };
 J.drawOrb();
 
