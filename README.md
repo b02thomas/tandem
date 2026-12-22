@@ -9,7 +9,7 @@
 <p>It sees your screen, points, draws, clicks, manages projects, and calls tools—grounded in your local folders.</p>
 
 <p>
-<a href="https://github.com/b02thomas/tandem/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.2.18-0070F3?style=flat-square"></a>
+<a href="https://github.com/b02thomas/tandem/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/b02thomas/tandem?style=flat-square"></a>
 <img alt="Platforms" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1f883d?style=flat-square">
 <img alt="Models" src="https://img.shields.io/badge/Gemini%20%C2%B7%20Claude%20%C2%B7%20ChatGPT%20%C2%B7%20local-models-d97757?style=flat-square">
 <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-0969da?style=flat-square">
@@ -21,8 +21,11 @@
 
 ## Install
 
-Download the latest macOS build (Apple silicon, macOS 13.5+):
-- [Tandem v0.2.18 DMG](https://github.com/b02thomas/tandem/releases/latest/download/Tandem-macos-arm64.dmg)
+Download the latest macOS build for your Mac (macOS 13.5 or later):
+- [Apple silicon DMG (M-series)](https://github.com/b02thomas/tandem/releases/latest/download/Tandem-macos-arm64.dmg)
+- [Intel DMG](https://github.com/b02thomas/tandem/releases/latest/download/Tandem-macos-x64.dmg)
+
+Open the DMG, drag **Tandem.app** to **Applications**, eject the disk image, then launch Tandem from Applications. The app includes its Node and Python runtimes. Complete onboarding and connect your providers on this Mac. Builds without Apple notarization may be blocked by macOS.
 
 Or install via script:
 
