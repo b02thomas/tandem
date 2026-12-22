@@ -691,7 +691,7 @@ button.chip:hover { color:var(--text); background:var(--hover); }
 .theme-card { border-radius:12px; overflow:hidden; box-shadow:0 0 0 1px var(--line); cursor:pointer; text-align:left; } .theme-card.on { box-shadow:0 0 0 2px var(--accent); }
 .theme-card .tp { height:110px; display:flex; gap:6px; padding:10px; } .theme-card .tp i { display:block; border-radius:5px; }
 .theme-card .tl { padding:9px 12px; font-size:12px; font-weight:600; background:var(--card); display:flex; justify-content:space-between; }
-.style-card { border-radius:12px; padding:10px; background:var(--card); box-shadow:0 0 0 1px var(--line); display:flex; flex-direction:column; gap:9px; text-align:left; } .style-card.on { box-shadow:0 0 0 2px var(--accent); } .style-card:hover { box-shadow:0 0 0 1px var(--line2); } .style-card.on:hover { box-shadow:0 0 0 2px var(--accent); }
+.style-card { border-radius:12px; padding:10px; background:var(--card); box-shadow:0 0 0 1px var(--line); display:flex; flex-direction:column; gap:9px; text-align:left; cursor:pointer; color:inherit; font:inherit; } .style-card.on { box-shadow:0 0 0 2px var(--accent); } .style-card:hover { box-shadow:0 0 0 1px var(--line2); } .style-card.on:hover { box-shadow:0 0 0 2px var(--accent); }
 .anim-row { display:flex; align-items:center; gap:12px; padding:10px 0; box-shadow:0 1px 0 var(--line); font-size:12px; }
 
 @media (max-width: 1180px) { .g4 { grid-template-columns:repeat(2,1fr); } .g5 { grid-template-columns:repeat(3,1fr); } }

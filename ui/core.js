@@ -1048,6 +1048,8 @@ document.addEventListener('keydown', (e) => {
     else if (e.key === 'Escape') $('#palette').classList.remove('open');
     return;
   }
+  const radio = e.target.closest?.('[role="radio"][data-act]');
+  if (radio && radio.tagName !== 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); J.act[radio.dataset.act]?.(radio, e); return; }
   if (e.key === 'Escape') { if ($('#modal').classList.contains('open')) return J.closeDlg(); if ($('#prd').classList.contains('open')) return $('#prd').classList.remove('open'); if (J.pages[J.S.page].esc) J.pages[J.S.page].esc(); }
 });
 
