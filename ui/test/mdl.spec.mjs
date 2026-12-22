@@ -53,7 +53,8 @@ test('settings: models and sign-ins', async ({ page }) => {
   });
   await test.step('code path (Claude only)', async () => {
     await p.click('[data-act="mdl-in"][data-v="claude"]');
-    await p.click('[data-act="mdl-code"]');
+    // The fake browser shares the page; the native browser leaves Tandem's button accessible.
+    await p.locator('[data-act="mdl-code"]').dispatchEvent('click');
     await p.fill('#dlg input', 'ABCD-1234'); await confirm();
     await expect(subs).toContainText(/Claude[\s\S]*Signed in/);
   });

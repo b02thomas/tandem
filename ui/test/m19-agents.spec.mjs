@@ -57,8 +57,6 @@ test('spawn a Claude Code agent for Verein: dialog, sidebar row, scope chips, St
   await page.locator('#ask-in').press('Enter');
   await expect(row.locator('.st')).toHaveAttribute('data-status', 'running');
   await expect(page.locator('.stopbtn')).toBeVisible();
-  await page.waitForTimeout(400); // the closed dialog's fade-out
-  await page.screenshot({ path: SHOTS + 'm19-dm-running.png' });
   await page.locator('.stopbtn').click();
   await expect(row.locator('.st')).toHaveAttribute('data-status', 'idle');
   await expect(page.locator('.stopbtn')).toHaveCount(0);
@@ -90,7 +88,7 @@ test('access changes for an existing agent can be granted and revoked independen
   await expect(dialog.locator('[data-chip=terminal]')).toHaveText('Erlaubt');
   await expect(network).not.toBeChecked();
   await network.check();
-  await expect(dialog.locator('[data-chip=network]')).toContainText('Allowlist');
+  await expect(dialog.locator('[data-chip=network]')).toHaveText('Erlaubt');
   await dialog.getByRole('button', { name: 'Schließen' }).click();
   await access.click();
   await expect(network).toBeChecked();

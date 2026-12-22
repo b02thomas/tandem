@@ -1090,7 +1090,7 @@ J.act['chat-access'] = () => {
     ${row('protection', 'Schutz', '~/.ssh, ~/.aws, Keychains & sources/ gesperrt')}
     ${row('read', 'Lesen', paths(scope.read) || (!a.scope && paths(a.scopes)) || '–')}
     ${row('write', 'Schreiben', paths(scope.write) || '–')}
-    ${a.pinned ? '' : row('network', 'Netzwerk', scope.network === true ? 'Egress-Proxy (Allowlist)' : 'Gesperrt') +
+    ${a.pinned ? '' : row('network', 'Netzwerk', scope.network === true ? 'Erlaubt' : 'Gesperrt') +
       row('terminal', 'Terminal', scope.terminal === true ? 'Erlaubt' : 'Gesperrt')}</dl>
     ${controls}
     <p>${a.pinned ? 'Externe Aktionen erfordern eine Freigabe.' : 'Diese Rechte gelten für die Werkzeuge des Agenten ab dem nächsten Lauf. Du kannst den Browser selbst öffnen.'}</p>
@@ -1099,7 +1099,7 @@ J.act['chat-access'] = () => {
     const nextSb = sandboxProfileOf({ ...a, scope: nextScope });
     const set = (key, text) => { const el = dlg.querySelector(`[data-chip="${key}"]`); if (el) el.textContent = text; };
     set('sandbox', `${nextSb.label} (${nextSb.desc})`);
-    set('network', nextScope.network === true ? 'Egress-Proxy (Allowlist)' : 'Gesperrt');
+    set('network', nextScope.network === true ? 'Erlaubt' : 'Gesperrt');
     set('terminal', nextScope.terminal === true ? 'Erlaubt' : 'Gesperrt');
   };
   dlg.querySelectorAll('[data-scope-toggle]').forEach((input) => {
@@ -1111,18 +1111,22 @@ J.act['chat-access'] = () => {
       inputs.forEach((el) => { el.disabled = true; });
       try {
         const res = await request('agents.set_scope', { id: a.id, [key]: desired });
-        const nextScope = res?.scope || { ...scope, [key]: desired };
-        Object.assign(scope, nextScope);
-        a.scope = nextScope;
-        updateSummary(nextScope);
-        await refresh('agent');
-        J.render();
-        J.toast({ kind: 'ok', title: 'Zugriff aktualisiert', body: `${a.name}: ${key === 'network' ? 'Netzwerk' : 'Terminal'} ${desired ? 'erlaubt' : 'gesperrt'} (ab nächstem Lauf).` });
+        Object.assign(scope, res.scope);
+        a.scope = res.scope;
+        updateSummary(res.scope);
       } catch (error) {
         input.checked = prev;
         J.toast({ kind: 'warn', title: 'Zugriff konnte nicht geändert werden', body: error?.message || String(error) });
+        return;
       } finally {
         inputs.forEach((el) => { el.disabled = false; });
+      }
+      J.toast({ kind: 'ok', title: 'Zugriff aktualisiert', body: `${a.name}: ${key === 'network' ? 'Netzwerk' : 'Terminal'} ${desired ? 'erlaubt' : 'gesperrt'} (ab nächstem Lauf).` });
+      try {
+        await refresh('agent');
+        J.render();
+      } catch {
+        // The access change was acknowledged. A refresh failure cannot undo it.
       }
     });
   });
