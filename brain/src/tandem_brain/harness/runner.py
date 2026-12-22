@@ -29,12 +29,12 @@ def _now() -> datetime:
 
 
 class Run:
-    def __init__(self, manager: Harness, run_id: str, folder: Path, agent: dict[str, Any], task: str, adapter: Any, *, state: str = "running", ask: dict[str, Any] | None = None, max_steps: int = 80, scope: Any = None):
+    def __init__(self, manager: Harness, run_id: str, folder: Path, agent: dict[str, Any], task: str, adapter: Any, *, state: str = "running", ask: dict[str, Any] | None = None, max_steps: int | None = None, scope: Any = None):
         self.manager, self.id, self.folder = manager, run_id, folder
         self.agent, self.task, self.adapter = agent, task, adapter
         self.state, self.ask = state, ask
         self.scope = scope if scope is not None else getattr(adapter, "scope", None)
-        self.max_steps = max(1, int(max_steps or 80))
+        self.max_steps = int(max_steps) if max_steps is not None and int(max_steps) > 0 else None
         self.steps_count = 0
         self.last_result: dict[str, Any] | None = None
         self.overrides: dict[str, Any] = {}  # model/scope/thread_id given to start() for this run only; kept across a restart
@@ -60,7 +60,7 @@ class Run:
                 kind = event.get("kind")
                 if kind == "step":
                     self.steps_count += 1
-                    if self.steps_count > self.max_steps:
+                    if self.max_steps is not None and self.steps_count > self.max_steps:
                         raise RuntimeError(f"Stopped after reaching the safety limit of {self.max_steps} tool steps.")
                 if kind == "ask":
                     self.ask = event["data"]
@@ -140,7 +140,7 @@ class Run:
 class Harness:
     """The brain's harness factory. `adapter_factories` is injectable for tests and future CLI adapters."""
 
-    def __init__(self, root: str | Path, *, models: Any, tools: Sequence[Callable[..., Any]] = (), allowed_tools: Iterable[str] | None = None, default_model: str | Callable[[dict[str, Any]], str | None] | None = None, adapter_factories: Mapping[str, Callable[..., Any]] | None = None, on_event: Callable[[dict[str, Any]], Any] | None = None, run_tokens: RunTokens | None = None, mcp_url: str | None = None, probes: Mapping[str, Any] | None = None, probe_cli=None, store: Any = None, memory: Any = None, cli_approval_enabled: bool = False, max_steps: int = 80):
+    def __init__(self, root: str | Path, *, models: Any, tools: Sequence[Callable[..., Any]] = (), allowed_tools: Iterable[str] | None = None, default_model: str | Callable[[dict[str, Any]], str | None] | None = None, adapter_factories: Mapping[str, Callable[..., Any]] | None = None, on_event: Callable[[dict[str, Any]], Any] | None = None, run_tokens: RunTokens | None = None, mcp_url: str | None = None, probes: Mapping[str, Any] | None = None, probe_cli=None, store: Any = None, memory: Any = None, cli_approval_enabled: bool = False, max_steps: int | None = None):
         self.root = Path(root).expanduser().resolve()
         self.state_path = self.root / "Data" / "agent-state.db"
         self.models, self.tools, self.allowed_tools, self.default_model = models, tuple(tools), None if allowed_tools is None else frozenset(allowed_tools), default_model
@@ -149,7 +149,7 @@ class Harness:
         self.probe_cli = probe_cli
         self.store = store
         self.memory = memory
-        self.max_steps = max(1, int(max_steps or 80))
+        self.max_steps = int(max_steps) if max_steps is not None and int(max_steps) > 0 else None
         self.cli_approval_enabled = bool(cli_approval_enabled)
         self.run_tokens, self.mcp_url, self.probes = run_tokens or RunTokens(), mcp_url, dict(probes or {})
         self.checkpointer: AsyncSqliteSaver | None = None
