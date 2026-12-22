@@ -506,6 +506,14 @@ J.loadSlashSkills = async (agentId) => {
   }
   return SLASH_SKILL_CACHE[key];
 };
+// Skill names may contain spaces ("Outlook · Inbox triage"): the longest name the text starts with wins, the rest is the task.
+function findSkill(skills, text) {
+  const t = text.trim(), low = t.toLowerCase();
+  const hit = skills.filter((s) => { const n = s.name.toLowerCase(); return low === n || (low.startsWith(n) && /\s/.test(low[n.length])); })
+    .sort((a, b) => b.name.length - a.name.length)[0];
+  return hit ? { hit, task: t.slice(hit.name.length).trim() } : null;
+}
+const skillPrompt = ({ hit, task }) => `Use the skill "${hit.name}" (read ${hit.path} first and follow its steps)${task ? `: ${task}` : '.'}`;
 function greetingText() {
   const h = new Date().getHours();
   const sal = h < 11 ? 'Guten Morgen' : h < 18 ? 'Hallo' : 'Guten Abend';
@@ -634,10 +642,8 @@ async function runSlashCommand(id, raw) {
       await refresh('message'); J.renderStage(true);
       return true;
     }
-    const [skillName, ...taskParts] = arg.split(/\s+/);
-    const hit = skills.find((s) => s.name.toLowerCase() === skillName.toLowerCase());
-    if (!hit) {
-      J.toast({ kind: 'warn', title: 'Skill nicht gefunden', body: `${skillName} — tippe /skill für die Liste.` });
+    if (!findSkill(skills, arg)) {
+      J.toast({ kind: 'warn', title: 'Skill nicht gefunden', body: `${arg} — tippe /skill für die Liste.` });
       return true;
     }
     return false; // handled in chatSend to expand into prompt
@@ -690,26 +696,14 @@ J.chatSend = async (text) => {
     if (text.trim().startsWith('/screen ')) {
       text = `Use the screen agent tools (screen.find / screen.act / screen.task, starting in background or dry_run mode as appropriate) to complete this on my Mac: ${text.trim().slice(8)}`;
     } else if (text.trim().startsWith('/skill ')) {
-      const rest = text.trim().slice(7).trim();
-      const [skillName, ...taskParts] = rest.split(/\s+/);
-      const task = taskParts.join(' ').trim();
-      const skills = await J.loadSlashSkills(id);
-      const hit = skills.find((s) => s.name.toLowerCase() === skillName.toLowerCase());
-      if (hit) {
-        text = `Use the skill "${hit.name}" (read ${hit.path} first and follow its steps)${task ? `: ${task}` : '.'}`;
-      }
+      const found = findSkill(await J.loadSlashSkills(id), text.trim().slice(7));
+      if (found) text = skillPrompt(found);
     } else {
       const trimmed = text.trim();
-      const [cmd, ...taskParts] = trimmed.split(/\s+/);
-      const directName = cmd.slice(1);
       const builtin = new Set(SLASH_COMMANDS.map((c) => c.cmd.trim().toLowerCase()));
-      if (directName && !builtin.has(cmd.toLowerCase())) {
-        const skills = await J.loadSlashSkills(id);
-        const hit = skills.find((s) => s.name.toLowerCase() === directName.toLowerCase());
-        if (hit) {
-          const task = taskParts.join(' ').trim();
-          text = `Use the skill "${hit.name}" (read ${hit.path} first and follow its steps)${task ? `: ${task}` : '.'}`;
-        }
+      if (trimmed.length > 1 && !builtin.has(trimmed.split(/\s+/)[0].toLowerCase())) {
+        const found = findSkill(await J.loadSlashSkills(id), trimmed.slice(1));
+        if (found) text = skillPrompt(found);
       }
     }
   }
