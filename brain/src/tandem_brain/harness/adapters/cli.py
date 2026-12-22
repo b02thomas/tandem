@@ -61,9 +61,48 @@ def _matches(record: dict[str, Any], expression: str) -> tuple[bool, Any]:
     raise CliError(f"Unsupported JSONL event expression: {expression}")
 
 
-def _event(kind: str, record: dict[str, Any], value: Any) -> dict[str, Any]:
+def _progress_text(value: Any) -> str:
+    """Turn CLI JSONL progress payloads (lists/dicts of content blocks) into readable text instead of raw JSON."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, list):
+        parts: list[str] = []
+        for item in value:
+            t = _progress_text(item)
+            if t:
+                parts.append(t)
+        return "\n".join(parts).strip()
+    if isinstance(value, dict):
+        kind = str(value.get("type") or "")
+        for key in ("text", "thinking", "summary", "message"):
+            v = value.get(key)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+        if kind in {"tool_use", "mcp_tool_call", "function_call"}:
+            name = str(value.get("name") or value.get("tool") or "").strip()
+            return f"→ {name}" if name else ""
+        return ""
+    return ""
+
+
+def _event(kind: str, record: dict[str, Any], value: Any) -> dict[str, Any] | None:
     if kind == "progress":
-        return {"kind": kind, "data": {"text": value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}}
+        text = _progress_text(value)
+        if not text:
+            return None
+        return {"kind": kind, "data": {"text": text}}
+    if kind == "step":
+        # Codex emits item.started + item.updated + item.completed for reasoning/messages/tools alike.
+        # Only count completed tool/command items as tool steps so reasoning never trips the step limit.
+        item = record.get("item")
+        if isinstance(item, dict):
+            ev_type = str(record.get("type") or "")
+            item_type = str(item.get("type") or "")
+            if ev_type and ev_type != "item.completed":
+                return None
+            if item_type and item_type in {"reasoning", "agent_message", "message", "error"}:
+                return None
+        return {"kind": kind, "data": record}
     if kind == "ask":
         return {"kind": kind, "data": {
             "askId": str(record.get("id", "")), "tool": record.get("tool"),
@@ -171,7 +210,9 @@ async def run(
                     for kind, expression in events.items():
                         matched, value = _matches(record, expression)
                         if matched:
-                            yield _event(kind, record, value)
+                            ev = _event(kind, record, value)
+                            if ev is not None:
+                                yield ev
                 code = await proc.wait()
                 stderr = (await stderr_task).decode(errors="replace")
                 if code:
