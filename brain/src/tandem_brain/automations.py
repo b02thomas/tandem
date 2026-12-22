@@ -25,6 +25,7 @@ from tandem_brain.workspace import load as load_workspace
 CATEGORIES = ("mail", "fitness", "health", "finance", "projects", "system")
 CODE = "code"  # a run without a model, e.g. a wearable sync
 DISMISSED = "automation.dismissed"  # setting: patterns the user dismissed, never suggested again
+PLANNED_SINCE = "automation.planned_since"  # setting: automation id -> when it was made, switched on or given its time
 NO_FOLDER = "No folder"
 TIMED = ("schedule", "heartbeat")  # triggers that run by the clock; every other trigger waits for its event
 _DAYS = (("mon", "monday"), ("tue", "tuesday"), ("wed", "wednesday"), ("thu", "thursday"), ("fri", "friday"),
@@ -103,6 +104,13 @@ def _today_scheduled_time(text: str, now: datetime) -> datetime | None:
     if hour > 23 or minute > 59:
         return None
     return _wall_clock(now.date(), hour, minute, now.tzinfo)
+
+
+def planned_now(store: Any, automation_id: str, moment: datetime | None = None) -> None:
+    """Notes that this automation exists, or has its present time, only since now: an earlier time today was not missed."""
+    since = dict(store.settings_get().get(PLANNED_SINCE) or {})
+    since[automation_id] = (moment or datetime.now().astimezone()).isoformat(timespec="seconds")
+    store.settings_set({PLANNED_SINCE: since}, by="system")
 
 
 def is_catchup_due(row: dict[str, Any], now: datetime) -> bool:
@@ -298,6 +306,7 @@ class Automations:
         started = 0
         settings = self.store.settings_get()
         last_dates = dict(settings.get("automation.last_run_dates") or {})
+        since = settings.get(PLANNED_SINCE) or {}
         nl_cfg = settings.get("newsletter.config") if isinstance(settings.get("newsletter.config"), dict) else {}
         br_cfg = settings.get("briefing.config") if isinstance(settings.get("briefing.config"), dict) else {}
         for row in self.store.read({"entity": "automation"}):
@@ -308,6 +317,8 @@ class Automations:
                 catch_up = bool(br_cfg.get("catchUp", True))
             effective = {**row, "catchUp": catch_up, "lastRunDate": row.get("lastRunDate") or last_dates.get(row["id"])}
             if not is_catchup_due(effective, now):
+                continue
+            if row["id"] in since and datetime.fromisoformat(since[row["id"]]) > _today_scheduled_time(str(row.get("tl") or ""), now):
                 continue
             if not row.get("model") or self.busy(row["id"]):
                 continue
@@ -340,6 +351,7 @@ class Automations:
             return
         self._generation[aid] = self.generation(aid) + 1
         if cur is not None:
+            planned_now(self.store, aid, self.now())
             self.arm(row)
         else:
             self._armed_sig.pop(aid, None)

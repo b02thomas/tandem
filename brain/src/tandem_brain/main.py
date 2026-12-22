@@ -20,7 +20,7 @@ import uvicorn
 
 from tandem_brain import config as config_mod
 from tandem_brain import harness, logs, wearables
-from tandem_brain.automations import Automations
+from tandem_brain.automations import Automations, next_due, planned_now
 from tandem_brain.fitness import Fitness
 from tandem_brain.updates import ROUTE as UPDATES_ROUTE, TICK as UPDATES_TICK, Updates
 from tandem_brain.calendar_service import WRITE_TOOLS as CALENDAR_WRITE_TOOLS, CalendarService
@@ -233,7 +233,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     user_tools = user_mcp_tools(senses) if senses else ()
     mail = mail_tools(store, SensesComposioClient(store, senses)) if senses else ()
     newsletter_code = NewsletterService(config.home, store, updates=updates, summarize=_news_summarizer(config))
-    briefing = BriefingService(config.home, store, thread=lambda: chat.ensure_active_thread("main"))
+    briefing = BriefingService(config.home, store, thread=lambda: chat.ensure_active_thread("main"), publish=hub.publish)
 
     async def _run_morning_brief(row: dict[str, Any]) -> str:
         made = await briefing.run(catch_up=bool(row.get("_catchUp")))
@@ -676,18 +676,24 @@ def _ensure_starter_automations(store: Store) -> None:
     if not rows_by_id:
         for row in _STARTER_AUTOMATIONS:
             store.apply({"entity": "automation", "op": "insert", "data": row}, by="system")
+            planned_now(store, row["id"])
             rows_by_id[row["id"]] = row
     elif brief := rows_by_id.get("auto-morning-brief"):
         # Rows from before Phase 3: no model, and the time written into the trigger ("07:30 · Daily"), so never armed.
         data = {} if brief.get("model") else {"model": "code"}
         old = re.fullmatch(r"(\d{1,2}:\d{2}) · Daily", str(brief.get("tk") or ""))
         if old:
-            data |= {"tk": "schedule", "tl": f"every day {old.group(1)}"}
+            chosen = str(brief.get("tl") or "")  # a time set through briefing.configure went only here
+            if re.fullmatch(r"\d{1,2}:\d{2}", chosen):
+                chosen = f"every day {chosen}"
+            valid = next_due(chosen, datetime.now().astimezone()) is not None
+            data |= {"tk": "schedule", "tl": chosen if valid else f"every day {old.group(1)}"}
         if data:
             store.apply({"entity": "automation", "op": "update", "id": brief["id"], "data": data}, by="system")
     for row in _NEWSLETTER_AUTOMATIONS:
         if row["id"] not in rows_by_id:
             store.apply({"entity": "automation", "op": "insert", "data": row}, by="system")
+            planned_now(store, row["id"])
 
 
 def _ensure_starter_suggestions(store: Store) -> None:

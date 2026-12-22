@@ -95,8 +95,10 @@ def _section(ident: str, title: str, items: list[dict[str, str]]) -> dict[str, A
     return {"id": ident, "title": title, "items": items}
 
 
-def _item(meta: str, title: Any, detail: Any = "") -> dict[str, str]:
-    return {"meta": meta, "title": " ".join(str(title or "").split())[:160], "detail": " ".join(str(detail or "").split())[:120]}
+def _item(meta: Any, title: Any, detail: Any = "") -> dict[str, str]:
+    """One line each: senders, titles and places are other people's words and end up in a prompt."""
+    line = {"meta": (meta, 80), "title": (title, 160), "detail": (detail, 120)}
+    return {key: " ".join(str(text or "").split())[:room] for key, (text, room) in line.items()}
 
 
 def _minutes(clock: str) -> int:
@@ -111,6 +113,9 @@ def _source_line(sources: list[dict[str, Any]], moment: datetime, de: bool) -> s
     parts = [f"{line} · {names}" if names else line]
     for item in sources:
         if item["fresh"]:
+            continue
+        if not item["success"]:
+            parts.append(f"{item['name']} noch nie abgerufen" if de else f"{item['name']} never fetched")
             continue
         last = datetime.fromisoformat(item["success"]).astimezone(moment.tzinfo)
         when = f"{last:%H:%M}" if last.date() == moment.date() else (f"{last:%d.%m. %H:%M}" if de else f"{last:%d %b %H:%M}")
@@ -149,7 +154,7 @@ def build_morning_briefing(store: Store, home: str | Path, *, config: dict[str, 
     due = sorted((task for task in tasks if task.get("due") and task["due"] <= today), key=lambda task: task["due"])
     try:
         loops = list_loops(home, status="open")
-    except OSError:
+    except (OSError, ValueError):  # edited by hand, so it can be in another encoding too
         loops = []
     planned = {event["title"].casefold() for event in events}
     workouts = [w for w in store.read({"entity": "workout"})
@@ -168,7 +173,7 @@ def build_morning_briefing(store: Store, home: str | Path, *, config: dict[str, 
             for event in events[:8]] if wanted["calendar"] else []),
         _section("mail", ("Wichtige Mails" if de else "Important mail") if important else
                  ("Neueste ungelesene Mails, keine als wichtig eingestuft" if de else "Newest unread mail, none rated important"),
-                 [_item(str(t["from"]), t["subj"], t["snip"]) for t in mails] if wanted["mail"] else []),
+                 [_item(t["from"], t["subj"]) for t in mails] if wanted["mail"] else []),
         _section("prepared", "Wartet auf deine Freigabe" if de else "Waiting for your approval", [
             _item("", card["title"]) for card in cards[:4]] if wanted["prepared"] else []),
         _section("tasks", "Fällige Aufgaben" if de else "Tasks due", [
@@ -191,10 +196,10 @@ def build_morning_briefing(store: Store, home: str | Path, *, config: dict[str, 
             "unread": count(len(important), "wichtige Mail", "wichtige Mails") if important else "Keine als wichtig eingestuft",
             "tasks": count(len(cards), "Karte wartet auf dich", "Karten warten auf dich") if cards else "Keine Karte wartet auf dich"}
         names = {"events": "Kalender", "unread": "Posteingang", "tasks": "Aufgaben"}
-        summary = (f"{amounts['events']} heute, {count(len(unread), 'ungelesene Mail', 'ungelesene Mails')}"
-                   f"{f', davon {len(important)} wichtig' if important else ''}, "
-                   f"{count(len(due), 'fällige Aufgabe', 'fällige Aufgaben') if due else count(len(tasks), 'offene Aufgabe', 'offene Aufgaben')}. "
-                   f"{details['tasks']}.")
+        said = {
+            "calendar": f"{amounts['events']} heute",
+            "mail": count(len(unread), "ungelesene Mail", "ungelesene Mails") + (f", davon {len(important)} wichtig" if important else ""),
+            "tasks": count(len(due), "fällige Aufgabe", "fällige Aufgaben") if due else count(len(tasks), "offene Aufgabe", "offene Aufgaben")}
         day = f"{_WEEKDAYS['de'][moment.weekday()]}, {moment.day}. {_MONTHS['de'][moment.month - 1]}"
     else:
         amounts = {"events": count(len(events), "event", "events"), "unread": f"{len(unread)} unread",
@@ -204,12 +209,16 @@ def build_morning_briefing(store: Store, home: str | Path, *, config: dict[str, 
             "unread": count(len(important), "important mail", "important mails") if important else "None rated important",
             "tasks": count(len(cards), "card waits for you", "cards wait for you") if cards else "No card waits for you"}
         names = {"events": "Calendar", "unread": "Inbox", "tasks": "Tasks"}
-        summary = (f"{amounts['events']} today, {count(len(unread), 'unread mail', 'unread mails')}"
-                   f"{f', {len(important)} important' if important else ''}, "
-                   f"{count(len(due), 'task due', 'tasks due') if due else count(len(tasks), 'open task', 'open tasks')}. "
-                   f"{details['tasks']}.")
+        said = {
+            "calendar": f"{amounts['events']} today",
+            "mail": count(len(unread), "unread mail", "unread mails") + (f", {len(important)} important" if important else ""),
+            "tasks": count(len(due), "task due", "tasks due") if due else count(len(tasks), "open task", "open tasks")}
         day = f"{_WEEKDAYS['en'][moment.weekday()]}, {moment.day} {_MONTHS['en'][moment.month - 1]}"
 
+    counted = ", ".join(text for key, text in said.items() if wanted[key])
+    summary = " ".join(filter(None, (f"{counted}." if counted else "", f"{details['tasks']}." if wanted["prepared"] else "")))
+    if not wanted["prepared"]:
+        details["tasks"] = ""
     pages = {"events": "calendar", "unread": "inbox", "tasks": "tasks"}
     switches = {"events": "calendar", "unread": "mail", "tasks": "tasks"}
     briefing: dict[str, Any] = {
@@ -333,22 +342,42 @@ class BriefingService:
     """The only maker of briefings: for the automation, the chat command and catching up."""
 
     def __init__(self, home: str | Path, store: Store, *, clock: Callable[[], datetime] | None = None,
-                 thread: Callable[[], str | None] | None = None):
+                 thread: Callable[[], str | None] | None = None,
+                 publish: Callable[[str, dict[str, Any]], None] | None = None):
         self.home = Path(home)
         self.store = store
         self.clock = clock or (lambda: datetime.now().astimezone())
         self.thread = thread or (lambda: None)  # the main chat's active thread
         self.refresh: Refresh | None = None  # set once mail and calendars are connected
         self.assess: Assess | None = None  # set once models can be reached
+        self.publish = publish or (lambda _event, _data: None)
         self._running: asyncio.Task[dict[str, Any]] | None = None
+        self._announced: set[asyncio.Task[None]] = set()
 
     def commands(self) -> dict[str, Any]:
         return {
             "briefing.get": lambda _args: {"config": get_config(self.store), "latest": self.store.settings_get().get(STATE_KEY)},
             "briefing.configure": lambda args: save_config(self.store, args or {}),
-            "briefing.generate": lambda _args: self.run(),
+            "briefing.generate": self.start,
             "briefing.acknowledge": lambda args: acknowledge(self.store, (args or {}).get("id"), now=self.clock()),
         }
+
+    async def start(self, _args: dict[str, Any] | None = None) -> dict[str, str]:
+        """For the chat. It can take over a minute and the bridge answers one frame after the other, so this only
+        starts it; the event `briefing` tells the end: {status: done} or {status: failed, message}."""
+        task = asyncio.create_task(self._announce())
+        self._announced.add(task)
+        task.add_done_callback(self._announced.discard)
+        return {"status": "running"}
+
+    async def _announce(self) -> None:
+        try:
+            await self.run()
+        except Exception as error:
+            log.exception("briefing: failed")
+            self.publish("briefing", {"status": "failed", "message": str(error) or type(error).__name__})
+        else:
+            self.publish("briefing", {"status": "done"})
 
     async def run(self, *, catch_up: bool = False) -> dict[str, Any]:
         """Asked twice at once, both get the same one."""

@@ -48,7 +48,7 @@ test('a closed card stays closed after a redraw', async ({ page }) => {
 
 test('a failing briefing says so and leaves no thinking line', async ({ page }) => {
   await page.route('**/adapters/fake.js', async (route) => {
-    const response = await route.fetch(), head = "'briefing.generate': async () => {";
+    const response = await route.fetch(), head = "'briefing.generate': () => {";
     const source = await response.text(); expect(source).toContain(head);
     await route.fulfill({ response, body: source.replace(head, `${head} throw { code: 'x', message: 'Speicher voll' };`) });
   });
@@ -66,6 +66,26 @@ test('a briefing leaves the thinking line of a running agent alone', async ({ pa
   await slash(page);
   await expect(card(page)).toHaveCount(1);
   await expect(page.locator('#msgs .thinking')).toContainText('Liest Mails');
+});
+
+test('while it is being made the app stays usable, and other agents keep their line', async ({ page }) => {
+  await page.route('**/adapters/fake.js', async (route) => {
+    const response = await route.fetch(), head = "'briefing.generate': () => {";
+    const source = await response.text(); expect(source).toContain(head);
+    await route.fulfill({ response, body: source.replace(head, `${head} globalThis.__end = (d) => emit("briefing", d); return { status: "running" };`) });
+  });
+  await chat(page);
+  const other = await page.evaluate(async () => { const { J } = await import('/core.js'); return J.agents.find((a) => a.id !== 'main').id; });
+  await slash(page);
+  const line = page.locator('#msgs .thinking');
+  await expect(line).toContainText('Stellt dein Briefing zusammen');
+  await page.evaluate(async (id) => { const { J } = await import('/core.js'); J.agentRuns[id] = 'run_y'; J.typing = id; J.thinkLbl = 'Liest Mails'; J.renderStage(true); }, other);
+  await expect(line).toContainText('Stellt dein Briefing zusammen');
+  await page.evaluate(() => globalThis.__end({ status: 'failed', message: 'Speicher voll' }));
+  await expect(page.getByText('Speicher voll').first()).toBeVisible();
+  await expect(line).toHaveCount(0);
+  await page.evaluate(async (id) => (await import('/core.js')).J.go('chat', { agent: id }), other);
+  await expect(line).toContainText('Liest Mails');
 });
 
 test('text from mails and an older card are shown as plain text', async ({ page }) => {

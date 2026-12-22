@@ -401,6 +401,16 @@ J.act['doc-revise'] = (el) => {
     inp.focus();
   }
 };
+// A briefing being made has its own thinking line, under this key in CHAT_RUN_META: no agent works on it.
+const BRIEFING = '/briefing';
+async function briefingEnded({ status, message } = {}) {
+  if (!CHAT_RUN_META[BRIEFING]) return;
+  clearChatMeta(BRIEFING);
+  if (status === 'failed') J.toast({ kind: 'warn', title: J.t('Das Briefing hat nicht geklappt', 'The briefing did not work'), body: message || J.t('Bitte versuch es noch einmal.', 'Please try again.') });
+  await refresh('message'); if (J.S.page === 'chat') J.renderStage(true);
+}
+on('briefing', briefingEnded);
+on('reconnect', () => briefingEnded()); // the event was missed; a card that got made is in the messages
 function msgHtml(m) {
   if (m.day) return `<div class="daysep">${esc(m.day)}</div>`;
   const a = J.resolveAgent(m.who, m.agent || 'main');
@@ -538,11 +548,9 @@ async function runSlashCommand(id, raw) {
   const arg = rest.join(' ').trim();
   if (cmd === '/briefing') {
     if (id !== 'main') J.go('chat', { agent: 'main' }); // it always lands in Tandem's own chat
-    if (!J.agentRuns.main) { J.typing = 'main'; J.thinkLbl = J.t('Stellt dein Briefing zusammen', 'Putting your briefing together'); J.renderStage(true); } // a running agent keeps its own line
-    try { await request('briefing.generate', {}); }
-    catch (e) { J.toast({ kind: 'warn', title: J.t('Das Briefing hat nicht geklappt', 'The briefing did not work'), body: e?.message || J.t('Bitte versuch es noch einmal.', 'Please try again.') }); }
-    if (!J.agentRuns.main) { J.typing = null; clearChatMeta('main'); }
-    await refresh('message'); J.renderStage(true);
+    ensureChatMeta(BRIEFING, J.t('Stellt dein Briefing zusammen', 'Putting your briefing together'));
+    chatStickBottom = true; J.renderStage(true);
+    request('briefing.generate', {}).catch((e) => briefingEnded({ status: 'failed', message: e?.message })); // the end comes as an event
     return true;
   }
   if (cmd === '/cleanup') {
@@ -821,7 +829,8 @@ J.page('chat', {
         <div class="m-text md">${renderMarkdownHtml(stream.text, { streaming: true })}</div>
       </div>
     </div>`).join('');
-    const thinkingHtml = (J.typing === a.id && !liveStreams.length) ? `<div class="msg thinking">
+    const briefing = a.id === 'main' && J.typing !== 'main' && CHAT_RUN_META[BRIEFING];
+    const thinkingHtml = briefing ? `<div class="msg thinking"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>${J.t('arbeitet', 'working')}</span></div>${renderFokuszeileHtml(BRIEFING, briefing)}</div></div>` : (J.typing === a.id && !liveStreams.length) ? `<div class="msg thinking">
       <div class="m-av">${J.avatar(a, 34)}</div>
       <div class="m-body">
         <div class="m-meta"><b>${esc(a.name)}</b><span>${J.t('arbeitet', 'working')}</span></div>
@@ -830,7 +839,7 @@ J.page('chat', {
       </div>
     </div>` : '';
     return `<div class="chat">
-      ${a.archived ? archiveBanner(a) : ''}<div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${liveHtml}${thinkingHtml}${!th.length && J.typing !== a.id && !a.archived ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}
+      ${a.archived ? archiveBanner(a) : ''}<div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${liveHtml}${thinkingHtml}${!th.length && !thinkingHtml && !a.archived ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}
       </div>
       <button type="button" class="btn sm chat-jump" id="chat-jump" data-act="chat-jump-end" hidden>${ic('chevd', 13)}${J.t('Zum Ende', 'Jump to end')}</button></div>`;
   },

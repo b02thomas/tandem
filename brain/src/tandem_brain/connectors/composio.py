@@ -1436,11 +1436,12 @@ class MailMonitor:
         found: dict[str, dict[str, Any]] = {}
         for key, toolkit, _account, _name in self._watched():
             success = (settings.get(key + ".status") or {}).get("success")
-            if success:  # never answered: most likely not part of what was granted, the Apps page says so
-                item = {"name": SOURCE_NAMES[toolkit], "success": success, "fresh": datetime.fromisoformat(success) >= started}
-                known = found.get(item["name"])
-                if known is None or datetime.fromisoformat(success) < datetime.fromisoformat(known["success"]):
-                    found[item["name"]] = item  # of several accounts, the one that is furthest behind
+            if not success and toolkit.endswith("calendar"):
+                continue  # never answered: most likely not part of what was granted, the Apps page says so
+            item = {"name": SOURCE_NAMES[toolkit], "success": success, "fresh": bool(success) and datetime.fromisoformat(success) >= started}
+            known = found.get(item["name"])
+            if known is None or known["success"] and (not success or datetime.fromisoformat(success) < datetime.fromisoformat(known["success"])):
+                found[item["name"]] = item  # of several accounts, the one that is furthest behind
         return list(found.values())
 
     async def poll(self, _payload=None, *, everything: bool = False):
@@ -1449,6 +1450,8 @@ class MailMonitor:
         async with self.lock:
             now = self.clock()
             for key, toolkit, account, name in self._watched():
+                if (key, toolkit, account, name) not in self._watched():
+                    continue  # switched off while another account was being fetched
                 if toolkit in ("gmail", "outlook"):
                     mirror = everything or self._due(key, MIRROR_EVERY, now)
                     result = await self._run(key, toolkit, account, name, mirror=mirror)

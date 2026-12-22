@@ -72,6 +72,7 @@ def test_morning_brief_and_newsletter_automations_arm_and_catchup_once(tmp_path:
         assert rows["auto-newsletter-morning"]["tl"] == "every day 07:45"
         assert rows["auto-newsletter-evening"]["tl"] == "every day 19:30"
 
+        store.settings_set({"automation.planned_since": {}})  # set up before today; what is made today has missed nothing
         # Morning briefing automation executes via code action and catch-up fires only once per day
         fired: list[str] = []
 

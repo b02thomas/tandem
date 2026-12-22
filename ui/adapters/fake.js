@@ -142,7 +142,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     'updates.set_retention': ({ days }) => { saved['updates.retention_days'] = Number(days) || 3; return { days: saved['updates.retention_days'], pruned: 0 }; },
     'briefing.get': () => ({ config: { enabled: true, time: '07:30', catchUp: true, style: 'assessed', ...saved['briefing.config'] }, latest: saved['briefing.latest'] || null }),
     'briefing.configure': (patch) => { saved['briefing.config'] = { ...(saved['briefing.config'] || {}), ...(patch || {}) }; return handlers['briefing.get']().config; },
-    'briefing.generate': async () => {
+    'briefing.generate': () => {
       const facts = saved['briefing.config']?.style === 'facts', rows = table('message'), id = 'briefmsg_20261222', at = rows.findIndex((m) => m.id === id);
       const summary = '2 Termine heute, 3 ungelesene Mails, 1 fällige Aufgabe. Keine Karte wartet auf dich.';
       if (at >= 0) rows.splice(at, 1);
@@ -151,8 +151,8 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
         assessment: facts ? null : { text: 'Bis zum Training um 18 Uhr ist nichts fest eingeplant.', steps: ['Angebot fertig machen', 'Drei Mails beantworten'] },
         cells: [{ k: 'Kalender', v: '2 Termine', d: '18:00 Training', go: 'calendar' }, { k: 'Posteingang', v: '3 ungelesen', d: 'Keine als wichtig eingestuft', go: 'inbox' }, { k: 'Aufgaben', v: '1 fällig', d: 'Keine Karte wartet auf dich', go: 'tasks' }],
       } });
-      changed('message', id);
-      return { id: 'brief_demo', date: '2026-12-22', summary };
+      setTimeout(() => { changed('message', id); emit('briefing', { status: 'done' }); }, 0);
+      return { status: 'running' };
     },
     'briefing.acknowledge': () => ({ ok: true, seen: true }),
     'newsletter.get': () => {
