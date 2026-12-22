@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BEATS_DE, BEATS_EN, OPENAI_VOICES, KOKORO_VOICES, OpenAIVoice, ElevenLabsVoice, beatsForLang, buildVoiceCatalog } from '../voice-providers.mjs';
+import { BEATS_DE, BEATS_EN, OPENAI_VOICES, OpenAIVoice, ElevenLabsVoice, beatsForLang, buildVoiceCatalog } from '../voice-providers.mjs';
 import { createSpeaker, PROVIDERS } from '../speaker.mjs';
 
 test('M32: German and English beats + provider catalog', async () => {
@@ -9,12 +9,11 @@ test('M32: German and English beats + provider catalog', async () => {
   assert.deepEqual(beatsForLang('de-DE'), BEATS_DE);
   assert.deepEqual(beatsForLang('en-US'), BEATS_EN);
   assert.ok(OPENAI_VOICES.length >= 10);
-  assert.ok(KOKORO_VOICES.length >= 5);
   assert.ok(PROVIDERS.openai && PROVIDERS.elevenlabs);
 
   const cat = await buildVoiceCatalog({ config: { speechLang: 'de-DE', tts: 'gemini' }, keys: { gemini: true, openai: true } });
   const ids = cat.providers.map((p) => p.id);
-  assert.deepEqual(ids, ['gemini', 'openai', 'fish', 'elevenlabs', 'kokoro']);
+  assert.deepEqual(ids, ['gemini', 'openai', 'fish', 'elevenlabs']);
   const gem = cat.providers.find((p) => p.id === 'gemini');
   assert.equal(gem.voices.length, 30);
 });

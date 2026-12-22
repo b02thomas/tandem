@@ -1,7 +1,6 @@
 // Extended Voice & TTS providers for Tandem Voice Studio (Phase 7 M32).
 // Adds OpenAI TTS (gpt-4o-mini-tts), ElevenLabs (BYOK streaming + custom voice catalog),
-// Kokoro-82M local ONNX catalog (Notchling pattern), macOS system/Enhanced voices,
-// German/English filler beats (Füllwörter), and instant audio preview.
+// macOS system/Enhanced voices, German/English filler beats (Füllwörter), and instant audio preview.
 import { execFile } from 'node:child_process';
 import { GEMINI_VOICES } from './gemini.mjs';
 
@@ -46,16 +45,6 @@ export const ELEVENLABS_PRESETS = [
   { id: 'pNInz6obpgDQGcFmaJgB', name: 'Adam', style: 'Deep · Narrative', lang: 'multi' },
   { id: 'TxGEqnHWrfWFTfGW9XjX', name: 'Josh', style: 'Young · Conversational', lang: 'multi' },
   { id: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', style: 'Authoritative · Crisp', lang: 'multi' },
-];
-
-export const KOKORO_VOICES = [
-  { id: 'af_heart', name: 'Heart (Kokoro)', style: 'Local ONNX · Clearest', lang: 'en' },
-  { id: 'af_bella', name: 'Bella (Kokoro)', style: 'Local ONNX · Warm', lang: 'en' },
-  { id: 'af_sarah', name: 'Sarah (Kokoro)', style: 'Local ONNX · Soft', lang: 'en' },
-  { id: 'am_puck', name: 'Puck (Kokoro)', style: 'Local ONNX · Upbeat', lang: 'en' },
-  { id: 'am_adam', name: 'Adam (Kokoro)', style: 'Local ONNX · Calm', lang: 'en' },
-  { id: 'bf_emma', name: 'Emma (Kokoro UK)', style: 'Local ONNX · British', lang: 'en' },
-  { id: 'bm_george', name: 'George (Kokoro UK)', style: 'Local ONNX · British', lang: 'en' },
 ];
 
 export const FISH_PRESETS = [
@@ -157,7 +146,7 @@ export class OpenAIVoice {
     this.heard = false;
     this.ctrl = null;
   }
-  open() {}
+  open() { return this; } // nothing to connect ahead of time
   say(text) {
     if (this.aborted || !String(text || '').trim()) return;
     this.queue.push(String(text).trim());
@@ -243,7 +232,7 @@ export class ElevenLabsVoice {
     this.heard = false;
     this.ctrl = null;
   }
-  open() {}
+  open() { return this; } // nothing to connect ahead of time
   say(text) {
     if (this.aborted || !String(text || '').trim()) return;
     this.queue.push(String(text).trim());
@@ -317,7 +306,6 @@ export async function buildVoiceCatalog({ config, keys, elevenKey = null, wakeMi
       { id: 'openai', name: 'OpenAI TTS (gpt-4o-mini-tts)', count: OPENAI_VOICES.length, hasKey: !!keys.openai, local: false, voices: OPENAI_VOICES },
       { id: 'fish', name: 'Fish Audio (Drama 3 / Custom ID)', count: FISH_PRESETS.length, hasKey: !!keys.fish, local: false, customId: true, voices: FISH_PRESETS },
       { id: 'elevenlabs', name: 'ElevenLabs (Studio & Clone)', count: elevenVoices.length, hasKey: !!keys.elevenlabs, local: false, customId: true, voices: elevenVoices },
-      { id: 'kokoro', name: 'Kokoro-82M (Lokal · Apple Silicon)', count: KOKORO_VOICES.length, hasKey: true, local: true, voices: KOKORO_VOICES },
     ],
     config: {
       voiceMode: config.voiceMode || 'classic',
