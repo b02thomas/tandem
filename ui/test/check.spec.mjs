@@ -10,13 +10,13 @@ test('interaction smoke across every page', async ({ page }) => {
   await test.step('click sidebar inbox', () => page.click('.si[data-nav="inbox"]'));
   await test.step('select thread t3', async () => { await page.click('[data-act="ib-tab"][data-v="reply"]'); await page.click('.th[data-t="t3"]'); });
   await test.step('approve calendar', () => page.click('[data-act="ib-cal"]'));
-  await test.step('confirm', () => page.click('[data-act="dlg-ok"]'));
+  await test.step('save the event', () => page.click('#cp [data-cpx="save"]'));
   await test.step('select t1', () => page.click('[data-act="ib-tab"][data-v="priority"]'));
   await test.step('send', async () => { await page.click('.th[data-t="t1"]'); await page.fill('textarea[data-in="draft"]', 'Hallo Markus, 36 € bis 31.03. Gruß'); await page.click('[data-act="ib-send"]'); await page.waitForTimeout(900); });
-  await test.step('calendar open event', async () => { await page.click('.si[data-go="calendar"]'); await page.click('.ev[data-e="e7"]'); });
-  await test.step('shift +30 with attendees', async () => { await page.click('[data-act="cal-shift"][data-m="30"]'); await page.click('[data-act="dlg-ok"]'); });
-  await test.step('next free', async () => { await page.click('[data-act="cal-shift"][data-m="free"]'); await page.click('[data-act="dlg-ok"]'); });
-  await test.step('add event dialog', async () => { await page.click('.page-h [data-dlg="event"]'); await page.fill('#dlg [data-k="title"]', 'Test'); await page.click('[data-act="dlg-ok"]'); });
+  await test.step('calendar open event', async () => { await page.click('.si[data-go="calendar"]'); await page.click('.ev[data-e$=":e7"]'); });
+  await test.step('shift +30 with attendees', async () => { await page.click('[data-act="cal-shift"][data-m="30"]'); await page.click('[data-act="cal-approve"]'); });
+  await test.step('next free, in Tandem\'s own calendar', async () => { await page.click('.ev[data-e="e11"]'); await page.click('[data-act="cal-shift"][data-m="free"]'); });
+  await test.step('add event dialog', async () => { await page.click('.page-h [data-dlg="event"]'); await page.fill('#cp [data-cp="title"]', 'Test'); await page.click('#cp [data-cpx="save"]'); });
   await test.step('fitness', () => page.click('.si[data-go="fitness"]'));
   await test.step('fitness select', () => page.click('.day[data-w="w2"]'));
   await test.step('fitness done toggle', () => page.click('.chk[data-w="w4"]'));

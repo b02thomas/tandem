@@ -1,6 +1,7 @@
 // Prepared for you: action cards (entity `card`, CONTRACTS §9) decided through cards.* commands.
 import { J } from '../core.js';
 import { on, read, refresh, request } from '../brain.js';
+import { REASONS as CALENDAR_REASONS, actionName, cardBody, editedArgs } from './calendar-data.js';
 /* Prepared for you · action cards: Tandem prepares, you send / edit / dismiss, 5 s undo before anything leaves the Mac */
 const { ic, esc, $ } = J;
 const th = (id) => J.inbox.threads.find((t) => t.id === id);
@@ -28,7 +29,7 @@ const live = () => J.cards.filter((c) => c.status === 'open' && (R.filter === 'a
 const cur = () => { const l = live(); if (R.i >= l.length) R.i = Math.max(0, l.length - 1); return l[R.i]; };
 
 /* ---------- card parts ---------- */
-const kindLbl = { email: 'Email', reply: 'Reply', post: 'Post', 'shift+reply': 'Calendar + reply', file: 'Filing', shift: 'Calendar change', automation: 'New automation', folder_migration: 'Folders', wearable_reconnect: 'Reconnect',
+const kindLbl = { email: 'Email', reply: 'Reply', post: 'Post', 'shift+reply': 'Calendar + reply', file: 'Filing', shift: 'Calendar change', calendar_change: J.t('Kalender', 'Calendar'), automation: 'New automation', folder_migration: 'Folders', wearable_reconnect: 'Reconnect',
   workout_plan: 'Week plan', plan_adjust: 'Lighter session', subscription_add: 'Subscription', scope_grant: 'Agent access', harness_install: 'Install CLI' };
 // §22: each card kind with its own body; a kind without one shows its fields as before.
 const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -41,6 +42,7 @@ const BLOCKS = {
   plan_adjust: (c) => blk('heart', 'Today', c.fields.reason || '', fieldList([['Planned', c.fields.from || '–'], ['Lighter', c.fields.to || '–']])),
   subscription_add: (c) => blk('receipt', c.fields.name || 'Subscription', 'detected in a receipt or mail', fieldList([['Price', c.fields.price ?? '–'], ['Cycle', c.fields.cycle || '–'], ['Next renewal', c.fields.next || '–']])),
   scope_grant: (c) => blk('shield', 'Read access', 'for this agent only', fieldList([['File', shortPath(c.fields.path)], ['Access', c.fields.access || 'read']])),
+  calendar_change: (c) => `<div class="ac-blk"><div class="ac-bh">${ic('calendar', 14)}<b>${actionName(c)}</b></div>${cardBody(c)}</div>`,
   harness_install: (c) => blk('download', c.fields.harness || 'CLI', 'runs the install command after you send', `<div class="ac-body mono" style="font-size:11.5px">${esc(c.fields.install || '')}</div>`),
 };
 // A reply to a mail always has a text field, also while there is no draft yet.
@@ -134,6 +136,7 @@ function calTarget(c) {
 
 // The brain's and senses' error codes in plain words; an unknown one shows the text that came with it.
 const REASONS = {
+  ...CALENDAR_REASONS,
   outcome_unknown: ['Es kam keine eindeutige Antwort.', 'No clear answer arrived.'],
   partly_done: ['Ein Teil wurde ausgeführt, der Rest nicht.', 'One part was carried out, the rest was not.'],
   provider_unreachable: ['Der Anbieter war nicht erreichbar. Es wurde nichts gesendet.', 'The provider could not be reached. Nothing was sent.'],
@@ -144,7 +147,7 @@ const REASONS = {
   missing_key: ['Der Composio-Schlüssel fehlt oder der Schlüsselbund ist gesperrt.', 'The Composio key is missing or the keychain is locked.'],
 };
 // What the last try left behind. "Unclear" must never read like "failed": sending again could do it twice.
-function outcomeBlock(c) {
+export function outcomeBlock(c) {
   const o = c.fields?.outcome; if (!o?.state) return '';
   const unclear = o.state === 'unclear', app = c.src && c.src !== 'tandem' ? appName(c.src) : '';
   return `<div class="ac-blk ac-outcome" role="status"><div class="ac-bh">${ic('bell', 14)}<b>${unclear ? J.t('Ausgang unklar', 'Outcome unclear') : J.t('Nicht ausgeführt', 'Not carried out')}</b></div>
@@ -328,9 +331,9 @@ J.act['ac-send'] = (el) => {
   leave(c, 'out-up', async () => {
     R.edit = null;
     try {
-      await decided(request('cards.decide', { id: c.id, decision: 'send', edits: { draft: c.edited ?? c.draft, ...(c.kind === 'workout_plan' ? { days: c.fields.days } : {}) } }));
+      await decided(request('cards.decide', { id: c.id, decision: 'send', edits: { draft: c.edited ?? c.draft, ...(c.kind === 'workout_plan' ? { days: c.fields.days } : {}), ...editedArgs(c.id) } }));
       J.refresh();
-      undoBar(c, c.kind === 'folder_migration' ? 'Renaming folders' : c.kind === 'file' ? 'Filing the invoice' : c.kind === 'automation' ? 'Turning on the automation' : c.kind === 'shift' ? 'Updating the calendar' : c.kind === 'workout_plan' ? 'Planning your week' : `Reply to ${c.to}`, 'send');
+      undoBar(c, c.kind === 'folder_migration' ? 'Renaming folders' : c.kind === 'file' ? 'Filing the invoice' : c.kind === 'automation' ? 'Turning on the automation' : c.kind === 'shift' ? 'Updating the calendar' : c.kind === 'calendar_change' ? c.title : c.kind === 'workout_plan' ? 'Planning your week' : `Reply to ${c.to}`, 'send');
     } catch (e) { await refresh('card').catch(() => {}); J.refresh(); if (e?.code === 'unfinished_reply') needsText(c); else actionError('Send was not started', e); }
   });
 };
@@ -341,11 +344,11 @@ J.act['ac-done'] = async (el) => {
 // The brain reports the outcome once the approved action itself has finished (status done).
 on('card', async ({ id, status }) => {
   if (status !== 'done') return;
-  await refresh('card', 'thread');
+  await refresh('card', 'thread', 'event');
   delete edits[id];
   const c = card(id); if (!c) return;
-  if (J.S.page === 'ready') J.refresh(); else J.render();
-  J.toast({ kind: 'ok', title: c.kind === 'folder_migration' ? 'Renaming folders' : c.kind === 'file' ? 'Filed' : c.kind === 'automation' ? 'Automation on' : c.kind === 'shift' ? 'Calendar updated' : ['email', 'reply', 'post'].includes(c.kind) ? 'Sent' : J.t('Erledigt', 'Done'), body: c.title });
+  if (['ready', 'calendar'].includes(J.S.page)) J.refresh(); else J.render();
+  J.toast({ kind: 'ok', title: c.kind === 'folder_migration' ? 'Renaming folders' : c.kind === 'file' ? 'Filed' : c.kind === 'automation' ? 'Automation on' : c.kind === 'shift' ? 'Calendar updated' : c.kind === 'calendar_change' ? J.t('Kalender geändert', 'Calendar changed') : ['email', 'reply', 'post'].includes(c.kind) ? 'Sent' : J.t('Erledigt', 'Done'), body: c.title });
   if (c.styleNote) setTimeout(() => J.toast({ kind: 'suggestion', title: 'Style note saved', body: c.styleNote + '. Used in the next draft.' }), 600);
 });
 J.act['ac-dismiss'] = (el) => {

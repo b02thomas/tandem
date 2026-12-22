@@ -81,7 +81,6 @@ document.addEventListener('click', (e) => {
   const segBtn = e.target.closest('.seg button');
   const segFrom = segBtn ? segBtn.parentElement.querySelector('button.on')?.getBoundingClientRect() : null;
   const segKey = segBtn ? (segBtn.dataset.act ? `[data-act="${segBtn.dataset.act}"]` : segBtn.parentElement.dataset.k ? `.seg[data-k="${segBtn.parentElement.dataset.k}"] button` : null) : null;
-  const hadDrawer = !!$('.sdrawer'), drawerClone = hadDrawer ? $('.sdrawer').cloneNode(true) : null, drawerRect = hadDrawer ? $('.sdrawer').getBoundingClientRect() : null;
   later(() => {
     // 05 / 07 / 08 · just-toggled controls get one entrance beat
     const now = act ? findLike(act, ds) : null;
@@ -89,10 +88,6 @@ document.addEventListener('click', (e) => {
     if (segKey && segFrom) segSlide(segKey, segFrom);
     // 17 · tree: guide line draws, then files slide in
     if (act === 'p-dir') { const d = document.querySelector(`.tn.dir[data-dir="${CSS.escape(ds.dir)}"]`), k = d?.nextElementSibling; if (k?.classList.contains('kids')) { A(k, [{ clipPath: 'inset(0 0 100% 0)' }, { clipPath: 'inset(0 0 0% 0)' }], { duration: 200, easing: OUT }); [...k.children].forEach((c, i) => A(c, [{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, delay: 60 + i * 35, easing: OUT, fill: 'backwards' })); } }
-    // 19 · calendar side panel: push + dim
-    const dr = $('.sdrawer');
-    if (dr && !hadDrawer) drawerIn(dr);
-    else if (!dr && hadDrawer && J.S.page === 'calendar') drawerOut(drawerClone, drawerRect);
   });
 }, true);
 
@@ -105,18 +100,6 @@ function segSlide(key, from) {
   Object.assign(pill.style, { top: (to.top - sr.top) + 'px', height: to.height + 'px' });
   const a = pill.animate([css(from), css(to)], { duration: 220, easing: OUT, fill: 'forwards' });
   a.onfinish = () => { pill.remove(); seg.classList.remove('seg-anim'); };
-}
-function drawerIn(dr) {
-  A(dr, [{ transform: 'translateX(105%)' }, { transform: 'none' }], { duration: 360, easing: 'cubic-bezier(.32,.72,0,1)' });
-  document.querySelectorAll('.cal-h, .cal-b').forEach((p) => A(p, [{ opacity: 1 }, { opacity: .7 }], { duration: 360, easing: 'cubic-bezier(.32,.72,0,1)' }));
-  [...dr.querySelectorAll('.sdb > *')].forEach((c, i) => A(c, [{ opacity: 0, transform: 'translateX(12px)' }, { opacity: 1, transform: 'none' }], { duration: 240, delay: 120 + i * 40, easing: OUT, fill: 'backwards' }));
-}
-function drawerOut(clone, r) {
-  if (!clone || RM()) return;
-  Object.assign(clone.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', zIndex: 40 });
-  document.body.append(clone);
-  clone.animate([{ transform: 'none' }, { transform: 'translateX(105%)' }], { duration: 260, easing: 'cubic-bezier(.32,.72,0,1)' }).onfinish = () => clone.remove();
-  document.querySelectorAll('.cal-h, .cal-b').forEach((p) => A(p, [{ opacity: .7 }, { opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.32,.72,0,1)' }));
 }
 
 /* ---------- 09 · J.confirm is skipped after the second click ---------- */

@@ -2,6 +2,7 @@
 import { J } from '../core.js';
 import { request } from '../brain.js';
 import { checkPermissions, permissionRows } from './permissions.js';
+import { calName, shownCalendars } from './calendar-data.js';
 import { formatHotkey, normalizeHotkeys, sameChord, swapTalkTypeHotkeys } from '../preferences.js';
 
 const { ic, esc } = J;
@@ -256,7 +257,7 @@ function settingsBody() {
       ${setRow('Custom range', 'Events outside it stay in Agenda view', `<div class="row" style="gap:6px">${sel('calH0', hrs(0, 12))}<span class="muted">to</span>${sel('calH1', hrs(13, 24))}</div>`)}
       ${setRow('Working hours', 'Shaded outside; “Next free” and Tandem plan only inside them (Mon–Fri)', `<div class="row" style="gap:6px">${sel('workH0', hrs(5, 12))}<span class="muted">to</span>${sel('workH1', hrs(14, 23))}</div>`)}
       ${setRow('Default event length', 'Used by + Event and by Tandem when it proposes a slot', `<div class="seg sm">${[30, 45, 60, 90].map((m) => `<button class="${S.evLen === m ? 'on' : ''}" data-act="cal-len" data-v="${m}">${m} min</button>`).join('')}</div>`)}
-      ${setRow('Calendars', 'Google Calendar · Work, Apple Calendar · iCloud, Tandem plan', '<button class="btn sm" data-go="apps">Manage in Connected Apps</button>')}`; }
+      ${setRow(J.t('Kalender', 'Calendars'), shownCalendars().map((id) => esc(calName(id))).join(', '), '<button class="btn sm" data-go="apps">Manage in Connected Apps</button>')}`; }
   if (ST.tab === 'chat') {
     const sample = [{ day: 'Today' }, { who: 'me', t: '09:14', text: '@Verein-Assistent answer Markus' }, { who: 'jarvis', t: '09:14', text: 'Handed off. Draft ready in Inbox.', steps: ['Read satzung.md'] }, { who: 'verein', t: '09:15', text: 'Entwurf erstellt, wartet auf Freigabe.' }];
     const styles = [['slack', 'Slack', 'Avatars, names, flat rows'], ['grok', 'Grok', 'Centered column, your messages as pills'], ['bubbles', 'Bubbles', 'Messenger bubbles, left and right'], ['compact', 'Compact', 'Dense log, tiny avatars']];
@@ -469,7 +470,10 @@ J.act['set-upd-ttl'] = async (el) => {
 J.act['demo-toast'] = () => J.notify({ kind: 'priority', title: 'Priority · Verein', body: 'Example banner.', go: 'inbox' });
 J.act['demo-fly'] = (el) => J.fly(el, '.si[data-nav="projects"]', 'Rechnung → Admin & Finanzen');
 J.act['demo-send'] = () => J.go('inbox', { thread: 't1' });
-J.act['demo-shift'] = () => { J.go('calendar', { open: 'e6' }); setTimeout(() => J.calShift(J.cal.events.find((x) => x.id === 'e6'), '30'), 500); };
+J.act['demo-shift'] = () => { // only the movement; the event stays where it is
+  J.go('calendar');
+  setTimeout(() => document.querySelector('#stage .ev')?.animate([{ translate: '0 0' }, { translate: '0 23px', offset: .4 }, { translate: '0 23px', offset: .7 }, { translate: '0 0' }], { duration: 1800, easing: 'cubic-bezier(.2,.8,.2,1)' }), 500);
+};
 J.act['demo-pulse'] = () => J.orbPulse();
 J.act['remote-toggle'] = async () => {
   if (!ST.remote || ST.remoteBusy) return;

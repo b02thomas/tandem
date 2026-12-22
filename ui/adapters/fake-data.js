@@ -4,7 +4,11 @@
 // A thread's score is the sum of its triage reasons (the brain's triage/ computes it).
 const T = (o) => ({ unread: true, ...o, score: o.why.reduce((a, [, w]) => a + w, 0) });
 // Events are written relative to this week (`wk` 0 here, -1 last week), so the Calendar opens on them.
-const E = (o) => ({ att: 0, src: 'gcal', hopTo: [], ...o, wk: currentWeek + (o.wk || 0) });
+// Their ids are the ones the sync writes: `<toolkit>:<account>:<id>` for Google, `apple_calendar:<id>` for the Mac's own.
+const E = (o) => {
+  const src = o.src || 'googlecalendar', prefix = { googlecalendar: 'googlecalendar:ca_demo:', apple_calendar: 'apple_calendar:' }[src] || '';
+  return { att: 0, hopTo: [], ...o, src, id: prefix + o.id, wk: currentWeek + (o.wk || 0) };
+};
 const W = (o) => ({ done: false, ...o });
 // Wearable rows (M20, CONTRACTS §19) are dated relative to today, so Health and Fitness always show the current week.
 const ISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -146,7 +150,7 @@ export const DATA = {
   ],
   event: [
     E({ id: 'e1', rep: true, day: 0, start: 7, dur: 1, title: 'Upper Strength', cat: 'fitness', src: 'jarvis', hopTo: [{ l: 'Workout plan', s: 'Fitness · Mon', go: 'fitness' }] }),
-    E({ id: 'e2', day: 0, start: 10, dur: 1.5, title: 'Vorlesung IoT', cat: 'studium', src: 'acal', loc: 'Hörsaal B2', hopIn: { kind: 'map', l: 'Navigate · Hörsaal B2' }, hopTo: [{ l: 'Studium folder', s: 'Projects', go: 'projects', p: 'studium' }] }),
+    E({ id: 'e2', day: 0, start: 10, dur: 1.5, title: 'Vorlesung IoT', cat: 'studium', src: 'apple_calendar', loc: 'Hörsaal B2', hopIn: { kind: 'map', l: 'Navigate · Hörsaal B2' }, hopTo: [{ l: 'Studium folder', s: 'Projects', go: 'projects', p: 'studium' }] }),
     E({ id: 'e3', day: 1, start: 10, dur: 1, title: 'Architecture Sync · Tandem v2', cat: 'work', att: 3, hopIn: { kind: 'video', l: 'Join Google Meet' }, hopTo: [{ l: 'Steve project', s: 'AGENTS.md', go: 'projects', p: 'steve' }, { l: 'Lena · move to 10:30?', s: 'Inbox · Slack', go: 'inbox', thread: 't3' }] }),
     E({ id: 'e4', day: 1, start: 18.5, dur: 0.83, title: 'Zone 2 Run · 8 km', cat: 'fitness', src: 'jarvis', hopTo: [{ l: 'Workout detail', s: 'Fitness · Tue', go: 'fitness' }] }),
     E({ id: 'e5', rep: true, day: 2, start: 7, dur: 0.5, title: 'Mobility & Core', cat: 'fitness', src: 'jarvis' }),
@@ -161,16 +165,16 @@ export const DATA = {
     E({ id: 'e12', day: 4, start: 17, dur: 0.5, title: 'Call Steuerkanzlei Huber', cat: 'finance', att: 1, hopIn: { kind: 'call', l: 'Call Kanzlei Huber' }, hopTo: [{ l: 'Rechnung 2026-118', s: 'Finance & Admin', go: 'finance' }, { l: 'Mail from Kanzlei', s: 'Inbox · Outlook', go: 'inbox', thread: 't2' }] }),
     E({ id: 'e13', day: 5, start: 9, dur: 1.67, title: 'Long Run · 16 km', cat: 'fitness', src: 'jarvis' }),
     E({ id: 'e14', rep: true, day: 6, start: 10, dur: 1.5, title: 'Fußball', cat: 'fitness', src: 'jarvis' }),
-    E({ id: 'w1', wk: -1, day: 1, start: 16, dur: 1, title: 'Zahnarzt Dr. Brandl', cat: 'personal', src: 'acal', loc: 'Musterstadt' }),
+    E({ id: 'w1', wk: -1, day: 1, start: 16, dur: 1, title: 'Zahnarzt Dr. Brandl', cat: 'personal', src: 'apple_calendar', loc: 'Musterstadt' }),
     E({ id: 'w2', wk: -1, day: 3, start: 19, dur: 2, title: 'Mitgliederversammlung', cat: 'verein', att: 24, loc: 'Vereinsheim Musterdorf' }),
-    E({ id: 'w3', wk: 1, day: 0, start: 10, dur: 1.5, title: 'Vorlesung IoT · letzte vor Weihnachten', cat: 'studium', src: 'acal', loc: 'Hörsaal B2' }),
+    E({ id: 'w3', wk: 1, day: 0, start: 10, dur: 1.5, title: 'Vorlesung IoT · letzte vor Weihnachten', cat: 'studium', src: 'apple_calendar', loc: 'Hörsaal B2' }),
     E({ id: 'w4', wk: 1, day: 2, start: 21, dur: 0.5, title: 'Abgabe IoT-Projektbericht', cat: 'studium', src: 'jarvis' }),
     E({ id: 'w5', wk: 1, day: 2, start: 14, dur: 1, title: 'Sprint Review · Tandem v2', cat: 'work', att: 4, hopIn: { kind: 'video', l: 'Join Google Meet' } }),
     E({ id: 'w6', wk: 1, day: 4, start: 19, dur: 3, title: 'Weihnachtsfeier Verein', cat: 'verein', att: 40, loc: 'Vereinsheim Musterdorf' }),
-    E({ id: 'w7', wk: 2, day: 3, start: 16, dur: 6, title: 'Heiligabend bei den Eltern', cat: 'personal', src: 'acal' }),
+    E({ id: 'w7', wk: 2, day: 3, start: 16, dur: 6, title: 'Heiligabend bei den Eltern', cat: 'personal', src: 'apple_calendar' }),
     E({ id: 'w8', wk: 2, day: 0, start: 9, dur: 2, title: 'Steuer-Unterlagen sortieren', cat: 'finance', src: 'jarvis' }),
-    E({ id: 'w9', wk: 3, day: 3, start: 20, dur: 4, title: 'Silvester', cat: 'personal', src: 'acal' }),
-    E({ id: 'e15', day: 6, start: 13, dur: 2, title: 'Mittagessen bei den Eltern', cat: 'personal', src: 'acal', hopTo: [{ l: 'Papa · WhatsApp', s: 'Inbox', go: 'inbox', thread: 't4' }] }),
+    E({ id: 'w9', wk: 3, day: 3, start: 20, dur: 4, title: 'Silvester', cat: 'personal', src: 'apple_calendar' }),
+    E({ id: 'e15', day: 6, start: 13, dur: 2, title: 'Mittagessen bei den Eltern', cat: 'personal', src: 'apple_calendar', hopTo: [{ l: 'Papa · WhatsApp', s: 'Inbox', go: 'inbox', thread: 't4' }] }),
   ],
   workout: [
     W({ id: 'w1', day: 0, sport: 'strength', title: 'Upper Strength', dur: 52, done: true, ex: [['Bench Press', 4, 8, 80, 8, 77.5], ['Pull-ups', 4, 10, 0, 8, 0], ['Overhead Press', 3, 8, 50, 7, 47.5], ['Barbell Row', 3, 10, 70, 7, 70]] }),

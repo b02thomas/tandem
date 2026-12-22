@@ -9,10 +9,7 @@ test('motion layer across pages', async ({ page }) => {
   await p.goto('/?page=home');
   await test.step('logo in rail', async () => {
     await p.click('#top [data-act="toggle-side"]');
-    const logo = p.locator('.rail-logo img');
-    await expect(logo).toBeVisible();
-    await expect(logo).toHaveAttribute('src', /\/assets\/tandem\.svg$/);
-    await logo.evaluate(image => image.decode());
+    await expect(p.locator('.rail-logo > *').first()).toBeVisible(); // the sphere, drawn by J.orbSvg
     await p.click('.rail-logo');
   });
   await test.step('toast deck', async () => {
@@ -33,9 +30,9 @@ test('motion layer across pages', async ({ page }) => {
     await p.waitForTimeout(400);
     await p.mouse.move(700, 500);
   });
-  await test.step('dialog zoom', async () => { await p.goto('/?page=calendar'); await p.waitForTimeout(500); await p.click('[data-dlg="event"]'); await p.waitForTimeout(120); await p.waitForTimeout(300); await p.click('[data-act="dlg-x"]'); await p.waitForTimeout(300); if (await p.$('#modal.open')) throw new Error('still open'); });
-  await test.step('seg slide', async () => { await p.click('[data-act="cal-view"][data-v="agenda"]'); await p.waitForTimeout(80); await p.waitForTimeout(300); await p.click('[data-act="cal-view"][data-v="week"]'); await p.waitForTimeout(300); });
-  await test.step('drawer push + destroy twice', async () => { await p.click('.ev[data-e="e6"]'); await p.waitForTimeout(450); await p.click('[data-act="cal-del"]'); await p.waitForTimeout(200); const t = await p.textContent('[data-act="cal-del"]'); if (!/Click again/.test(t)) throw new Error('not armed: ' + t); await p.click('[data-act="cal-del"]'); await p.waitForTimeout(500); if (await p.$('.ev[data-e="e6"]')) throw new Error('not deleted'); if (await p.$('#modal.open')) throw new Error('dialog shown'); });
+  await test.step('dialog zoom', async () => { await p.goto('/?page=fitness'); await p.waitForTimeout(500); await p.click('[data-dlg="workout"]'); await p.waitForTimeout(120); await p.waitForTimeout(300); await p.click('[data-act="dlg-x"]'); await p.waitForTimeout(300); if (await p.$('#modal.open')) throw new Error('still open'); });
+  await test.step('seg slide', async () => { await p.goto('/?page=calendar'); await p.waitForTimeout(500); await p.click('[data-act="cal-view"][data-v="agenda"]'); await p.waitForTimeout(80); await p.waitForTimeout(300); await p.click('[data-act="cal-view"][data-v="week"]'); await p.waitForTimeout(300); });
+  await test.step('destroy twice', async () => { await p.click('.ev[data-e="e11"]'); await p.waitForTimeout(450); await p.click('[data-act="cal-del"]'); await p.waitForTimeout(200); const t = await p.textContent('[data-act="cal-del"]'); if (!/Click again/.test(t)) throw new Error('not armed: ' + t); await p.click('[data-act="cal-del"]'); await p.waitForTimeout(500); if (await p.$('.ev[data-e="e11"]')) throw new Error('not deleted'); if (await p.$('#modal.open')) throw new Error('dialog shown'); });
   await test.step('popover', async () => { await p.click('[data-act="ws-menu"]'); await p.waitForTimeout(250); await p.keyboard.press('Escape'); await p.mouse.click(900, 500); await p.waitForTimeout(200); });
   await test.step('palette filter', async () => { await p.keyboard.press('Meta+k'); await p.waitForTimeout(200); await p.keyboard.type('fin'); await p.waitForTimeout(250); await p.keyboard.press('Escape'); });
   await test.step('chat handoff', async () => { await p.goto('/?page=chat'); await p.waitForTimeout(500); await p.fill('#ask-in', '@Fitness Coach plan my long run on Saturday'); await p.press('#ask-in', 'Enter'); await p.waitForTimeout(400); await p.waitForTimeout(1250); await p.waitForTimeout(3000); });
