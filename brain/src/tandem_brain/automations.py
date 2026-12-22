@@ -19,6 +19,7 @@ from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 from tandem_brain.errors import CommandError
+from tandem_brain.newsletter import CUSTOM_AUTOMATION_PREFIX, get_config, save_config
 from tandem_brain.workspace import load as load_workspace
 
 CATEGORIES = ("mail", "fitness", "health", "finance", "projects", "system")
@@ -41,11 +42,12 @@ def default_category(trigger: str) -> str:
 
 _CLOCK = r"(?:at\s+)?(\d{1,2}):(\d{2})\s*(am|pm)?"
 _DAY_NAMES = "|".join(f"{full}|{short}" for short, full in _DAYS)
+_WEEKLY = rf"(?:every )?((?:{_DAY_NAMES})s?(?:,(?:{_DAY_NAMES})s?)*) {_CLOCK}"
 
 
 def next_due(text: str, now: datetime) -> datetime | None:
     """When a schedule text fires next after `now`. The whole text must be one of: `every N min|h`, `HH:MM`,
-    `every day|daily HH:MM`, `<weekday> HH:MM` (`Mon`, `Mondays`, `every Monday at 8:00`), each clock optionally
+    `every day|daily HH:MM`, `<weekday> HH:MM` (`Mon`, `Mondays`, `every Monday at 8:00`), or `Mon,Wed HH:MM`. Each clock optionally
     with am/pm. Anything else (`Monthly 07:00`, `Weekdays 07:00`, an event) returns None and is never scheduled,
     instead of being guessed into a daily run."""
     raw = re.sub(r"\s+", " ", (text or "").strip().lower())
@@ -56,30 +58,12 @@ def next_due(text: str, now: datetime) -> datetime | None:
         amount = int(every.group(1))
         step = timedelta(hours=amount) if every.group(2).startswith("h") else timedelta(minutes=amount)
         return now + step if step >= _MIN_REPEAT else None
-    daily = re.fullmatch(rf"(?:(?:every day|daily|each day) )?{_CLOCK}", raw)
-    weekly = None if daily else re.fullmatch(rf"(?:every )?({_DAY_NAMES})s? {_CLOCK}", raw)
-    match = daily or weekly
-    if not match:
+    if not (re.fullmatch(rf"(?:(?:every day|daily|each day) )?{_CLOCK}", raw) or re.fullmatch(_WEEKLY, raw)):
         return None
-    hour_text, minute_text, half = match.groups()[-3:]
-    hour, minute = int(hour_text), int(minute_text)
-    if half:
-        if not 1 <= hour <= 12:
-            return None
-        hour = hour % 12 + (12 if half == "pm" else 0)
-    if hour > 23 or minute > 59:
-        return None
-    today = now.date()
-    if weekly:
-        target = next(i for i, (short, full) in enumerate(_DAYS) if weekly.group(1) in (short, full))
-        offsets = [(target - today.weekday()) % 7, (target - today.weekday()) % 7 + 7]
-    else:
-        offsets = [0, 1]
-    for offset in offsets:
-        # Local wall-clock time of that day: astimezone() on a naive time takes the offset valid on that date, so a
-        # 07:00 run stays at 07:00 across a daylight-saving change.
-        due = _wall_clock(today + timedelta(days=offset), hour, minute, now.tzinfo)
-        if due > now:
+    for offset in range(8):
+        day = now + timedelta(days=offset)
+        due = _today_scheduled_time(raw, day)
+        if due is not None and due > now:
             return due
     return None
 
@@ -102,13 +86,13 @@ def _today_scheduled_time(text: str, now: datetime) -> datetime | None:
     """If `text` is a daily/weekday schedule that should fire on `now.date()`, return today's wall-clock datetime."""
     raw = re.sub(r"\s+", " ", (text or "").strip().lower())
     daily = re.fullmatch(rf"(?:(?:every day|daily|each day) )?{_CLOCK}", raw)
-    weekly = None if daily else re.fullmatch(rf"(?:every )?({_DAY_NAMES})s? {_CLOCK}", raw)
+    weekly = None if daily else re.fullmatch(_WEEKLY, raw)
     match = daily or weekly
     if not match:
         return None
     if weekly:
-        target = next(i for i, (short, full) in enumerate(_DAYS) if weekly.group(1) in (short, full))
-        if now.weekday() != target:
+        allowed = {name.rstrip("s") for name in weekly.group(1).split(",")}
+        if allowed.isdisjoint(_DAYS[now.weekday()]):
             return None
     hour_text, minute_text, half = match.groups()[-3:]
     hour, minute = int(hour_text), int(minute_text)
@@ -208,6 +192,15 @@ class Automations:
     def toggle(self, args: dict[str, Any]) -> dict[str, Any]:
         row = self._row(args.get("id"))
         on = bool(args.get("on"))
+        if row["id"].startswith(CUSTOM_AUTOMATION_PREFIX):
+            ident = row["id"].removeprefix(CUSTOM_AUTOMATION_PREFIX)
+            cfg = get_config(self.store)
+            for edition in cfg["customEditions"]:
+                if edition["id"] == ident:
+                    edition["enabled"] = on
+                    save_config(self.store, {"customEditions": cfg["customEditions"]})
+                    return {"id": row["id"], "on": on and any(cfg["days"])}
+            raise CommandError("not_found", "Newsletter edition no longer exists")
         self.store.apply({"entity": "automation", "op": "update", "id": row["id"], "data": {"on": on}}, by="you")
         if on:
             updated = {**row, "on": True}
@@ -292,7 +285,7 @@ class Automations:
             return False
         sig = _signature(row)
         self._armed_sig[row["id"]] = tuple(sig)
-        self.schedule(due, {"id": row["id"], "gen": self.generation(row["id"]), "sig": sig})
+        self.schedule(due, {"id": row["id"], "gen": self.generation(row["id"]), "sig": sig, "date": due.date().isoformat()})
         return True
 
     def arm_all(self) -> int:
@@ -309,7 +302,7 @@ class Automations:
         br_cfg = settings.get("briefing.config") if isinstance(settings.get("briefing.config"), dict) else {}
         for row in self.store.read({"entity": "automation"}):
             catch_up = row.get("catchUp", True)
-            if row.get("id") in ("auto-newsletter-morning", "auto-newsletter-evening"):
+            if row["id"] in ("auto-newsletter-morning", "auto-newsletter-evening") or row["id"].startswith(CUSTOM_AUTOMATION_PREFIX):
                 catch_up = bool(nl_cfg.get("catchUp", True))
             elif row.get("id") == "auto-morning-brief":
                 catch_up = bool(br_cfg.get("catchUp", True))
@@ -360,6 +353,9 @@ class Automations:
         if payload.get("sig") != _signature(row):
             # Edited after this entry was planned (also through store.apply, which plans nothing): drop the old time,
             # plan the new one. A second, still valid entry for the new time is harmless: the busy check skips it.
+            self.arm(row)
+            return
+        if row["id"].startswith(CUSTOM_AUTOMATION_PREFIX) and payload.get("date") != self.now().date().isoformat():
             self.arm(row)
             return
         if self.busy(row["id"]):
@@ -426,6 +422,8 @@ class Automations:
         model = row.get("model")
         if model == CODE:
             action = self.code_actions.get(row["id"])
+            if action is None and row["id"].startswith(CUSTOM_AUTOMATION_PREFIX):
+                action = self.code_actions.get(CUSTOM_AUTOMATION_PREFIX)
             if action is None:
                 return "failed", "No code action is registered for this automation", None
             result = action(row)

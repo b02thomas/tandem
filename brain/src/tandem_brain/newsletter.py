@@ -32,6 +32,7 @@ from tandem_brain.store import Store
 
 SETTINGS_KEY = "newsletter.config"
 EDITIONS_KEY = "newsletter.editions"
+CUSTOM_AUTOMATION_PREFIX = "auto-newsletter-custom-"
 
 DEFAULT_SECTIONS: list[dict[str, Any]] = [
     {"id": "ai", "name": "KI & Agenten", "enabled": True, "kicker": "KI & AGENTEN"},
@@ -280,8 +281,11 @@ def _normalize_custom_editions(raw: Any) -> list[dict[str, Any]]:
         if not name:
             continue
         eid = str(item.get("id") or f"custom-{i + 1}").strip()[:40]
-        if not eid or eid in seen:
-            eid = f"custom-{len(out) + 1}"
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", eid) or eid in seen:
+            suffix = i + 1
+            while f"custom-{suffix}" in seen:
+                suffix += 1
+            eid = f"custom-{suffix}"
         seen.add(eid)
         out.append({
             "id": eid,
@@ -387,7 +391,49 @@ def save_config(store: Store, patch: dict[str, Any]) -> dict[str, Any]:
                     "model": "code",
                 },
             }, by="you")
+    sync_custom_automations(store, cfg)
     return cfg
+
+
+def sync_custom_automations(store: Store, cfg: dict[str, Any]) -> None:
+    days = ",".join(day for day, enabled in zip(
+        ("mon", "tue", "wed", "thu", "fri", "sat", "sun"), cfg["days"]
+    ) if enabled)
+    existing = {
+        row["id"]: row for row in store.read({"entity": "automation"})
+        if row["id"].startswith(CUSTOM_AUTOMATION_PREFIX)
+    }
+    for edition in cfg["customEditions"]:
+        ident = CUSTOM_AUTOMATION_PREFIX + edition["id"]
+        data = {
+            "n": edition["name"], "tk": "schedule",
+            "tl": f"{days or 'every day'} {edition['time']}",
+            "act": "Build a scheduled newsletter edition into Updates",
+            "ap": "No external effect", "box": "Updates · Newsletter",
+            "on": bool(edition["enabled"] and days), "category": "projects", "model": "code",
+        }
+        row = existing.pop(ident, None)
+        if row is None:
+            store.apply({"entity": "automation", "op": "insert",
+                         "data": {"id": ident, "last": "Ready", **data}}, by="system")
+        elif any(row.get(key) != value for key, value in data.items()):
+            store.apply({"entity": "automation", "op": "update", "id": ident, "data": data}, by="system")
+    for ident in existing:
+        store.apply({"entity": "automation", "op": "delete", "id": ident}, by="system")
+
+
+def _save_source_status(store: Store, checked: list[dict[str, Any]]) -> None:
+    config = get_config(store)
+    statuses = {(s["id"], s["url"]): s for s in checked}
+    for source in config["sources"]:
+        status = statuses.get((source["id"], source["url"]))
+        if status is not None:
+            for field in ("lastChecked", "storyCount", "status", "error"):
+                if field in status:
+                    source[field] = status[field]
+                else:
+                    source.pop(field, None)
+    store.settings_set({SETTINGS_KEY: config}, by="system")
 
 
 def _dedupe(items: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -452,9 +498,7 @@ async def build_edition(
                 reachable_count += 1
                 by_section.setdefault(sec, []).extend(fetched)
         if config is None:
-            updated_cfg = dict(cfg)
-            updated_cfg["sources"] = sources
-            store.settings_set({SETTINGS_KEY: updated_cfg}, by="system")
+            _save_source_status(store, sources)
 
     pages: list[dict[str, Any]] = []
     for idx, sec in enumerate(sections, start=1):
@@ -1130,7 +1174,7 @@ class NewsletterService:
             target.update(status_info)
             if not err:
                 target.pop("error", None)
-            self.store.settings_set({SETTINGS_KEY: cfg}, by="you")
+            _save_source_status(self.store, [target])
         return {"ok": err is None, "error": err, "source": target or {**status_info, "url": check_url}, "config": cfg}
 
     def _store_edition(self, edition: dict[str, Any]) -> None:
@@ -1149,6 +1193,24 @@ class NewsletterService:
                 go="updates",
                 read=False,
             )
+
+    async def run_custom(self, automation_id: str) -> str:
+        custom_id = automation_id.removeprefix(CUSTOM_AUTOMATION_PREFIX)
+        cfg = get_config(self.store)
+        custom = next((item for item in cfg["customEditions"] if item["id"] == custom_id), None)
+        if not custom or not custom["enabled"]:
+            return "Scheduled edition is disabled or removed"
+        moment = self.clock()
+        ident = f"ed_custom_{custom_id}_{moment:%Y%m%d}"
+        if any(isinstance(item, dict) and item.get("id") == ident
+               for item in self.store.settings_get().get(EDITIONS_KEY, [])):
+            return f"Already published {custom['name']} to Updates"
+        edition = await build_edition(self.store, now=moment)
+        current = next((item for item in get_config(self.store)["customEditions"] if item["id"] == custom_id), None)
+        if current != custom:
+            return "Scheduled edition changed during collection"
+        self._store_edition({**edition, "id": ident, "title": custom["name"]})
+        return f"Published {custom['name']} to Updates"
 
     async def run_now(self, args: dict[str, Any] | None = None) -> dict[str, Any]:
         opts = args or {}

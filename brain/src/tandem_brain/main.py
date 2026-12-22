@@ -46,7 +46,9 @@ from tandem_brain.tasks import Tasks
 from tandem_brain.tools.agents_tools import describe_spawn_ask
 from tandem_brain.tools.mail import WRITE_TOOLS as MAIL_WRITE_TOOLS, create_tools as mail_tools, describe_ask
 from tandem_brain.briefing import BriefingService
-from tandem_brain.newsletter import NewsletterService, build_podcast_script
+from tandem_brain.newsletter import (
+    CUSTOM_AUTOMATION_PREFIX, NewsletterService, build_podcast_script, get_config, sync_custom_automations,
+)
 from tandem_brain.tools.registry import create_registry
 from tandem_brain.voice import VoiceBridge
 from tandem_brain.workspace import load as load_workspace
@@ -202,6 +204,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
             "auto-morning-brief": _run_morning_brief,
             "auto-newsletter-morning": _run_newsletter_morning,
             "auto-newsletter-evening": _run_newsletter_evening,
+            CUSTOM_AUTOMATION_PREFIX: lambda row: newsletter_code.run_custom(row["id"]),
         },
     )
     # Agents create automations through the same checks as the dialog (model offered, folder exists, armed at once).
@@ -394,6 +397,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
 
     scheduler = Scheduler(config.home, LoopClock(), cards=cards, routes={"job": dispatch_job, "automation": automations.on_schedule, UPDATES_ROUTE: updates.route}, heartbeat=heartbeat, post=post_heartbeat, dream=memory.dream)
     automations.schedule = lambda due, payload: scheduler.at(due, "automation", payload)
+    sync_custom_automations(store, get_config(store))
     automations.arm_all()
     automations.run_catchup()
     store.subscribe(automations.on_store_change)

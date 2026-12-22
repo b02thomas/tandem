@@ -359,3 +359,43 @@ def test_context_v2_respects_budget_and_indexes_deliverables(tmp_path: Path):
     assert any("notes.md" in f for f in ctx["projectFiles"])
     assert "deliverables/2026-12-21-jahresbericht.pdf" in ctx["deliverables"]
     assert "demo/AGENTS.md" in ctx["text"]
+
+
+async def test_custom_newsletter_is_armed_and_publishes_once(tmp_path):
+    from datetime import datetime
+    from tandem_brain.automations import Automations
+    from tandem_brain.newsletter import NewsletterService
+
+    store = Store(":memory:")
+    try:
+        now = datetime(2026, 12, 21, 12)
+        updates = Updates(store)
+        service = NewsletterService(tmp_path, store, updates=updates, clock=lambda: now)
+        scheduled = []
+        auto = Automations(
+            tmp_path, store, start_run=None, models=None, now=lambda: now,
+            code_actions={"auto-newsletter-custom-": lambda row: service.run_custom(row["id"])},
+        )
+        auto.schedule = lambda due, payload: scheduled.append((due, payload))
+        store.subscribe(auto.on_store_change)
+        configure = service.commands()["newsletter.configure"]
+        cfg = configure({
+            "days": [0, 1, 0, 0, 0, 0, 0], "sources": [],
+            "sections": [{"id": "science", "name": "Wissenschaft"}],
+            "customEditions": [{"id": "lunch", "name": "Mittagsbericht", "time": "12:30"}],
+        })
+        assert cfg["sections"][0]["id"] == "science"
+        due, payload = scheduled.pop()
+        assert due == datetime(2026, 12, 22, 12, 30)
+        now = due
+        await auto.on_schedule(payload)
+        await auto.drain()
+        await auto.on_schedule(payload)
+        await auto.drain()
+        editions = service.commands()["newsletter.get"]({})["editions"]
+        assert [(ed["title"], ed["pages"][0]["id"]) for ed in editions] == [("Mittagsbericht", "science")]
+        assert len(updates.list({"area": "newsletter"})) == 1
+        configure({"customEditions": []})
+        assert not store.read({"entity": "automation", "id": payload["id"]})
+    finally:
+        store.close()
