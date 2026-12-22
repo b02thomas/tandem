@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from tandem_brain.approval import OFFERED, ApprovedCall
+from tandem_brain.briefing import prompt_block
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import config_file
 from tandem_brain.harness.context import CURRENT_RUN
@@ -330,6 +331,10 @@ class Harness:
         if isinstance(body, str) and body.strip():
             sections.append(f"## Agent instructions\n\n{body.strip()}")
         # Last, so everything before it stays the same between runs and can be cached.
+        if agent.get("id") == "main" and not agent.get("sandboxed") and self.store is not None:
+            briefing = prompt_block(self.store, _now().date())
+            if briefing:
+                sections.append(briefing)
         sections.append(f"## Now\n\n{_now():%A, %Y-%m-%d, %H:%M (%Z, UTC%:z)}")
         return "\n\n".join(sections)
 

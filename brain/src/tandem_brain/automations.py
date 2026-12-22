@@ -292,10 +292,10 @@ class Automations:
         return sum(self.arm(row) for row in self.store.read({"entity": "automation"}))
 
     def run_catchup(self) -> int:
-        """Launch missed scheduled automations for today once (e.g. Mac booted after 07:30)."""
+        """Launch missed scheduled automations for today once (e.g. Mac booted after 07:30). It needs the running loop, so
+        it comes through the scheduler (`on_schedule`); a run counts as today's when it ends (`_execute`)."""
         now = self.now()
         started = 0
-        today_iso = now.date().isoformat()
         settings = self.store.settings_get()
         last_dates = dict(settings.get("automation.last_run_dates") or {})
         nl_cfg = settings.get("newsletter.config") if isinstance(settings.get("newsletter.config"), dict) else {}
@@ -311,15 +311,17 @@ class Automations:
                 continue
             if not row.get("model") or self.busy(row["id"]):
                 continue
-            last_dates[row["id"]] = today_iso
-            self.store.settings_set({"automation.last_run_dates": last_dates}, by="system")
-            try:
-                self._launch({**row, "lastRunDate": today_iso, "_catchUp": True}, catch_up=True)
-                started += 1
-            except RuntimeError:
-                # No running event loop (e.g. synchronous unit test)
-                continue
+            self._launch({**row, "_catchUp": True}, catch_up=True)
+            started += 1
         return started
+
+    def end_interrupted(self) -> int:
+        """Before anything runs: a log row that still says running belongs to a brain that was stopped in the middle."""
+        rows = [run for run in self.store.read({"entity": "automation_run"}) if run.get("st") == "running"]
+        for run in rows:
+            self.store.apply({"entity": "automation_run", "op": "update", "id": run["id"],
+                              "data": {"st": "failed", "x": "Interrupted: Tandem was closed during this run"}}, by="system")
+        return len(rows)
 
     def on_store_change(self, event: dict[str, Any]) -> None:
         """Re-plans an automation immediately when edited or deleted via store.apply."""
@@ -345,6 +347,9 @@ class Automations:
     async def on_schedule(self, payload: dict[str, Any] | None) -> None:
         """The scheduler route `automation`: runs the automation unless it was switched off or the entry is stale."""
         if not isinstance(payload, dict):
+            return
+        if payload.get("catchUp"):
+            self.run_catchup()
             return
         rows = self.store.read({"entity": "automation", "id": str(payload.get("id") or "")})
         if not rows or not rows[0].get("on") or payload.get("gen") != self.generation(rows[0]["id"]):
