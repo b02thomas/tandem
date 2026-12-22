@@ -121,7 +121,7 @@ const say = (text, mood) => (onboarding ? ob({ kind: 'say', text, mood }) : ui({
 const sayOut = say;
 
 const VERSION = appEnv('VERSION') || '0.0.0';
-const UPDATE_REPO = 'EricTechPro/jarvis';
+const UPDATE_REPO = 'b02thomas/tandem';
 const HOME = os.homedir();
 // The default second brain's folder name, "<First> OS" (EricTech OS on Eric's Mac), read once.
 const BRAIN_NAME = brainName(accountNames({ user: (() => { try { return os.userInfo().username; } catch { return ''; } })() }));
@@ -2105,7 +2105,9 @@ function setLogin(on) { login.asked = true; send({ type: 'login_item', on }); }
 
 // The app checks the signed feed and installs (Rust: update()); this side decides what to say and offers the menu item.
 // page: this copy can't replace itself (Linux, installed from a .deb or .rpm), so "install" opens the download page.
-const update = { available: null, told: null, manual: false, installing: false, checking: false, result: null, page: false, done: null };
+// ours: the install was started from this side's menu or panel. One started on the window's card is shown there, so the
+// sphere stays out of it.
+const update = { available: null, told: null, manual: false, installing: false, ours: false, state: null, checking: false, result: null, page: false, done: null };
 function checkUpdates(manual = false) {
   update.manual = manual;
   if (manual) { update.checking = true; update.result = null; panel(); }
@@ -2113,10 +2115,13 @@ function checkUpdates(manual = false) {
 }
 function installUpdate() {
   if (update.installing) return;
-  update.installing = true; menu();
+  update.installing = update.ours = true; menu();
   send({ type: 'update', install: true });
 }
 function onUpdateStatus(m) {
+  // The download reports every percent: only its first message is news here.
+  if (m.state === 'downloading' && update.state === 'downloading') return;
+  update.state = m.state;
   logLine('update_status', { state: String(m.state ?? ''), ...(m.version ? { version: String(m.version) } : {}), manual: !!update.manual });
   const manual = update.manual;
   update.checking = false;
@@ -2143,12 +2148,13 @@ function onUpdateStatus(m) {
     update.installing = false; menu();
     say(`I opened the download page for Tandem ${m.version}. Install it the way you installed me.`, 'happy');
   } else if (m.state === 'downloading') {
-    say(`Downloading Tandem ${m.version}…`, 'determined');
+    update.installing = true; menu();
+    if (update.ours) say(`Downloading Tandem ${m.version}…`, 'determined');
   } else if (m.state === 'installed') {
     update.done = m.version; update.installing = false; panel();
-    say(`Installed ${m.version}. Restarting!`, 'happy');
+    if (update.ours) say(`Installed ${m.version}. Restarting!`, 'happy');
   } else if (m.state === 'error') {
-    update.installing = false; update.manual = false; menu();
+    update.installing = update.ours = false; update.manual = false; menu();
     if (shown) say(`${p.text} You can always grab it from github.com/${UPDATE_REPO}/releases.`, 'concerned');
     else console.error('update check', String(m.error ?? 'unknown error').slice(0, 300));
   }
