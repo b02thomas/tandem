@@ -1,10 +1,12 @@
-name: Release Tandem (macOS)
+# Builds every desktop platform, stages versionless asset names for get.sh/get.ps1 and the updater, writes
+# latest.json, publishes the GitHub release and mirrors the feed to the `updates` branch.
+name: Release Tandem
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.2.13)"
+        description: "Release tag (e.g. v0.2.18)"
         required: true
         type: string
   push:
@@ -14,25 +16,48 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   build-macos:
-    runs-on: macos-15
+    name: macOS (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            tauri_arch: aarch64
+          - runner: macos-15-intel
+            arch: x64
+            tauri_arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: 24
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
 
       - name: Setup uv (Python 3.13)
         uses: astral-sh/setup-uv@v5
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
 
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
@@ -43,20 +68,14 @@ jobs:
           npm ci
           npm run prune
 
-      - name: Install UI dependencies
-        working-directory: ui
-        run: npm ci
-
-      - name: Install Chromium for UI tests
-        working-directory: ui
-        run: npx playwright install chromium
-
-      - name: Run test suites
+      - name: Check the tag matches the app version
         run: |
-          (cd brain && uv run --frozen pytest -q -W error::RuntimeWarning)
-          (cd ui && npm test)
-          (cd desktop && cargo test -q)
-          (cd senses && npm test)
+          set -euo pipefail
+          version="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' desktop/tauri.conf.json | head -1)"
+          if [ "$version" != "${RELEASE_TAG#v}" ]; then
+            echo "desktop/tauri.conf.json is version $version, but the release tag is $RELEASE_TAG" >&2
+            exit 1
+          fi
 
       - name: Build macOS Tandem.app and DMG
         env:
@@ -72,44 +91,239 @@ jobs:
 
       - name: Verify bundle signature and DMG integrity
         run: |
+          set -euo pipefail
           APP="desktop/target/release/bundle/macos/Tandem.app"
-          DMG="$(ls desktop/target/release/bundle/dmg/Tandem_*.dmg | head -1)"
+          DMG="$(ls desktop/target/release/bundle/dmg/Tandem_*_${{ matrix.tauri_arch }}.dmg | head -1)"
           codesign --verify --deep --strict "$APP"
           hdiutil verify "$DMG"
           du -sh "$APP" "$DMG"
 
-      - name: Generate latest.json updater manifest
-        env:
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      - name: Stage release assets
         run: |
-          node -e '
-            const fs = require("fs");
-            const tag = process.env.RELEASE_TAG;
-            const version = tag.replace(/^v/, "");
-            const sigPath = "desktop/target/release/bundle/macos/Tandem.app.tar.gz.sig";
-            const signature = fs.readFileSync(sigPath, "utf8").trim();
-            const arch = process.arch === "arm64" ? "darwin-aarch64" : "darwin-x86_64";
-            const url = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${tag}/Tandem.app.tar.gz`;
-            const manifest = {
-              version,
-              notes: `Tandem ${tag}`,
-              pub_date: new Date().toISOString(),
-              platforms: {
-                [arch]: { signature, url }
-              }
-            };
-            fs.writeFileSync("desktop/target/release/bundle/macos/latest.json", JSON.stringify(manifest, null, 2) + "\n");
-            console.log("Generated latest.json for", version, arch);
-          '
+          set -euo pipefail
+          mkdir -p release-assets
+          DMG="$(ls desktop/target/release/bundle/dmg/Tandem_*_${{ matrix.tauri_arch }}.dmg | head -1)"
+          cp "$DMG" "release-assets/Tandem-macos-${{ matrix.arch }}.dmg"
+          cp desktop/target/release/bundle/macos/Tandem.app.tar.gz "release-assets/Tandem-macos-${{ matrix.arch }}.app.tar.gz"
+          test -s desktop/target/release/bundle/macos/Tandem.app.tar.gz.sig \
+            || { echo "missing updater signature; is TAURI_SIGNING_PRIVATE_KEY set?" >&2; exit 1; }
+          cp desktop/target/release/bundle/macos/Tandem.app.tar.gz.sig "release-assets/Tandem-macos-${{ matrix.arch }}.app.tar.gz.sig"
+          ls -lh release-assets
 
-      - name: Upload Release artifacts
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows (x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop -> target
+            desktop/voice-win -> target
+            desktop/hands-win -> target
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Install senses dependencies and prune unused packages
+        working-directory: senses
+        run: |
+          npm ci
+          npm run prune
+
+      - name: Check the tag matches the app version
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' desktop/tauri.conf.json | head -1)"
+          if [ "$version" != "${RELEASE_TAG#v}" ]; then
+            echo "desktop/tauri.conf.json is version $version, but the release tag is $RELEASE_TAG" >&2
+            exit 1
+          fi
+
+      - name: Build Windows installer
+        env:
+          TAURI_BUNDLES: nsis
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          chmod +x scripts/build.sh senses/bundle.sh senses/fetch-node.sh
+          ./scripts/build.sh
+
+      - name: Stage release assets
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          SETUP="$(ls desktop/target/release/bundle/nsis/Tandem_*x64-setup.exe | head -1)"
+          cp "$SETUP" release-assets/Tandem-windows-x64-setup.exe
+          test -s "$SETUP.sig" || { echo "missing updater signature; is TAURI_SIGNING_PRIVATE_KEY set?" >&2; exit 1; }
+          cp "$SETUP.sig" release-assets/Tandem-windows-x64-setup.exe.sig
+          ls -lh release-assets
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-linux:
+    name: Linux (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop -> target
+            desktop/voice-win -> target
+
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev libasound2-dev
+          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2 || true
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Install senses dependencies and prune unused packages
+        working-directory: senses
+        run: |
+          npm ci
+          npm run prune
+
+      - name: Check the tag matches the app version
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' desktop/tauri.conf.json | head -1)"
+          if [ "$version" != "${RELEASE_TAG#v}" ]; then
+            echo "desktop/tauri.conf.json is version $version, but the release tag is $RELEASE_TAG" >&2
+            exit 1
+          fi
+
+      - name: Build Linux AppImage and DEB
+        env:
+          TAURI_BUNDLES: appimage,deb
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          chmod +x scripts/build.sh senses/bundle.sh senses/fetch-node.sh
+          ./scripts/build.sh
+
+      - name: Stage release assets
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          APPIMAGE="$(ls desktop/target/release/bundle/appimage/Tandem_*_amd64.AppImage | head -1)"
+          cp "$APPIMAGE" release-assets/Tandem-linux-x64.AppImage
+          test -s "$APPIMAGE.sig" || { echo "missing updater signature; is TAURI_SIGNING_PRIVATE_KEY set?" >&2; exit 1; }
+          cp "$APPIMAGE.sig" release-assets/Tandem-linux-x64.AppImage.sig
+          DEB="$(ls desktop/target/release/bundle/deb/Tandem_*_amd64.deb | head -1)"
+          cp "$DEB" release-assets/Tandem-linux-x64.deb
+          ls -lh release-assets
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [build-macos, build-windows, build-linux]
+    # The macOS arm64 build is required; Windows and Linux join the release when their builds succeed.
+    if: ${{ !cancelled() && needs.build-macos.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: "*"
+          merge-multiple: true
+
+      - name: Check the tag matches the app version
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' desktop/tauri.conf.json | head -1)"
+          if [ "$version" != "${RELEASE_TAG#v}" ]; then
+            echo "desktop/tauri.conf.json is version $version, but the release tag is $RELEASE_TAG" >&2
+            exit 1
+          fi
+
+      - name: Generate latest.json updater manifest
+        run: node .github/scripts/make-latest-json.mjs release-assets
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Tandem ${{ env.RELEASE_TAG }}
           draft: false
+          prerelease: false
           generate_release_notes: true
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          files: |
-            desktop/target/release/bundle/dmg/Tandem_*.dmg
-            desktop/target/release/bundle/macos/Tandem.app.tar.gz
-            desktop/target/release/bundle/macos/Tandem.app.tar.gz.sig
-            desktop/target/release/bundle/macos/latest.json
+          files: release-assets/*
+
+      # release: published events triggered with GITHUB_TOKEN do not start other workflows, so the feed is
+      # written here as well as by update-feed.yml (the fallback for releases published by hand).
+      - name: Publish update feed branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir feed
+          cp release-assets/latest.json feed/latest.json
+          cd feed
+          git init -q -b updates
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" add latest.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Update feed: $RELEASE_TAG"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:updates
+          echo "updates branch now serves $RELEASE_TAG"

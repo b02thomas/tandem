@@ -9,7 +9,7 @@
 <p>It sees your screen, points, draws, clicks, manages projects, and calls tools—grounded in your local folders.</p>
 
 <p>
-<a href="https://github.com/b02thomas/tandem/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.2.15-0070F3?style=flat-square"></a>
+<a href="https://github.com/b02thomas/tandem/releases/latest"><img alt="Release" src="https://img.shields.io/badge/release-v0.2.18-0070F3?style=flat-square"></a>
 <img alt="Platforms" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1f883d?style=flat-square">
 <img alt="Models" src="https://img.shields.io/badge/Gemini%20%C2%B7%20Claude%20%C2%B7%20ChatGPT%20%C2%B7%20local-models-d97757?style=flat-square">
 <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-0969da?style=flat-square">
@@ -22,7 +22,7 @@
 ## Install
 
 Download the latest macOS build (Apple silicon, macOS 13.5+):
-- [Tandem v0.2.15 DMG](https://github.com/b02thomas/tandem/releases/download/v0.2.15/Tandem_0.2.15_aarch64.dmg)
+- [Tandem v0.2.18 DMG](https://github.com/b02thomas/tandem/releases/latest/download/Tandem-macos-arm64.dmg)
 
 Or install via script:
 
