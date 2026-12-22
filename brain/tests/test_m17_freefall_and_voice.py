@@ -102,7 +102,7 @@ def test_every_registered_tool_compiles_with_langchain_structured_tool():
     store = Store(":memory:")
     try:
         registry = create_registry(store)
-        assert len(registry.functions) == 57
+        assert len(registry.functions) == 56
         for fn in registry.functions:
             tool = StructuredTool.from_function(fn)
             assert tool.name == fn.__name__
