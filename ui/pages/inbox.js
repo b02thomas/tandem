@@ -278,8 +278,8 @@ J.act['ib-sync'] = async (el) => {
     for (const t of targets) {
       try {
         const res = t.toolkit === 'gmail'
-          ? await request('gmail.sync', { account: t.account })
-          : await request('connectors.sync', { toolkit: t.toolkit, account: t.account });
+          ? await request('gmail.sync', { account: t.account, mirror: true })
+          : await request('connectors.sync', { toolkit: t.toolkit, account: t.account, mirror: true });
         total += Number(res?.changed || 0);
       } catch (e) {
         errs.push(`${t.label}: ${e?.message || e}`);
@@ -288,7 +288,7 @@ J.act['ib-sync'] = async (el) => {
     await refresh('thread', 'card');
     J.refresh();
     if (errs.length) J.toast({ kind: 'warn', title: 'Mail-Sync mit Hinweis', body: errs.join(' · ') });
-    else J.toast({ kind: 'ok', title: 'Mail synchronisiert', body: total ? `${total} E-Mails geladen (inkl. Prepared-Prüfung).` : 'Posteingang ist aktuell.' });
+    else J.toast({ kind: 'ok', title: 'Mail synchronisiert', body: total ? `${total} E-Mails neu oder geändert.` : 'Posteingang ist aktuell.' });
   } finally {
     el.disabled = false;
   }

@@ -35,6 +35,27 @@ const PRIORITY_ORDER = ['outlook', 'gmail', 'gcal', 'drive', 'acal'];
 const APP_BY_TOOLKIT = Object.entries(TOOLKIT_MAP).reduce((m, [app, tk]) => (m[tk] ? m : { ...m, [tk]: app }), {});
 // What `connectors.sync` runs for an app: its toolkit, except calendars, which sync events rather than mail.
 const SYNC_KIND = { gcal: 'googlecalendar', ocal: 'outlookcalendar' };
+const SYNC_ERRORS = {
+  missing_key: ['Der Composio-Schlüssel fehlt oder der Schlüsselbund ist gesperrt.', 'The Composio key is missing or the keychain is locked.'],
+  rate_limited: ['Der Anbieter bremst gerade. Tandem versucht es weiter.', 'The provider is limiting requests. Tandem keeps trying.'],
+  mail_fetch_failed: ['Der Anbieter hat die Anfrage abgelehnt. Bleibt das so, das Konto neu verbinden.', 'The provider refused the request. If this stays, connect the account again.'],
+  sync_failed: ['Keine Antwort. Ist der Mac online?', 'No answer. Is this Mac online?'],
+};
+const syncState = (status) => {
+  const at = status?.success ? J.fmtMailTime(status.success, { full: true }) : '';
+  if (!status?.error) return at ? J.t(`Zuletzt aktuell: ${at}`, `Up to date as of ${at}`) : J.t('Noch nicht abgerufen', 'Not fetched yet');
+  const why = J.t(...(SYNC_ERRORS[status.error] || [`Der Abruf ist fehlgeschlagen (${status.error}).`, `Fetching failed (${status.error}).`]));
+  return at ? `${why} ${J.t(`Zuletzt aktuell: ${at}`, `Last up to date: ${at}`)}` : why;
+};
+/** What is fetched on its own for one account: its mail (can be switched off) and its calendar. */
+const syncLines = (id, x) => {
+  const line = (what, status, button = '') => `<div class="row sync-line"><span class="tiny sp">${esc(x.n)} · ${what}<br><span class="${status?.error ? '' : 'muted'}">${esc(syncState(status))}</span></span>${button}</div>`;
+  const calendar = id === 'outlook' ? 'outlookcalendar' : SYNC_KIND[id];
+  const key = `mailWatch.${id}.${x.connectedAccountId}`, on = setting(key) === true;
+  return (['gmail', 'outlook'].includes(id) ? line(on ? J.t('Mails alle 5 min', 'Mail every 5 min') : J.t('Mails nur auf Klick', 'Mail only on click'), setting(`${key}.status`),
+    `<button aria-label="${J.t('Mails automatisch abrufen', 'Fetch mail automatically')}: ${esc(x.n)}" aria-pressed="${on}" class="tog ${on ? 'on' : ''}" data-act="mail-watch" data-app="${id}" data-key="${esc(key)}"></button>`) : '')
+    + (calendar ? line(J.t('Kalender alle 15 min', 'Calendar every 15 min'), setting(`calendarWatch.${calendar}.${x.connectedAccountId}.status`)) : '');
+};
 
 // Composio is the source of truth for linked accounts: adopt ACTIVE accounts of this installation that Tandem never
 // recorded (a sign-in finished after the dialog gave up) as read-only, and flag recorded ones that are no longer ACTIVE.
@@ -133,14 +154,7 @@ J.page('apps', {
       const syncable = id === 'outlook' || id === 'gmail' || id === 'gcal' || id === 'ocal';
       return `<div class="row" style="gap:12px">${J.tile(id, 38)}<div class="sp"><b style="font-size:13.5px">${esc(a.name)}</b><div class="tiny muted">${esc(J.acctLbl(c))} · ${esc(a.cat)}</div></div><span class="pill g"><span class="dot g"></span>Connected</span></div>
       <div class="col" style="gap:4px">${c.accts.map((x, idx) => `<div class="row tiny"><span class="dot ${x.on ? 'g' : ''}"></span><b>${esc(x.n)}</b>${x.lost ? '<span class="pill a" title="Composio no longer reports this account as active. Remove it and add it again.">Needs sign-in</span>' : ''}<span class="muted sp">${esc(x.d || '')}</span>${syncable && x.on && x.connectedAccountId ? `<button class="btn xs" data-act="conn-sync" data-app="${esc(id)}" data-account="${esc(x.connectedAccountId)}">Sync</button>` : ''}${id === 'outlook' && x.on && x.connectedAccountId ? `<button class="btn xs" data-act="conn-sync" data-app="ocal" data-account="${esc(x.connectedAccountId)}">Sync Calendar</button>` : ''}<button class="btn xs ghost" data-act="acct-tog" data-a="${esc(id)}" data-i="${idx}" title="Toggle account">${x.on ? 'On' : 'Off'}</button></div>`).join('')}<button class="btn xs ghost" style="align-self:flex-start" data-dlg="account" data-app="${esc(id)}">${ic('plus', 11)}Add account</button></div>
-      ${['gmail','outlook'].includes(id) ? c.accts.filter(x => x.on && x.connectedAccountId).map(x => {
-        const key = 'mailWatch.' + id + '.' + x.connectedAccountId;
-        const status = setting(key + '.status');
-        const label = status?.error === 'mail_fetch_failed'
-          ? `Sync error (${status.failures || 1}×) — click Sync to retry`
-          : (status?.error || (status?.success ? `Last sync ${status.success} · ${status.changed} updated` : 'No successful poll yet'));
-        return `<div class="row"><span class="tiny sp">${esc(x.n)} · Auto-sync every 5 min<br>${esc(label)}</span><button aria-label="Auto-sync ${esc(x.n)}" aria-pressed="${!!setting(key)}" class="tog ${setting(key) ? 'on' : ''}" data-act="mail-watch" data-app="${id}" data-key="${esc(key)}"></button></div>`;
-      }).join('') : ''}
+      ${syncable ? c.accts.filter((x) => x.on && x.connectedAccountId).map((x) => syncLines(id, x)).join('') : ''}
       <div class="row"><span class="small sub sp">Access</span><div class="seg sm"><button class="${c.access === 'read' ? 'on' : ''}" data-act="app-acc" data-a="${esc(id)}" data-v="read">Read only</button><button class="${c.access === 'actions' ? 'on' : ''}" data-act="app-acc" data-a="${esc(id)}" data-v="actions">Allow actions</button></div></div>
       ${a.inbox ? `<div class="row"><span class="small sub sp">Show in Inbox</span><button class="tog ${J.S.sources.includes(id) ? 'on' : ''}" data-act="src-tog" data-a="${esc(id)}"></button></div>` : `<div class="row"><span class="small sub sp">Used by</span><span class="tiny">${a.cat === 'Calendar' ? 'Calendar, Mission Control' : a.cat === 'Health' ? 'Health & Sleep, Fitness' : 'Projects'}</span></div>`}
       <div class="row"><span class="tiny muted sp">${c.access === 'actions' ? 'Writes require Approval-Card' : 'Tandem can only read'}</span><button class="btn xs ghost danger" data-act="app-off" data-a="${esc(id)}">Disconnect</button></div>`;
@@ -201,8 +215,8 @@ J.act['conn-sync'] = async (el) => {
   el.textContent = 'Syncing…';
   try {
     const { changed } = appId === 'gmail'
-      ? await request('gmail.sync', { account })
-      : await request('connectors.sync', { toolkit, account });
+      ? await request('gmail.sync', { account, mirror: true })
+      : await request('connectors.sync', { toolkit, account, mirror: !toolkit.includes('calendar') });
     await refresh(toolkit.includes('calendar') ? 'event' : 'thread', 'card');
     if ((appId === 'gmail' || appId === 'outlook') && !J.S.sources.includes(appId)) await setSources([...J.S.sources, appId]);
     J.toast({ title: `${J.APPS[appId]?.name || appId} synced`, body: changed ? `${changed} items updated` : 'Already up to date' });

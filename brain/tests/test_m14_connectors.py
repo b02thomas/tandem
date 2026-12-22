@@ -32,7 +32,7 @@ class FakeComposioClient:
     async def inbox(self, account: str, _page: str | None) -> dict[str, Any]:
         return {"messages": self.gmail_pages.get(account, [])}
 
-    async def calendar_events(self, _toolkit: str, _account: str) -> dict[str, Any]:
+    async def calendar_events(self, _toolkit: str, _account: str, *_window: Any) -> dict[str, Any]:
         return {"items": [{"id": "ev1", "summary": "Vorstandssitzung", "start": {"dateTime": "2026-12-16T18:00:00+01:00"}, "hangoutLink": "https://meet.google.com/abc", "attendees": [{"email": "a@b.de"}]}]}
 
     async def drive_search(self, _toolkit: str, _account: str, query: str) -> dict[str, Any]:
