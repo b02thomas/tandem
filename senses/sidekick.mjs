@@ -51,6 +51,7 @@ import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain,
 import { SpeechText, CueFilter, VOICE_CUES, LISTEN_SECS, listenWait, listensAfter } from './speech.mjs';
 import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
 import { buildVoiceCatalog, playMacPreview } from './voice-providers.mjs';
+import { announceVoice, wakeMicInfo } from './companion.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, activeCrew, crewText, delegateNote, findSubagent, workspaceSubagents } from './subagents.mjs';
@@ -2598,6 +2599,7 @@ const startVoiceDownload = () => {
 const PRIVACY = { microphone: 'Privacy_Microphone', speech: 'Privacy_SpeechRecognition' };
 // The mics the voice helper last listed (asked whenever the panel opens), and the pick sent to it ('' is automatic).
 let mics = { list: [], auto: '' };
+let micDefault = '';
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
 function onVoice(m) {
   if (m.type === 'voice_state') {
@@ -2617,8 +2619,8 @@ function onVoice(m) {
     onSpoken(m.text.trim(), m.area);
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
-  else if (m.type === 'voice_ready') { micPick(); liveCall.hangUp('helper'); voiceConfig(); } // a restarted helper has no call mic and none of the settings (the live mode among them)
-  else if (m.type === 'voice_mics') { mics = cleanMics(m); panel(); }
+  else if (m.type === 'voice_ready') { micPick(); send({ type: 'voice_mics' }); liveCall.hangUp('helper'); voiceConfig(); } // a restarted helper has no call mic and none of the settings (the live mode among them)
+  else if (m.type === 'voice_mics') { mics = cleanMics(m); micDefault = String(m?.default || '').slice(0, 300); panel(); }
   else if (m.type === 'voice_lang') { langInfo = { id: String(m.id ?? ''), engine: String(m.engine ?? ''), online: !!m.online }; logLine('speech_lang', langInfo); panel(); }
   else if (m.type === 'voice_error') {
     if (m.code === 'live_mic') {
@@ -3529,8 +3531,14 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
         } else throw new HttpError(400, 'voice', 'Voice option unavailable');
         return { wake: config.wakeWord ? wakeName(config) : 'off', replies: config.replies };
       },
+      'POST /voice/announce': async (_req, { body }) => {
+        const res = announceVoice(body?.text, { liveCall, voiceOn: VOICE_ON, speech });
+        if (!res.ok) throw new HttpError(400, 'voice', 'Announcement text is required');
+        return res;
+      },
       'GET /voice/mode': async () => ({ voiceMode: voiceModeOf(config) }),
       'GET /voice/catalog': async () => {
+        if (VOICE_OK && !mics.list.length) send({ type: 'voice_mics' });
         const gKey = (await voiceKey('gemini').catch(() => [null]))[0];
         const fKey = (await voiceKey('fish').catch(() => [null]))[0];
         const oKey = await auth.resolveApiKey('openai').then((c) => c?.accessToken || null).catch(() => null);
@@ -3539,6 +3547,7 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
           config,
           keys: { gemini: !!gKey, fish: !!fKey, openai: !!oKey, elevenlabs: !!eKey },
           elevenKey: eKey,
+          wakeMic: wakeMicInfo({ ...mics, defaultId: micDefault }, config),
         });
       },
       'POST /voice/configure': async (_req, { body }) => {

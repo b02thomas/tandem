@@ -18,7 +18,7 @@
       "direction": { "type": "string", "description": "Scroll direction: up, down, left, right." },
       "seconds": { "type": "number", "description": "Seconds to wait for wait action (max 5)." },
       "mode": { "type": "string", "enum": ["dry_run", "background", "drive"], "description": "Execution mode (default dry_run)." },
-      "approved": { "type": "boolean", "description": "True only after Approval-Card approval." }
+      "approved": { "type": "boolean", "description": "Ignored. Only the user's own click on the Approval-Card approves a step; it then runs by itself." }
     },
     "required": ["action"],
     "additionalProperties": false

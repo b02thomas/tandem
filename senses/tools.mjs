@@ -19,6 +19,32 @@ import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 import { resolveMacApp, scanMacApps } from './appresolve.mjs';
 
+/** Parse one `@json` stderr line from tandem-hands for the overlay companion. Never forwards typed text. */
+export function parseHandsLine(line, state = { total: null }) {
+  if (typeof line !== 'string' || line[0] !== '@') return null;
+  let ev;
+  try { ev = JSON.parse(line.slice(1)); } catch { return null; }
+  if (!ev || typeof ev !== 'object') return null;
+  if (ev.ev === 'start' && Number.isFinite(ev.steps)) { state.total = Number(ev.steps); return null; }
+  if (ev.ev === 'borrow') return { kind: 'hands', borrow: true };
+  if (ev.ev === 'step' && Array.isArray(ev.bounds) && ev.bounds.length === 4 && ev.bounds.every(Number.isFinite)) {
+    const action = typeof ev.do === 'string' ? ev.do : '';
+    const label = action === 'type' ? '' : (typeof ev.label === 'string' ? ev.label.slice(0, 60) : '');
+    const step = Number.isFinite(ev.i) ? Number(ev.i) + 1 : null;
+    return {
+      kind: 'hands',
+      step: {
+        bounds: ev.bounds,
+        action,
+        label,
+        ...(step != null ? { step } : {}),
+        ...(state.total != null ? { total: state.total } : {}),
+      },
+    };
+  }
+  return null;
+}
+
 /** Tools slow enough to want a spoken beat first ("One sec."). In a Live call they also don't block it: she says the
  *  beat and stays free (livebrain.mjs). */
 export const SLOW_TOOLS = new Set(['web_search', 'web_fetch', 'see_photo', 'take_screenshot', 'read_window', 'act_in_app', 'run_command', 'search_files', 'list_windows']);
@@ -326,13 +352,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     // its bubble sits on the spot being clicked.
     const acting = args[0] === 'act';
     if (acting) ui({ kind: 'hands', on: true });
-    // While it acts, the Sidekick hops to where each step lands. Only the spot is passed on, never what is typed.
+    // While it acts, the companion moves to where each step lands. Action, label and count are passed on, never typed text.
+    const stepState = { total: null };
     const onLine = acting ? (line) => {
-      if (line[0] !== '@') return;
-      let ev;
-      try { ev = JSON.parse(line.slice(1)); } catch { return; }
-      if (ev.ev === 'borrow') ui({ kind: 'hands', borrow: true });
-      else if (ev.ev === 'step' && Array.isArray(ev.bounds) && ev.bounds.length === 4 && ev.bounds.every(Number.isFinite)) ui({ kind: 'hands', step: { bounds: ev.bounds } });
+      const msg = parseHandsLine(line, stepState);
+      if (msg) ui(msg);
     } : undefined;
     let r;
     try { r = await runHands(args, { timeout: 120_000, onLine }); } finally { if (acting) ui({ kind: 'hands', on: false }); }

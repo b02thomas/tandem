@@ -1,12 +1,12 @@
 // Settings: saved preferences (CONTRACTS settings.*, §11 hotkeys), Remote & Tailscale (Phase 5), and Web-Client Settings.
 import { J } from '../core.js';
 import { request } from '../brain.js';
-import { formatHotkey, normalizeHotkeys } from '../preferences.js';
+import { formatHotkey, normalizeHotkeys, sameChord, swapTalkTypeHotkeys } from '../preferences.js';
 
 const { ic, esc } = J;
 
 const TALK_PRESETS = [['control,option', '⌃⌥'], ['option,command', '⌥⌘'], ['control,shift', '⌃⇧']];
-const TYPE_PRESETS = [['option,shift', '⌥⇧'], ['option,command', '⌥⌘'], ['control,shift', '⌃⇧']];
+const TYPE_PRESETS = [['option,shift', '⌥⇧'], ['option,command', '⌥⌘'], ['control,option', '⌃⌥'], ['control,shift', '⌃⇧']];
 const AREA_PRESETS = [['control,command', '⌃⌘ + Drag'], ['control,option', '⌃⌥ + Drag'], ['option,shift', '⌥⇧ + Drag']];
 const WS_PRESETS = [['Control+Alt+KeyJ', '⌃⌥J'], ['Control+Alt+KeyT', '⌃⌥T'], ['Alt+Command+KeyJ', '⌥⌘J']];
 
@@ -32,6 +32,19 @@ async function loadSafetyData(force = false) {
     }).catch(() => { ST.perms = {}; });
   }
 }
+// The orb's look (sphere.js options): setting, title, explanation, choices.
+const ORB_LOOK = [
+  ['orbDensity', 'Points', 'How many dots the orb is made of', [['low', 'Few'], ['normal', 'Normal'], ['high', 'Many']]],
+  ['orbTempo', 'Tempo', 'How fast it turns and the light moves', [['calm', 'Calm'], ['normal', 'Normal'], ['lively', 'Lively']]],
+  ['orbGlow', 'Brightness', 'How strong the light is', [['soft', 'Soft'], ['normal', 'Normal'], ['strong', 'Strong']]],
+  ['orbMotion', 'Motion', 'System follows the reduced motion setting of your computer', [['system', 'System'], ['reduced', 'Reduced']]],
+];
+// The preview goes through what the orb does in real use.
+const ORB_SHOW = ['idle', 'listen', 'think', 'talk'];
+const orbPreview = () => {
+  const cv = document.getElementById('orb-preview');
+  if (cv && !cv.dataset.live) { cv.dataset.live = '1'; requestAnimationFrame(J.globe(cv, () => ORB_SHOW[Math.floor(performance.now() / 2600) % ORB_SHOW.length])); }
+};
 const TABS = () => [
   ['lang', J.t('Sprache', 'Language'), 'globe'],
   ['appearance', J.t('Darstellung', 'Appearance'), 'palette'],
@@ -79,6 +92,10 @@ function voiceTabHtml() {
   const q = (ST.voiceFilter || '').trim().toLowerCase();
   const voices = (activeProv?.voices || []).filter((v) => !q || `${v.name} ${v.style} ${v.lang || ''}`.toLowerCase().includes(q));
   const beats = (cfg.speechLang || 'de-DE').toLowerCase().startsWith('en') ? (cat.beats?.en || []) : (cat.beats?.de || []);
+  const wm = cat.wakeMic || {};
+  const btNote = wm.bluetoothFallback
+    ? `<div class="card" data-wake-bt="active" style="margin-bottom:14px;border-color:rgba(245,158,11,.45)"><div class="row" style="gap:10px"><span class="pill a">Bluetooth-Hinweis</span><div class="sp small"><b>Weckwort nutzt das eingebaute Mikrofon${wm.autoName ? ` (${esc(wm.autoName)})` : ''}</b><div class="sub" style="margin-top:2px">Standard-Eingang ist „${esc(wm.defaultName || 'Bluetooth')}“. So bleiben deine Bluetooth-Kopfhörer in voller Klangqualität statt im Telefon-Modus.</div></div></div></div>`
+    : `<div class="setrow" data-wake-bt="info"><div class="sr-t"><b>Weckwort bei Bluetooth</b><span>Sind Bluetooth-Kopfhörer als Standard-Mikrofon gewählt, lauscht das Weckwort automatisch über das eingebaute Mac-Mikrofon, damit der Klang nicht abfällt.</span></div><span class="pill">Automatisch</span></div>`;
   return `
     <div class="card" style="margin-bottom:14px">
       <div class="row" style="gap:10px;flex-wrap:wrap">
@@ -92,6 +109,7 @@ function voiceTabHtml() {
         </div>
       </div>
     </div>
+    ${btNote}
     ${setRow('Antworten vorlesen (TTS)', 'Spricht Antworten automatisch in deiner gewählten Stimme aus', tog(cfg.replies === 'voice', 'voice-replies'))}
     ${setRow('Sprach-Sperre', 'Hält Sprache und Füllwörter stabil auf Deutsch oder Englisch', `<div class="seg sm">${[['de-DE', 'Deutsch'], ['en-US', 'English'], ['auto', 'Auto']].map(([v, l]) => `<button class="${(cfg.speechLang || 'de-DE') === v ? 'on' : ''}" data-act="voice-cfg" data-k="speechLang" data-v="${v}">${l}</button>`).join('')}</div>`)}
     ${setRow('Sprechtempo', `Aktuell ${Number(cfg.speechSpeed || 1).toFixed(2)}×`, `<div class="seg sm">${[['0.85', '0.85×'], ['1', '1.0×'], ['1.15', '1.15×'], ['1.3', '1.3×']].map(([v, l]) => `<button class="${Math.abs(Number(cfg.speechSpeed || 1) - Number(v)) < 0.06 ? 'on' : ''}" data-act="voice-speed" data-v="${v}">${l}</button>`).join('')}</div>`)}
@@ -257,10 +275,17 @@ function settingsBody() {
     const hk = normalizeHotkeys(S.hotkeys);
     const summary = `${formatHotkey(hk.talk)} talk · ${formatHotkey(hk.type)} type · ${formatHotkey(hk.area, { drag: true })} area · ${formatHotkey(hk.workspace)} workspace`;
     const hkSel = (slot, cur, opts) => `<select class="inp" style="width:150px" data-in="set-hk" data-v="${slot}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-    return `<div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:14px"><div style="width:72px;height:72px">${J.orbSvg(72)}</div><div class="sp"><b>The orb lives in two places</b><div class="small sub" style="margin-top:4px;line-height:1.5">Window open: docked in the ask bar (click to talk). Window closed: it flies out and follows your cursor; click for Talk · Look · Draw · Open workspace, double-click to reopen.</div></div><button class="btn a" data-act="close-win">Try it: close window</button></div>
+    return `<div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:14px"><canvas id="orb-preview" style="width:72px;height:72px;flex-shrink:0" role="img" aria-label="Preview of the orb"></canvas><div class="sp"><b>The orb lives in two places</b><div class="small sub" style="margin-top:4px;line-height:1.5">Window open: docked in the ask bar (click to talk). Window closed: it flies out and follows your cursor; click for Talk · Look · Draw · Open workspace, double-click to reopen.</div></div><button class="btn a" data-act="close-win">Try it: close window</button></div>
     <div class="lbl" style="margin-bottom:10px">Orb color</div><div class="sw" style="margin-bottom:16px">${['amber', 'blue', 'emerald', 'mono'].map((k) => `<button class="${S.orbTheme === k ? 'on' : ''}" data-act="set-orb" data-v="${k}" style="height:44px">${J.orbSvg(28, k)}${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
+    <div class="lbl" style="margin-bottom:10px">Orb style</div><div class="sw" style="margin-bottom:16px">${[['mond', 'Mondlicht'], ['aurora', 'Living Aurora']].map(([k, l]) => `<button class="${S.orbStyle === k ? 'on' : ''}" aria-pressed="${S.orbStyle === k}" data-act="set-orb-look" data-k="orbStyle" data-v="${k}" style="height:44px">${J.orbSvg(28, null, k)}${l}</button>`).join('')}</div>
+    ${ORB_LOOK.map(([k, title, sub, opts]) => setRow(title, sub, `<div class="seg sm" role="group" aria-label="${title}">${opts.map(([v, l]) => `<button class="${S[k] === v ? 'on' : ''}" aria-pressed="${S[k] === v}" data-act="set-orb-look" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</div>`)).join('')}
     ${setRow('Follow the cursor', 'When the window is closed, the orb trails your mouse', tog(S.orbFollow, 'set-follow'))}${setRow('Show orb in the window', 'Docked in the ask bar; turn off to show a plain mic', tog(S.orbShow, 'set-orbshow'))}${setRow('Active hotkeys', esc(summary), `<span class="kbd" data-hk-summary>${esc(formatHotkey(hk.workspace))}</span>`)}
     <div class="lbl" style="margin:18px 0 6px">Shortcuts · applied live</div>
+    ${(() => {
+      const talkIsOptCmd = sameChord(hk.talk, ['option', 'command']);
+      const nextLabel = talkIsOptCmd ? '⌃⌥ Sprechen · ⌥⌘ Tippen' : '⌥⌘ Sprechen · ⌃⌥ Tippen';
+      return setRow('Sprechen & Tippen tauschen', `Aktuell ${formatHotkey(hk.talk)} Sprechen · ${formatHotkey(hk.type)} Tippen`, `<button class="btn sm" data-act="hk-swap">${esc(nextLabel)}</button>`);
+    })()}
     ${setRow('Talk (push-to-talk)', 'Hold to speak, release to send', hkSel('talk', hk.talk.join(','), TALK_PRESETS))}
     ${setRow('Type (Ask Bar)', 'Open the desktop ask bar anywhere', hkSel('type', hk.type.join(','), TYPE_PRESETS))}
     ${setRow('Area select', 'Hold and drag to ask about a screen region', hkSel('area', hk.area.join(','), AREA_PRESETS))}
@@ -334,6 +359,7 @@ function settingsBody() {
 J.page('settings', {
   title: () => J.t('Einstellungen', 'Settings'), icon: 'gear', sub: () => (TABS().find((t) => t[0] === ST.tab) || TABS()[0])[1],
   onGo: (o) => { if (o.tab) ST.tab = o.tab; if (J.isRemote && ST.tab === 'orb') ST.tab = 'devices'; if (ST.tab === 'devices' && !J.isRemote) loadRemote(true); if (ST.tab === 'tools') loadLiveTools(true); if (ST.tab === 'voice') loadVoiceCatalog(true); if (ST.tab === 'safety') loadSafetyData(true); },
+  after: orbPreview,
   render() { J.setCtx({ activeView: 'settings', tab: ST.tab, selection: null }); const allTabs = TABS(); const tabs = J.isRemote ? allTabs.filter(([k]) => ['lang', 'devices', 'appearance', 'chat'].includes(k)) : allTabs; return `<div style="display:flex;gap:28px;max-width:1040px"><nav class="setnav" aria-label="${J.t('Einstellungen', 'Settings')}">${tabs.map(([k, l, i]) => `<button class="${ST.tab === k ? 'on' : ''}" data-act="set-tab" data-v="${k}" ${ST.tab === k ? 'aria-current="page"' : ''}>${ic(i, 15)}${k === 'devices' && J.isRemote ? 'Web-Client' : l}</button>`).join('')}</nav><div class="sp" style="min-width:0">${settingsBody()}</div></div>`; },
   prd: {
     goal: 'All personal configuration in one place, reached only through the gear at the bottom of the sidebar.',
@@ -415,11 +441,24 @@ J.act['voice-preview'] = async (el) => {
 J.act['cal-preset'] = (el) => J.set({ calH0: +el.dataset.a, calH1: +el.dataset.b }).then(J.refresh);
 J.act['cal-len'] = (el) => J.set({ evLen: +el.dataset.v }).then(J.refresh);
 J.inp['cal-h'] = (el) => J.set({ [el.dataset.k]: +el.value }).then(J.refresh);
+J.act['hk-swap'] = async () => {
+  const hk = swapTalkTypeHotkeys(J.S.hotkeys);
+  await J.set({ hotkeys: hk });
+  if (globalThis.__TAURI__?.core?.invoke) {
+    await globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'set_keys', talk: hk.talk, write: hk.type, highlight: hk.area } }).catch(() => {});
+  }
+  J.refresh();
+};
 J.inp['set-hk'] = async (el) => {
   const slot = el.dataset.v;
   const hk = normalizeHotkeys(J.S.hotkeys);
   if (slot === 'workspace') hk.workspace = el.value;
-  else hk[slot] = el.value.split(',').map((x) => x.trim()).filter(Boolean);
+  else {
+    const picked = el.value.split(',').map((x) => x.trim()).filter(Boolean);
+    if (slot === 'talk' && sameChord(picked, hk.type)) hk.type = hk.talk;
+    else if (slot === 'type' && sameChord(picked, hk.talk)) hk.talk = hk.type;
+    hk[slot] = picked;
+  }
   await J.set({ hotkeys: hk });
   if (globalThis.__TAURI__?.core?.invoke) {
     const invoke = globalThis.__TAURI__.core.invoke;
@@ -434,6 +473,7 @@ J.act['set-lang'] = async (el) => { const v = el.dataset.v === 'en' ? 'en' : 'de
 J.act['set-reply-lang'] = async (el) => { const v = ['auto', 'de', 'en'].includes(el.dataset.v) ? el.dataset.v : 'auto'; await J.set({ 'ui.replyLang': v }); J.refresh(); };
 J.act['set-accent'] = (el) => setP('accent', el.dataset.v);
 J.act['set-density'] = (el) => setP('density', el.dataset.v);
+J.act['set-orb-look'] = (el) => setP(el.dataset.k, el.dataset.v);
 J.act['set-orb'] = (el) => setP('orbTheme', el.dataset.v);
 J.act['set-av'] = (el) => setP('jarvisAv', el.dataset.v);
 J.act['set-follow'] = () => setP('orbFollow', !J.S.orbFollow);

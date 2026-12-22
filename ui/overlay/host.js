@@ -36,12 +36,12 @@
     Jarvis.ink?.ptr(x, y);
     Jarvis.askBar?.ptr(x, y);
     const h = Jarvis.ptr(x, y, t);
-    setHot(h && !handsBusy && !Jarvis.game);
+    setHot((!!Jarvis.companionHit?.(x, y) || (h && !handsBusy)) && !Jarvis.game);
   };
   // The shell only sends the cursor when it moves, but what's under a resting cursor can change (an Allow button
   // grows into place there while a reply is spoken): look again a few times a second, or a click on it goes to the
   // app below until the mouse moves. Linux sends its click areas on a timer of its own (below).
-  if (!LINUX) setInterval(() => { if (cursor && window.Jarvis?.ptr) setHot(Jarvis.ptr(cursor[0], cursor[1]) && !handsBusy && !Jarvis.game); }, 120);
+  if (!LINUX) setInterval(() => { if (cursor && window.Jarvis?.ptr) setHot((!!Jarvis.companionHit?.(cursor[0], cursor[1]) || (Jarvis.ptr(cursor[0], cursor[1]) && !handsBusy)) && !Jarvis.game); }, 120);
   // macOS: a fullscreen game is in front (fullscreen.rs). It holds the cursor, so every click is its own and the
   // Sidekick stops following the cursor (agent.js).
   window.__jarvisGame = (on) => { if (!window.Jarvis) return; Jarvis.game = !!on; if (on) setHot(false); };
@@ -61,6 +61,7 @@
       const bar = Jarvis.askBarRect?.();
       if (bar) grown(bar);
       for (const r of Jarvis.homeRects?.() ?? []) grown(r);
+      for (const r of Jarvis.companionRects?.() ?? []) grown(r);
       const capsule = Jarvis.notchTakes?.() ? Jarvis.notchRect?.() : null;
       if (capsule) grown(capsule);
       // Sampled a little past the canvas: hit areas can reach beyond what's drawn.
@@ -99,12 +100,25 @@
     if (e.key === 'Enter' && !e.isComposing && !(lines && e.shiftKey)) { e.preventDefault(); finishAsk(text); }
     else if (e.key === 'Escape') { e.preventDefault(); finishAsk(null); }
   };
-  const sendBrainChat = (text) => {
-    const clean = String(text || '').trim();
-    if (!clean || !brainSock || brainSock.readyState !== 1 || !brainReady) return false;
-    brainSock.send(JSON.stringify({ id: brainNextId++, cmd: 'chat.send', args: { agent: 'main', text: clean, via: 'overlay' } }));
+  const sendBrainCmd = (cmd, args = {}) => {
+    if (!brainSock || brainSock.readyState !== 1 || !brainReady) return false;
+    brainSock.send(JSON.stringify({ id: brainNextId++, cmd, args }));
     return true;
   };
+  const sendBrainChat = (text) => {
+    const clean = String(text || '').trim();
+    if (!clean) return false;
+    return sendBrainCmd('chat.send', { agent: 'main', text: clean, via: 'overlay' });
+  };
+  if (Jarvis.companion) {
+    Jarvis.companion.hooks.onApprove = (cardId) => { if (cardId) sendBrainCmd('cards.decide', { id: cardId, decision: 'send' }); };
+    Jarvis.companion.hooks.onCancel = (cardId) => { if (cardId) sendBrainCmd('cards.decide', { id: cardId, decision: 'dismiss' }); };
+    Jarvis.companion.hooks.onAbort = () => {
+      sendBrainCmd('screen.abort', {});
+      send({ type: 'menu', id: 'stop', via: 'esc' });
+    };
+    Jarvis.companion.hooks.onOpenSettings = (pane) => { invoke('open_settings', { pane }).catch(() => {}); };
+  }
   const finishAsk = (text) => {
     if (!ask) return;
     const { id, h, label } = ask;
@@ -614,14 +628,21 @@
     }
     if (m.kind === 'hands') {
       // on/off: it is acting in another app. In between: where each step lands (global screen points) and when a
-      // step takes the real cursor; the Sidekick hops there in its cursor form instead of chasing the cursor.
-      const hand = getAgent().hand;
-      if (m.step) {
-        const [x, y, w, h] = m.step.bounds, o = Jarvis.origin ?? { x: 0, y: 0 }, px = x + w / 2 - o.x, py = y + h / 2 - o.y;
-        // A spot on another display isn't this overlay's to show.
-        if (px >= 0 && py >= 0 && px <= innerWidth && py <= innerHeight) { hand?.begin(); hand?.at(px, py); }
-      } else if (m.borrow) hand?.begin();
-      else { handsBusy = !!m.on; if (handsBusy) setHot(false); else hand?.end(); }
+      // step takes the real cursor; the cursor companion moves there without disturbing the real pointer.
+      if (m.on !== undefined && !m.step && !m.borrow) {
+        handsBusy = !!m.on;
+        if (handsBusy) setHot(false);
+      }
+      if (Jarvis.companion) {
+        Jarvis.companion.onHands(m);
+      } else {
+        const hand = getAgent().hand;
+        if (m.step) {
+          const [x, y, w, h] = m.step.bounds, o = Jarvis.origin ?? { x: 0, y: 0 }, px = x + w / 2 - o.x, py = y + h / 2 - o.y;
+          if (px >= 0 && py >= 0 && px <= innerWidth && py <= innerHeight) { hand?.begin(); hand?.at(px, py); }
+        } else if (m.borrow) hand?.begin();
+        else if (!handsBusy) hand?.end();
+      }
       return;
     }
     if (m.kind === 'greet') { getAgent().act('wave'); return; }
@@ -656,9 +677,10 @@
   // reminders card does while it shows (it goes by itself in a few seconds).
   // A voice turn counts too: on macOS the sidekick steps away while the mic is on and until the answer shows.
   // So does a Live call, open or being made: Esc hangs it up, the same hang-up as a tap of the talk chord.
-  const up = () => !!(liveOn || getAgent()?.visible || Jarvis.notch?.active || ask || Jarvis.panel?.isOpen || Jarvis.ink?.playing || Jarvis.ink?.loose || Jarvis.ink?.reminding || hearing || waveTurn || Jarvis.voiceOut?.playing());
+  const up = () => !!(Jarvis.companion?.active || liveOn || getAgent()?.visible || Jarvis.notch?.active || ask || Jarvis.panel?.isOpen || Jarvis.ink?.playing || Jarvis.ink?.loose || Jarvis.ink?.reminding || hearing || waveTurn || Jarvis.voiceOut?.playing());
   function onEsc() {
     dropAutoListen();
+    if (Jarvis.companion?.active && Jarvis.companion.onEsc()) return;
     const a = getAgent();
     if (!a || !up()) return;
     if (ask) { finishAsk(null); return; }
@@ -691,6 +713,8 @@
       const orbTheme = s.orbTheme || ob.color || 'amber';
       const orbSize = s.orbSize || ob.size || 'Default';
       const uiTheme = s.theme === 'light' ? 'light' : 'dark';
+      Jarvis.setSphere?.({ ...s, orbTheme });
+      Jarvis.companion?.setPrefs?.({ ...s, orbTheme });
       Jarvis.setOrbTheme?.(orbTheme);
       Jarvis.setOrbSize?.(orbSize);
       Jarvis.glass?.setTheme?.(uiTheme);
@@ -736,6 +760,7 @@
     };
     const applyRunEvent = (ev) => {
       if (onboardingOpen || !ev || typeof ev !== 'object') return;
+      if (ev.kind === 'result' || ev.kind === 'error') Jarvis.companion?.finishRun?.(ev);
       const target = ev.thread || ev.agent;
       if (target !== 'main') return;
       const id = ev.runId;
@@ -773,6 +798,7 @@
           if (chunk) onAgent({ type: 'text', text: chunk });
         }
         onAgent({ type: 'done' });
+        Jarvis.companion?.finishRun?.(ev);
         activeRuns.delete(id);
       }
     };
@@ -820,10 +846,14 @@
           applyVoiceState(frame.data);
         } else if (frame?.event === 'run') {
           applyRunEvent(frame.data);
+        } else if (frame?.event === 'screen.step' && frame.data && typeof frame.data === 'object') {
+          Jarvis.companion?.onStep?.(frame.data);
         } else if (frame?.event === 'guide.draw' && frame.data && typeof frame.data === 'object') {
+          if (Jarvis.companion?.active) return;
           if (Jarvis.guide?.show && (frame.data.bounds || frame.data.step)) Jarvis.guide.show(frame.data);
           else onAgent({ type: 'draw', ...frame.data });
         } else if (frame?.event === 'guide.confirm' && frame.data && typeof frame.data === 'object') {
+          if (Jarvis.companion?.active) return;
           Jarvis.guide?.confirm?.(frame.data);
         } else if (frame?.event === 'guide.clear') {
           Jarvis.guide?.clear?.();

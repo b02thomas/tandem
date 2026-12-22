@@ -47,8 +47,26 @@ export function hotkeyDomKeys(chord) {
   return (Array.isArray(chord) ? chord : DEFAULT_HOTKEYS.talk).map((k) => MOD_KEY[String(k).toLowerCase()] || k);
 }
 
+export function sameChord(a, b) {
+  return Array.isArray(a) && Array.isArray(b) && a.length === 2 && b.length === 2 && a.every((m) => b.includes(m)) && b.every((m) => a.includes(m));
+}
+
+/** One-click swap of Talk and Type between ⌃⌥ and ⌥⌘, keeping Area free of clashes. */
+export function swapTalkTypeHotkeys(raw) {
+  const hk = normalizeHotkeys(raw);
+  const optCmd = ['option', 'command'];
+  const ctrlOpt = ['control', 'option'];
+  const nextTalk = sameChord(hk.talk, optCmd) ? ctrlOpt : optCmd;
+  const nextType = sameChord(nextTalk, optCmd) ? ctrlOpt : optCmd;
+  let nextArea = hk.area;
+  if (sameChord(nextArea, nextTalk) || sameChord(nextArea, nextType)) {
+    nextArea = [['control', 'command'], ['option', 'shift'], ['control', 'shift']].find((c) => !sameChord(c, nextTalk) && !sameChord(c, nextType)) || ['control', 'command'];
+  }
+  return { ...hk, talk: nextTalk, type: nextType, area: nextArea };
+}
+
 export const DEFAULTS = {
-  theme: 'dark', accent: 'blue', chat: 'slack', orbTheme: 'amber', orbFollow: true, orbShow: true, jarvisAv: 'orb', density: 'comfortable', presence: 'active',
+  theme: 'dark', accent: 'blue', chat: 'slack', orbTheme: 'amber', orbStyle: 'mond', orbDensity: 'normal', orbTempo: 'normal', orbGlow: 'normal', orbMotion: 'system', orbFollow: true, orbShow: true, jarvisAv: 'orb', density: 'comfortable', presence: 'active',
   calH0: 7, calH1: 22, workH0: 9, workH1: 18, evLen: 60, sideOff: false, rightOff: false,
   sources: [],
   sleepGoalH: 7.5, bedtime: '23:15', // M21: Health's sleep goal and target bedtime (± 30 min)
