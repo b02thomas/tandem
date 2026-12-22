@@ -116,6 +116,7 @@ try {
   });
 
   await liveCall.toggle();
+  liveCall.pcm('AQACAA==');
   await until(() => transport.sessions.length === 1);
   const sess = transport.sessions[0];
 

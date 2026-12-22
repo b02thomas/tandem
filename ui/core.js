@@ -506,7 +506,7 @@ function renderAsk() {
     : J.S.page === 'chat'
       ? J.t(`Nachricht an ${(J.agents.find((a) => a.id === J.S.agent) || {}).name || 'Tandem'} · @ für Übergabe`, `Message ${(J.agents.find((a) => a.id === J.S.agent) || {}).name || 'Tandem'} · type @ to hand off to another agent`)
       : (typeof p.askPh === 'function' ? p.askPh() : p.askPh) || J.t('Frag Tandem zu dieser Seite…', 'Ask Tandem about this page…');
-  $('#ask-in').placeholder = ph;
+  $('#ask-in').placeholder = O.voicePh || ph; // a call's state stays through page updates
   $('#ask-in').disabled = !!chatAgent?.archived;
   const askSend = $('#ask button[type="submit"]');
   if (askSend) askSend.textContent = J.t('Senden', 'Send');
@@ -942,10 +942,11 @@ J.act['open-win'] = () => {
 J.act['toggle-full'] = () => J.toast({ kind: 'ok', title: 'Zoom', body: 'The real window is resizable and remembers its size per display.' });
 J.act['toggle-side'] = async () => { await J.set({ sideOff: !J.S.sideOff }); $('#app').classList.toggle('side-off', J.S.sideOff); renderTop(); renderRail(); if (J.S.page === 'settings') J.renderStage(true); };
 J.act['toggle-right'] = async () => { await J.set({ rightOff: !J.S.rightOff }); $('#app').classList.toggle('right-off', J.S.rightOff); renderTop(); if (J.S.page === 'settings') J.renderStage(true); };
-function applyVoiceState(state) {
+function applyVoiceState(state, step) {
   const st = String(state || 'idle').toLowerCase();
-  const map = { listening: 'listen', thinking: 'think', executing: 'execute', speaking: 'talk', done: 'done', alert: 'alert', error: 'alert', idle: 'idle' };
+  const map = { connecting: 'think', listening: 'listen', thinking: 'think', executing: 'execute', speaking: 'talk', done: 'done', alert: 'alert', error: 'alert', idle: 'idle' };
   const norm = st || 'idle';
+  const connecting = step === 'silent' ? J.t('Dein Mikrofon liefert keinen Ton. Ist es stumm geschaltet?', "Your microphone isn't sending any sound. Is it muted?") : J.t('Verbinde…', 'Connecting…');
   J._orbState = map[norm] || 'idle';
   O.listening = norm === 'listening';
   const orb = $('#orb');
@@ -965,6 +966,7 @@ function applyVoiceState(state) {
       wrap.insertBefore(dock, ask);
     }
     const labels = {
+      connecting,
       listening: 'Sprachmodus aktiv · Hört zu…',
       thinking: 'Tandem denkt nach…',
       executing: 'Tandem führt aus…',
@@ -978,16 +980,18 @@ function applyVoiceState(state) {
     const lbl = $('#voice-dock-lbl');
     if (lbl && labels[norm]) lbl.textContent = labels[norm];
   }
-  const inp = $('#ask-in');
-  if (!inp) return;
-  if (norm === 'listening') inp.placeholder = 'Hört zu… (sprich einfach, Orb klicken oder Esc zum Stoppen)';
-  else if (norm === 'thinking') inp.placeholder = 'Denkt nach…';
-  else if (norm === 'executing') inp.placeholder = 'Führt aus…';
-  else if (norm === 'speaking') inp.placeholder = 'Tandem spricht…';
-  else if (norm === 'error' || norm === 'alert') inp.placeholder = 'Verbindung unterbrochen — klick auf den Orb zum Neuverbinden';
-  else renderAsk();
+  O.voicePh = {
+    connecting,
+    listening: 'Hört zu… (sprich einfach, Orb klicken oder Esc zum Stoppen)',
+    thinking: 'Denkt nach…',
+    executing: 'Führt aus…',
+    speaking: 'Tandem spricht…',
+    error: 'Verbindung unterbrochen — klick auf den Orb zum Neuverbinden',
+    alert: 'Verbindung unterbrochen — klick auf den Orb zum Neuverbinden',
+  }[norm] || '';
+  if ($('#ask-in')) renderAsk();
 }
-on('voice.state', (ev) => applyVoiceState(ev?.state));
+on('voice.state', (ev) => applyVoiceState(ev?.state, ev?.step));
 if (globalThis.__TAURI__?.core?.invoke) {
   const sendFocus = (focused) => globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'workspace_focus', focused } }).catch(() => {});
   window.addEventListener('focus', () => sendFocus(true));

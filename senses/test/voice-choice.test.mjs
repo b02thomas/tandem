@@ -145,5 +145,5 @@ try {
   await stop();
   brain.closeAllConnections();
   brain.close();
-  fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

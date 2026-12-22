@@ -258,6 +258,8 @@ pub(crate) fn set_esc(app: &AppHandle, label: &str, on: bool) {
 fn live_line(msg: &Value) -> Option<Value> {
     match msg.get("type").and_then(Value::as_str) {
         Some("pcm") => Some(json!({ "type": "live_pcm", "data": msg.get("data") })),
+        // The call's mic is open: which kind, whether they picked it, and how long that took.
+        Some("live_mic") => Some(json!({ "type": "live_mic", "device": msg.get("device"), "picked": msg.get("picked"), "fallback": msg.get("fallback"), "ms": msg.get("ms") })),
         Some("live_toggle") => Some(json!({ "type": "live_toggle" })),
         // The wake word heard in Live mode with no call open: the sidecar opens one.
         Some("live_wake") => Some(json!({ "type": "live_wake" })),
@@ -272,6 +274,12 @@ fn live_line(msg: &Value) -> Option<Value> {
         Some("sleep") => Some(json!({ "type": "system_sleep" })),
         _ => None,
     }
+}
+
+/// The sidecar's live_capture for the helper: the open call's mic on or off, on the Mac's own one when it asks for it.
+pub(crate) fn live_capture(msg: &Value) -> Value {
+    let yes = |key: &str| msg.get(key).and_then(Value::as_bool) == Some(true);
+    json!({ "cmd": "live_capture", "on": yes("on"), "builtIn": yes("builtIn") })
 }
 
 /// The sidecar's keybinds: the highlight pair for the voice helper (macOS), or none when it is off or missing.
@@ -354,6 +362,19 @@ mod tests {
     fn live_mic_frames_go_to_the_sidecar_as_live_pcm() {
         let msg = json!({ "type": "pcm", "data": "AQACAA==" });
         assert_eq!(live_line(&msg), Some(json!({ "type": "live_pcm", "data": "AQACAA==" })));
+    }
+
+    #[test]
+    fn an_open_live_mic_goes_to_the_sidecar() {
+        let msg = json!({ "type": "live_mic", "device": "bluetooth", "picked": false, "fallback": true, "ms": 812 });
+        assert_eq!(live_line(&msg), Some(msg));
+    }
+
+    #[test]
+    fn a_call_can_ask_for_the_built_in_mic() {
+        assert_eq!(live_capture(&json!({ "on": true })), json!({ "cmd": "live_capture", "on": true, "builtIn": false }));
+        assert_eq!(live_capture(&json!({ "on": true, "builtIn": true })), json!({ "cmd": "live_capture", "on": true, "builtIn": true }));
+        assert_eq!(live_capture(&json!({})), json!({ "cmd": "live_capture", "on": false, "builtIn": false }));
     }
 
     #[test]

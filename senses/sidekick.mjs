@@ -1571,6 +1571,7 @@ const liveCall = createLiveCall({
   log: logLine,
   inkStarted: (id, seg) => ink.started(id, seg),
   onTurn: ({ user, assistant }) => BRAIN_CLIENT?.voiceTurn({ user, assistant, via: 'gemini-live', sessionId: activeLiveSessionId }).catch((e) => console.error('[live] voiceTurn', e?.message)),
+  lang: () => (speechLangId() === 'auto' ? Intl.DateTimeFormat().resolvedOptions().locale : speechLangId()),
   onState: (state, extra = {}) => BRAIN_CLIENT?.voiceState({ state, via: 'gemini-live', ...extra }).catch(() => {}),
   onEnd: (messages, why) => {
     const sid = activeLiveSessionId;
@@ -3256,6 +3257,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'live_look') { if (voiceModeOf(config) === 'live') lookAtArea(liveCall, m.area, { prepare: fitImage, read: (f) => fs.readFile(f), remove: (f) => { fs.unlink(f).catch(() => {}); }, quiet: () => { interruptQuietly('live'); speech.stop(); } }).catch((e) => say(problem('screen', e).text, 'concerned')); else if (typeof m.area?.file === 'string') fs.unlink(m.area.file).catch(() => {}); }
   else if (m.type === 'live_hangup') { if (!liveCall.hangUp(m.via === 'esc' ? 'esc' : 'tap')) ui({ kind: 'live', state: 'closed' }); }
   else if (m.type === 'live_pcm' && typeof m.data === 'string') liveCall.pcm(m.data);
+  else if (m.type === 'live_mic') liveCall.mic({ device: String(m.device ?? ''), picked: m.picked === true, fallback: m.fallback === true, ms: Number(m.ms) || 0 });
   else if (m.type === 'system_sleep') liveCall.hangUp('sleep');
   else if (m.type === 'write_tap') onWriteTap();
   else if (m.type === 'auto_listen') {

@@ -145,6 +145,7 @@ const cp = async (name, fn) => {
 await cp('CP-1 Live call opens, answers in text and voice, Esc hangs up', async () => {
   const sess = await openCall();
   assert.equal(liveCall.open, true);
+  liveCall.pcm('AQACAA==');
   assert.ok(callUi.some((m) => m.kind === 'live' && m.state === 'listening'), 'the call reaches listening');
   assert.deepEqual(sends.filter((m) => m.type === 'live_capture').at(-1), { type: 'live_capture', on: true }, 'the mic is on');
   const before = callUi.length;

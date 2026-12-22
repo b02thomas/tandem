@@ -426,6 +426,15 @@ enum InputDevice {
     }
     /// The default input as this process sees it now, if it's a live mic.
     static func current() -> AudioDeviceID? { defaultInput().flatMap { hasInput($0) ? $0 : nil } }
+    /// What sort of mic it is, for the log and the Live call: "built-in", "bluetooth", "usb" or "other".
+    static func kind(_ dev: AudioDeviceID?) -> String {
+        switch dev.flatMap(transport) {
+        case kAudioDeviceTransportTypeBuiltIn: return "built-in"
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return "bluetooth"
+        case kAudioDeviceTransportTypeUSB: return "usb"
+        default: return "other"
+        }
+    }
     static func builtIn() -> AudioDeviceID? { all().first { transport($0) == kAudioDeviceTransportTypeBuiltIn && hasInput($0) } }
     /// The mics a take tries, in order. AVAudioEngine's input unit is shared by the whole process, and once it's stuck
     /// on a mic that went away (an iPhone's Continuity mic dropping out) every new engine fails on it until a restart;
@@ -815,13 +824,15 @@ final class Voice {
         log("live mode \(on ? "on" : "off")")
     }
 
+    private var liveBuiltIn = false // the call asked for the Mac's own mic
     private var liveWanted = false // the call still wants its mic (an answer to the prompt can come after a hang-up)
 
-    func setLiveCapture(_ on: Bool) {
+    func setLiveCapture(_ on: Bool, builtIn: Bool = false) {
         liveWanted = on
         if !on { return liveMic.stop() }
         guard liveMode else { return log("live capture refused: not in live mode") }
         if phase == .wake { stopWake() }
+        liveBuiltIn = builtIn
         switch LiveMic.access(AVCaptureDevice.authorizationStatus(for: .audio)) {
         case .open: openLiveMic()
         case .refused: emit(["type": "error", "code": "live_mic", "reason": "permission"])
@@ -837,7 +848,7 @@ final class Voice {
     }
 
     private func openLiveMic() {
-        if let problem = liveMic.start() { emit(["type": "error", "code": "live_mic", "reason": "failed", "message": problem]) }
+        if let problem = liveMic.start(builtIn: liveBuiltIn) { emit(["type": "error", "code": "live_mic", "reason": "failed", "message": problem]) }
     }
 
     let ink = Ink()
@@ -1664,6 +1675,10 @@ if args.contains("--test-livemic") {
     check("allowed: the call's mic opens", LiveMic.access(.authorized) == .open)
     // Not asked yet, or an ad-hoc update whose old grant no longer matches (macOS reports it as not asked): ask, as a take does.
     check("not asked yet: the call asks for the mic", LiveMic.access(.notDetermined) == .ask)
+    let bt = LiveMic.opened(kind: "bluetooth", picked: false, builtIn: true, ms: 812)
+    check("a Bluetooth mic can fall back to the Mac's own", bt["type"] as? String == "live_mic" && bt["fallback"] as? Bool == true && bt["ms"] as? Int == 812)
+    check("the Mac's own mic has nothing to fall back on", LiveMic.opened(kind: "built-in", picked: true, builtIn: true, ms: 1)["fallback"] as? Bool == false)
+    check("no mic of its own (a Mac mini): no fallback", LiveMic.opened(kind: "usb", picked: true, builtIn: false, ms: 1)["fallback"] as? Bool == false)
     check("turned off: refused", LiveMic.access(.denied) == .refused && LiveMic.access(.restricted) == .refused)
     exit(bad == 0 ? 0 : 1)
 }
@@ -1789,7 +1804,7 @@ Thread.detachNewThread {
         case "mics": DispatchQueue.main.async { emit(InputDevice.list()) }
         // Live mode on or off, and the open call's mic stream (livemic.swift).
         case "live_mode": let on = msg["on"] as? Bool == true; DispatchQueue.main.async { voice.setLiveMode(on) }
-        case "live_capture": let on = msg["on"] as? Bool == true; DispatchQueue.main.async { voice.setLiveCapture(on) }
+        case "live_capture": let on = msg["on"] as? Bool == true, own = msg["builtIn"] as? Bool == true; DispatchQueue.main.async { voice.setLiveCapture(on, builtIn: own) }
         case "mic":
             let id = (msg["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             DispatchQueue.main.async { if InputDevice.chosen != id { InputDevice.chosen = id; log("mic: \(id ?? "automatic")"); voice.micChanged() } }

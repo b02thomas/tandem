@@ -73,11 +73,21 @@ final class LiveMic {
         }
     }
 
-    /// Opens the mic (the picked one, else the usual fallbacks). Returns why it couldn't, or nil once it streams.
-    func start() -> String? {
+    /// {"type":"live_mic"} once the mic is open: its kind, whether they picked it, whether the Mac's own mic is another
+    /// one to fall back on, and how long opening took.
+    static func opened(kind: String, picked: Bool, builtIn: Bool, ms: Int) -> [String: Any] {
+        ["type": "live_mic", "device": kind, "picked": picked, "fallback": builtIn && kind != "built-in", "ms": ms]
+    }
+
+    /// Opens the mic (the picked one, else the usual fallbacks; builtIn: only the Mac's own one). Returns why it
+    /// couldn't, or nil once it streams.
+    func start(builtIn only: Bool = false) -> String? {
+        if only { stop() }
         if engine != nil { return nil }
+        let from = Date(), picked = InputDevice.picked(), own = InputDevice.builtIn()
         var problem = "no mic"
-        for dev in InputDevice.tries(picked: InputDevice.picked(), current: InputDevice.current(), builtIn: InputDevice.builtIn()) {
+        let mics = only ? [own].filter { $0 != nil } : InputDevice.tries(picked: picked, current: InputDevice.current(), builtIn: own)
+        for dev in mics {
             let eng = AVAudioEngine()
             let input = eng.inputNode
             if let dev, !InputDevice.use(dev, on: input) { continue }
@@ -101,7 +111,9 @@ final class LiveMic {
                 eng.prepare()
                 try eng.start()
                 engine = eng
-                log("live mic: streaming 16 kHz PCM from \(Int(format.sampleRate)) Hz × \(format.channelCount)")
+                let kind = InputDevice.kind(dev ?? InputDevice.current()), ms = Int(Date().timeIntervalSince(from) * 1000)
+                log("live mic: \(kind), streaming 16 kHz PCM from \(Int(format.sampleRate)) Hz × \(format.channelCount) after \(ms) ms")
+                emit(Self.opened(kind: kind, picked: !only && picked != nil, builtIn: own != nil, ms: ms))
                 return nil
             } catch {
                 input.removeTap(onBus: 0)

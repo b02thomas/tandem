@@ -12,7 +12,7 @@
 // waveform of its own voice (voice-out.js samples) runs in the status slot; while it listens, one that follows the mic.
 // Screens without a notch get the same capsule hanging from the top edge, with nothing to hide in at rest.
 // The overlay is click-through, so the host asks Jarvis.notchHit(x, y) whether the cursor is over it.
-// API: Jarvis.notch.enabled (set by the host from the setting) .active .listen() .level(v) .heard(text) .think(text)
+// API: Jarvis.notch.enabled (set by the host from the setting) .active .listen() .connect(words) .level(v) .heard(text) .think(text)
 //      .tool(label) .text(chunk) .done({ speech }) .fail(message) .say(text) .prompt(question, choices, onChoose)
 //      .close() .rect()
 (() => {
@@ -744,6 +744,8 @@
     listen() {
       fresh(); setMode('listen', 'Listening'); render(); show();
     },
+    // A call that isn't up yet, or whose mic is silent: the words say which. Never looks like listening.
+    connect(words) { fresh(); setMode('think', words || 'Connecting'); render(); show(); },
     level(v) { st.mic = clamp(+v || 0, 0, 1); },
     heard(text) { st.heard = String(text ?? ''); if (!st.text) render(); },
     // Where replies show: 'capsule' (default) or 'cursor' (the sidekick's bubble; the capsule shows the state only).

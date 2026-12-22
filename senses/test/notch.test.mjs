@@ -93,6 +93,11 @@ card.style.set.length = 0;
 R.notch.say("I heard you, but didn't catch any words.");
 frames();
 assert.ok(card.style.set.some(([k]) => k === '--bh'), 'the card is sized for the line');
+// A Live call that isn't up yet, or whose mic is silent, says so and never looks like it's listening.
+R.notch.close(); flush(); frames();
+R.notch.connect('Live · Connecting…');
+assert.equal(capsule.dataset.mode, 'think');
+assert.equal(capsule.querySelector('.nc-label').textContent, 'Live · Connecting…');
 // Talking again while the last turn is still finishing: that turn's end (or error) arrives once the mic is on, and the
 // capsule keeps listening instead of closing.
 R.notch.close(); flush(); frames();

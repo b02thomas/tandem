@@ -176,6 +176,7 @@ def test_parakeet_voice_chat_emits_unified_voice_states(tmp_path: Path):
     try:
         with TestClient(app) as client:
             time.sleep(0.25)
+            assert client.post("/voice/state", headers=headers, json={"state": "connecting", "via": "voice", "step": "silent"}).status_code == 200
             assert client.post("/voice/state", headers=headers, json={"state": "listening", "via": "voice"}).status_code == 200
             r = client.post("/voice/chat", headers=headers, json={"agent": "main", "text": "Was steht morgen an?", "via": "voice"})
             assert r.status_code == 200
@@ -183,7 +184,8 @@ def test_parakeet_voice_chat_emits_unified_voice_states(tmp_path: Path):
             assert client.post("/voice/state", headers=headers, json={"state": "idle", "via": "voice"}).status_code == 200
 
             states = [data["state"] for ev, data in published if ev == "voice.state"]
-            assert states == ["listening", "thinking", "executing", "speaking", "idle"]
+            assert next(data for ev, data in published if ev == "voice.state")["step"] == "silent"
+            assert states == ["connecting", "listening", "thinking", "executing", "speaking", "idle"]
     finally:
         store.close()
 
