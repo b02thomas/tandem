@@ -199,7 +199,7 @@ html[data-theme="light"] .ah, html[data-theme="light"] .ahs { --ink: #171717; --
     const askIn = mk('div', 'ah-ask-in'), askPad = mk('div', 'ah-ask-pad');
     btns.append(yes, no); askPad.append(q, btns); askIn.append(askPad); ask.append(askIn);
     text.append(title, status); line.append(mini, text, x); inner.append(line, ask); el.append(inner);
-    const row = { id: a.id, el, mini, ctx: mini.getContext('2d'), title, status, x, ask, q, yes, no, agent: a, pose: 'work', poseAt: now(), hidden: false, seed: Math.random() * 6 };
+    const row = { id: a.id, el, mini, ctx: mini.getContext('2d'), title, status, x, ask, q, yes, no, agent: a, pose: 'work', poseAt: now(), hidden: false };
     row.d = sizeCanvas(mini, 32);
     x.addEventListener('click', () => {
       if (row.agent.state === 'failed') { send({ type: 'agent_dismiss', id: row.id }); removeRow(row, 'stop'); return; }
@@ -358,7 +358,7 @@ html[data-theme="light"] .ah, html[data-theme="light"] .ahs { --ink: #171717; --
       inner.append(foot);
     } else inner.lastElementChild.style.paddingBottom = '12px';
     el.append(inner);
-    const shelf = { id: a.id, el, mini, ctx: mini.getContext('2d'), at: now(), seed: Math.random() * 6 };
+    const shelf = { id: a.id, el, mini, ctx: mini.getContext('2d'), at: now() };
     shelf.d = sizeCanvas(mini, 24);
     x.addEventListener('click', () => { send({ type: 'agent_dismiss', id: a.id }); closeShelf(shelf, true); });
     shelves.unshift(shelf);
@@ -422,7 +422,7 @@ html[data-theme="light"] .ah, html[data-theme="light"] .ahs { --ink: #171717; --
     f.px = x; f.py = y;
     f.c.style.transform = `translate(${Math.round(x - 20)}px, ${Math.round(y - 20)}px)`;
     const squash = u < 0.12 ? -Math.sin((u / 0.12) * Math.PI) * 0.6 : u > 0.88 ? -Math.sin(((u - 0.88) / 0.12) * Math.PI) * 0.6 : 0;
-    R.minis?.draw(f.ctx, { size: 40, dpr: f.d, pose: 'fly', vx: f.vx, vy: f.vy, squash, time: t });
+    R.minis?.draw(f.ctx, { size: 40, dpr: f.d, pose: 'fly', vx: f.vx, vy: f.vy, squash, time: t, id: f.row.id });
     if (u >= 1) {
       flights.delete(f); f.c.remove();
       f.row.hidden = false; f.row.pose = 'work'; f.row.poseAt = t;
@@ -440,9 +440,9 @@ html[data-theme="light"] .ah, html[data-theme="light"] .ahs { --ink: #171717; --
     for (const f of [...flights]) flyFrame(f, t);
     for (const row of rows.values()) {
       if (row.hidden) { row.ctx.clearRect(0, 0, row.mini.width, row.mini.height); continue; }
-      R.minis?.draw(row.ctx, { size: 32, dpr: row.d, pose: row.pose, t: t - row.poseAt, time: t, glyph: row.agent.tool, reduce: still, seed: row.seed });
+      R.minis?.draw(row.ctx, { size: 32, dpr: row.d, pose: row.pose, t: t - row.poseAt, time: t, reduce: still, id: row.id });
     }
-    for (const s of shelves) R.minis?.draw(s.ctx, { size: 24, dpr: s.d, pose: 'done', t: t - s.at, time: t, reduce: true, seed: s.seed });
+    for (const s of shelves) R.minis?.draw(s.ctx, { size: 24, dpr: s.d, pose: 'done', t: t - s.at, time: t, reduce: true, id: s.id });
     // With reduced motion the poses hold still, so frames stop once nothing moves.
     const moving = hatch || flights.size || [...rows.values()].some((r) => r.leaving) || shelves.some((s) => t - s.at < 2);
     if (moving || (rows.size && !still)) raf = requestAnimationFrame(frame);

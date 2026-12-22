@@ -2,13 +2,13 @@
 // of popping up beside the cursor.
 // A black capsule pours out of the notch (it starts exactly the notch's size, so it reads as the notch itself
 // growing), spreads sideways with a little spring, and drops open when there's something to read. When the turn is
-// over it folds back the same way and disappears into the notch. Inside: a small live JARVIS globe (jarvis.js, the
-// same renderer as the sidekick), what it's doing, and the reply as it streams.
+// over it folds back the same way and disappears into the notch. Inside: a small live sphere (../sphere.js, the
+// same renderer as everywhere), what it's doing, and the reply as it streams.
 // Two styles (R.notch.style): 'drop' (the default) is a capsule that pours out of the notch like water, a liquid
 // neck stretching and splitting off with a couple of droplets, floats just under the notch and plays with the cursor
 // (the lens watches it, a click folds the reply away or opens it again), then rises back and melts
 // into the notch the same way. 'spread' widens sideways out of the notch instead.
-// The lens shows whichever look is picked (JARVIS's globe, a person, or Jarvis blob). While it speaks, a true
+// While it speaks, a true
 // waveform of its own voice (voice-out.js samples) runs in the status slot; while it listens, one that follows the mic.
 // Screens without a notch get the same capsule hanging from the top edge, with nothing to hide in at rest.
 // The overlay is click-through, so the host asks Jarvis.notchHit(x, y) whether the cursor is over it.
@@ -22,14 +22,6 @@
 
   // ---------- look ----------
   const INK = '#F4F4F5', ACCENT = '#0070F3';
-  const NOTCH_PALS = {
-    amber: [null, 'rgb(150,90,20)', 'rgb(245,165,36)', 'rgb(255,200,90)', 'rgb(255,236,190)'],
-    blue: [null, 'rgb(30,58,138)', 'rgb(59,130,246)', 'rgb(125,211,252)', 'rgb(224,242,254)'],
-    emerald: [null, 'rgb(6,95,70)', 'rgb(16,185,129)', 'rgb(110,231,183)', 'rgb(209,250,229)'],
-    mono: [null, 'rgb(63,63,70)', 'rgb(161,161,170)', 'rgb(228,228,231)', 'rgb(255,255,255)'],
-  };
-  let PAL = NOTCH_PALS.amber;
-  const L = PAL.length - 1;
   // Fillet where the capsule meets the top edge, flowing into the screen like the notch's own corners.
   const FILLET = 9;
   // Compact: the notch plus a wing either side for the globe and the status. Open: wide enough to read.
@@ -142,7 +134,7 @@
 .nc.closing .nc-row, .nc.closing .nc-body { opacity: 0; transition: opacity .1s ease; }
 /* desktop.html pins every canvas to the page's top-left (the sidekick's stage): not these. */
 .nc canvas { position: static; left: auto; top: auto; transform: none; will-change: auto; cursor: inherit; touch-action: auto; }
-.nc-globe { flex: none; width: 28px; height: 28px; image-rendering: pixelated; }
+.nc-globe { flex: none; width: 28px; height: 28px; }
 .nc-status { flex: none; display: flex; align-items: center; gap: 8px; color: var(--ink); text-shadow: 0 0 10px rgba(0, 30, 90, .55); white-space: nowrap; max-width: 300px;
   overflow: hidden; text-overflow: ellipsis; }
 .nc.full .nc-status { max-width: none; }
@@ -348,9 +340,9 @@
   };
 
   // ---------- state ----------
-  const st = { mode: null, open: false, text: '', heard: '', mic: 0, lingerAt: 0, linger: 0, speech: null, prompt: null, hover: false, closeT: 0, folded: false, px: null, py: null, g: 0.4, look: 'jarvis', liq: null, follow: true };
+  const st = { mode: null, open: false, text: '', heard: '', mic: 0, lingerAt: 0, linger: 0, speech: null, prompt: null, hover: false, closeT: 0, folded: false, px: null, py: null, g: 0.4, liq: null, follow: true };
   let raf = 0, last = 0;
-  const jst = { t: 0, dt: 0.016, mode: null, act: null, actA: 0, open: 1, look: [0, 0], sq: 0, wide: 0, dizzy: 0, happy: 0, sleepy: 0, voice: null, heard: 0 };
+  let lensLook = null; // where the sphere's light turns: the cursor, while it's near
 
   // The status slot (the waveform or the words) changes with a little motion: the old content lifts and blurs away,
   // the pill starts resizing for the new content at once, and the new content settles in once there's room for it.
@@ -480,54 +472,13 @@
   // It takes clicks only while it has buttons or something to read (hovering keeps it open).
   const hot = (on) => el.classList.toggle('hot', !!on);
 
-  // ---------- the globe ----------
-  const CELLS = 28;
-  const gctx = globe.getContext('2d');
+  // ---------- the sphere ----------
+  // The capsule is black in both themes, so the sphere in it always wears its dark colours.
+  const lens = new window.TandemSphere.Sphere(globe);
+  const LENS = { listen: 'listen', think: 'think', tool: 'execute', talk: 'talk', done: 'done', error: 'alert' };
   const drawGlobe = (dt) => {
-    const dpr = devicePixelRatio || 1, px = Math.max(1, Math.round(dpr));
-    if (globe.width !== CELLS * px) { globe.width = globe.height = CELLS * px; }
-    gctx.clearRect(0, 0, globe.width, globe.height);
-    const buf = new Map();
-    const put = (x, y, l) => {
-      const gx = Math.round(x), gy = Math.round(y);
-      if (gx < 0 || gy < 0 || gx >= CELLS || gy >= CELLS) return;
-      const k = gy * CELLS + gx;
-      if ((buf.get(k) ?? 0) < l) buf.set(k, l);
-    };
-    const playing = R.voiceOut?.playing?.();
-    jst.dt = dt; jst.t += dt;
-    jst.mode = st.mode === 'error' ? null : playing ? 'talk' : st.mode === 'tool' ? 'think' : st.mode;
-    jst.voice = playing ? R.voiceOut.level() : null;
-    jst.heard = st.mic;
-    jst.happy = st.mode === 'done' ? 0.6 : 0;
-    jst.mouth = playing ? (jst.voice > 0.35 ? 'talk2' : jst.voice > 0.08 ? 'talk1' : null) : st.mode === 'error' ? 'frown' : null;
-    jst.brow = st.mode === 'think' || st.mode === 'tool' ? 'raised' : null;
-    const k = { put, L, th: () => 0 };
-    const person = R.people?.[st.look];
-    // The lens shows whoever was picked: a person (head and shoulders), else JARVIS's globe (the blob only without jarvis.js).
-    if (person) person.body(k, CELLS / 2 - 0.5, CELLS / 2 + 3, 10, jst);
-    else if (R.jarvis) R.jarvis.body(k, CELLS / 2 - 0.5, CELLS / 2 - 0.5, 10.5, jst);
-    else blob(put, jst);
-    for (const [k, l] of buf) {
-      gctx.fillStyle = PAL[clamp(l, 1, L)];
-      gctx.fillRect((k % CELLS) * px, Math.floor(k / CELLS) * px, px, px);
-    }
-  };
-
-  // The original Jarvis in the lens: a glowing goo blob that breathes and talks, two dark eyes that blink and look.
-  const blob = (put, s) => {
-    const c = CELLS / 2 - 0.5, v = s.voice ?? (s.mode === 'listen' ? s.heard * 0.6 : 0);
-    const rx = 9 + v * 1.4, ry = 8.2 - v * 0.6 + 0.3 * Math.sin(s.t * 2.2), cy = c + 1.5;
-    const ex = Math.round(s.look[0] * 1.6), ey = Math.round(s.look[1] * 1.2), blink = (s.t % 4.2) < 0.12;
-    for (let y = -11; y <= 11; y++) for (let x = -11; x <= 11; x++) {
-      const d = (x * x) / (rx * rx) + (y * y) / (ry * ry);
-      if (d > 1) continue;
-      // Eyes: holes in the light (2 tall, 1 when blinking); the mouth opens with the voice.
-      const eye = (x === -3 + ex || x === 3 + ex) && (blink ? y === -1 + ey : y >= -2 + ey && y <= -1 + ey);
-      const mouth = v > 0.1 && x >= -1 && x <= 1 && y >= 2 && y <= 2 + Math.round(v * 2.5);
-      if (eye || mouth) continue;
-      put(c + x, cy + y, d < 0.35 ? 4 : d < 0.7 ? 3 : 2);
-    }
+    const playing = !!R.voiceOut?.playing?.(), state = st.prompt ? 'ask' : playing ? 'talk' : LENS[st.mode] ?? 'idle';
+    lens.draw(dt, { size: 28, state, theme: 'dark', opts: R.sphere, look: lensLook, level: playing ? R.voiceOut.level() : state === 'listen' ? st.mic : null });
   };
 
   // ---------- the waveform ----------
@@ -713,12 +664,12 @@
     jellyStep(now);
     const r = el.getBoundingClientRect();
     liquidStep(now);
-    let look = [0, 0];
+    let look = null;
     if (st.open && !st.liq && st.px != null) {
       const cx = r.left + r.width / 2, cy = r.top + r.height / 2, dx = st.px - cx, dy = st.py - cy, dist = Math.hypot(dx, dy);
       if (dist < 520) look = [clamp(dx / 260, -1, 1), clamp(dy / 200, -1, 1)];
     }
-    jst.look = look;
+    lensLook = look;
   };
 
   // ---------- pointer ----------
@@ -779,11 +730,6 @@
   R.notch = {
     enabled: false,
     get style() { return drop() ? 'drop' : 'spread'; },
-    // The name on the capsule: the look's own (JARVIS, Sarah, …).
-    set name(v) { $('.nc-mark').textContent = String(v || 'Tandem'); if (st.open) apply(shape); },
-    // The look in the lens: 'jarvis' (also for any look that's gone) or a person ('sarah', 'adrian', 'rita', 'ultren', 'glayos').
-    set look(v) { st.look = String(v || 'jarvis'); jst.swing = null; },
-    setTheme(theme) { if (Object.hasOwn(NOTCH_PALS, theme)) PAL = NOTCH_PALS[theme]; },
     set style(v) {
       const d = v === 'drop';
       if (d === drop()) return;

@@ -47,11 +47,14 @@ export const ELEVENLABS_PRESETS = [
   { id: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', style: 'Authoritative · Crisp', lang: 'multi' },
 ];
 
+// beats/make.mjs records the short "One sec." lines for each of these.
 export const FISH_PRESETS = [
-  { id: 'e13fa398a7f445a68e1f4dbaa79272f1', name: 'JARVIS', style: 'Calm · Butler', lang: 'multi' },
+  { id: 'e13fa398a7f445a685316a3de6089ce7', name: 'JARVIS', style: 'Calm · Butler', lang: 'multi' },
   { id: '933563129e564b19a115bedd57b7406a', name: 'Sarah', style: 'Friendly · Warm', lang: 'multi' },
   { id: 'bf322df2096a46f18c579d0baa36f41d', name: 'Adrian', style: 'Relaxed · Clear', lang: 'multi' },
   { id: '84aadb575ed74e9aa44ba7ab8619d1a1', name: 'Rita X', style: 'Crisp · Organised', lang: 'multi' },
+  { id: '06cfdb3653a4496983d6ad77f98cc184', name: 'Ultren', style: 'Deep · Sardonic', lang: 'multi' },
+  { id: 'ee885900b0874d12b1c3439d1e56cc95', name: 'GlayOS', style: 'Clinical · Deadpan', lang: 'multi' },
 ];
 
 export const OPENAI_RATE = 24000;
@@ -298,7 +301,7 @@ export function playMacPreview(voice, text, speed = 1.0) {
   return true;
 }
 
-export async function buildVoiceCatalog({ config, keys, elevenKey = null, wakeMic = null }) {
+export async function buildVoiceCatalog({ config, voice, keys, elevenKey = null, wakeMic = null }) {
   const elevenVoices = await fetchElevenLabsVoices(elevenKey);
   return {
     providers: [
@@ -311,7 +314,7 @@ export async function buildVoiceCatalog({ config, keys, elevenKey = null, wakeMi
       voiceMode: config.voiceMode || 'classic',
       tts: config.tts || 'gemini',
       liveVoice: config.liveVoice || 'Sulafat',
-      voice: config.activeVoice || config.liveVoice || 'Sulafat',
+      voice,
       customVoiceId: config.customVoiceId || '',
       speechLang: config.speechLang || 'de-DE',
       speechSpeed: Number(config.speechSpeed || 1.0),

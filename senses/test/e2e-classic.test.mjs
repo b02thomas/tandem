@@ -345,6 +345,7 @@ if (!HANDS_OK) console.log('e2e-classic: screen steps skipped (macOS and Windows
 // 3. Opening a tab: a link opens in the browser, a bare address is a link, and typing an address into the browser bar
 // goes straight to it. Unsafe targets never reach the browser.
 if (OPEN_OK) await cp('CP-6 open URL/tab: links and bare addresses open, unsafe targets blocked, typed address goes straight', async () => {
+  ui.length = 0;
   const r = await play([
     ['open', { target: 'https://youtube.com/studio' }],
     ['open', { target: 'example.com/docs' }],
@@ -355,6 +356,7 @@ if (OPEN_OK) await cp('CP-6 open URL/tab: links and bare addresses open, unsafe 
   assert.equal(r[1].result, 'Opened https://example.com/docs.', 'a bare address opens as a link');
   assert.equal(r[2].ok, false); assert.match(r[2].result, /Blocked for safety/);
   assert.equal(r[3].ok, false); assert.match(r[3].result, /Blocked for safety/);
+  assert.deepEqual(ui.filter((m) => m.kind === 'hands' && m.open).map((m) => m.open), ['youtube.com', 'example.com'], 'the sphere shows what is opening, never what was refused');
   if (HANDS_OK) {
     const [t] = await play([['act_in_app', { target: 'browser', steps: [{ do: 'key', key: 'cmd+l' }, { do: 'type', text: 'skool.com' }, { do: 'key', key: 'return' }] }]]);
     assert.ok(t.ok, t.result);

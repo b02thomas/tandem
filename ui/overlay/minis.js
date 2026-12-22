@@ -1,7 +1,7 @@
-// The mini agent: a small version of the Sidekick (the LED-matrix dither blob in its five-colour palette, ordered
-// dither, 3x3 dots on a 4 px grid at 2x, pixel eyes) drawn on a small canvas, in the poses of a background agent's
-// life: hatch, fly, work, wait, done, fail, stop. Also the pixel-art file icons of the "made" shelf and fileKind.
-// API: Jarvis.minis.draw(ctx, { size, dpr, pose, t, time, glyph, vx, vy, squash, reduce, seed }), .icon(kind),
+// The mini agent: a small smooth sphere (../sphere.js) in the agent's own colour, drawn on a small canvas in the poses
+// of a background agent's life: hatch, fly, work, wait, done, fail, stop. Also the pixel-art file icons of the "made"
+// shelf and fileKind.
+// API: Jarvis.minis.draw(ctx, { size, dpr, pose, t, time, vx, vy, squash, reduce, id }), .icon(kind),
 //      .fileKind(name, dir), .KINDS
 (() => {
   const R = window.Jarvis;
@@ -72,137 +72,49 @@
   };
 
   // ---------- the mini agent ----------
-  const PAL = [[4, 16, 18], [14, 92, 96], [40, 196, 184], [120, 255, 226], [230, 255, 250]].map((c) => `rgb(${c.join(',')})`);
-  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const ease = (u) => 1 - Math.pow(1 - clamp(u, 0, 1), 3);
-  // Small glyphs (6x6, '#' lit) for what it's doing: writing, the web, a command, reading.
-  const GLYPHS = {
-    pen: ['....##', '...###', '..###.', '.###..', '##....', '#.....'],
-    lens: ['.###..', '#...#.', '#...#.', '.###..', '....#.', '.....#'],
-    gear: ['#.##.#', '.####.', '##..##', '##..##', '.####.', '#.##.#'],
-    eye: ['......', '.####.', '#.##.#', '#.##.#', '.####.', '......'],
+  const STATES = { hatch: 'think', fly: 'execute', work: 'execute', wait: 'ask', done: 'done', fail: 'alert', stop: 'idle' };
+  // Each agent keeps one colour, never the owner's: that one is Tandem itself.
+  const colour = (id) => {
+    const own = R.sphere?.palette ?? 'amber', others = Object.keys(window.TandemSphere.PALETTES).filter((k) => k !== own);
+    let h = 0;
+    for (const c of String(id ?? '')) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    return id == null ? own : others[h % others.length];
   };
-  const ASK = ['.###.', '#...#', '....#', '..##.', '..#..', '.....', '..#..'];
-  const bits = (ctx, rows, x, y, px, color) => {
-    ctx.fillStyle = color;
-    rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] === '#') ctx.fillRect(Math.round(x + i * px), Math.round(y + j * px), px, px); });
+  // One living sphere per canvas it's shown on, gone with that canvas.
+  const spheres = new WeakMap();
+  const sphereOf = (cv) => {
+    let s = spheres.get(cv);
+    if (!s) spheres.set(cv, s = { sphere: new window.TandemSphere.Sphere(document.createElement('canvas')), time: null });
+    return s;
   };
 
-  // The dithered blob: an ellipse lit from the top left, pushed through bayer4 into the palette, dot by dot.
-  // Coordinates in device pixels; rot turns the ellipse (flying along its path).
-  function blob(ctx, cx, cy, r, sx, sy, rot, cell, alpha = 1) {
-    const dot = cell - 1, cs = Math.cos(-rot), sn = Math.sin(-rot), reach = r * Math.max(sx, sy) + cell;
-    ctx.globalAlpha = alpha;
-    for (let gy = Math.floor((cy - reach) / cell); gy <= Math.ceil((cy + reach) / cell); gy++) {
-      for (let gx = Math.floor((cx - reach) / cell); gx <= Math.ceil((cx + reach) / cell); gx++) {
-        const px = gx * cell + cell / 2 - cx, py = gy * cell + cell / 2 - cy;
-        const ux = (px * cs - py * sn) / (r * sx), uy = (px * sn + py * cs) / (r * sy), d = ux * ux + uy * uy;
-        if (d > 1) continue;
-        const lit = clamp(0.1 + 0.48 * Math.sqrt(1 - d) - 0.22 * ux - 0.3 * uy + (d > 0.78 ? -0.22 : 0), 0, 1);
-        const level = clamp(Math.floor(lit * 3.999 + BAYER[(gy & 3) * 4 + (gx & 3)] - 0.5), 0, 3) + 1;
-        ctx.fillStyle = PAL[level];
-        ctx.fillRect(gx * cell, gy * cell, dot, dot);
-      }
-    }
-    ctx.globalAlpha = 1;
-  }
-  function eyes(ctx, cx, cy, r, sx, sy, cell, open = 1, look = [0, 0]) {
-    const h = open >= 1 ? 2 : 1;
-    for (const s of [-1, 1]) {
-      const ex = Math.round((cx + s * r * 0.34 * sx + look[0] * cell) / cell) * cell, ey = Math.round((cy - r * 0.12 * sy + look[1] * cell) / cell) * cell;
-      // A lit patch round each eye, so it reads through the dither.
-      ctx.fillStyle = PAL[3];
-      for (let j = -1; j <= 2; j++) for (let i = -1; i <= 1; i++) ctx.fillRect(ex + i * cell, ey + j * cell, cell - 1, cell - 1);
-      ctx.fillStyle = PAL[0];
-      if (open > 0) ctx.fillRect(ex, ey + (h === 1 ? cell : 0), cell - 1, h * cell - 1);
-    }
-  }
-  const blinkAt = (T, seed) => ((T + seed * 1.7) % 3.4) < 0.12;
-
-  /** Draws one frame of a mini on a canvas of size x size CSS px. t: seconds in this pose; time: a shared clock. */
-  function draw(ctx, { size = 32, dpr = 1, pose = 'work', t = 0, time = 0, glyph = null, vx = 0, vy = 0, squash = 0, reduce = false, seed = 0 } = {}) {
-    const G = R.glass, S = size * dpr, cell = Math.max(3, Math.round(2 * dpr)), T = reduce ? 0 : time;
+  /** Draws one frame of a mini on a canvas of size x size CSS px. t: seconds in this pose; time: a shared clock; id: whose it is. */
+  function draw(ctx, { size = 32, dpr = 1, pose = 'work', t = 0, time = 0, vx = 0, vy = 0, squash = 0, reduce = false, id = null } = {}) {
+    const G = R.glass, m = sphereOf(ctx.canvas), dt = m.time == null ? 0 : clamp(time - m.time, 0, 0.1), sp = Math.hypot(vx, vy);
+    let scale = 1, alpha = 1;
+    if (pose === 'hatch') { const u = reduce ? 1 : ease(t / 0.6); scale = 0.35 + 0.5 * u; alpha = u; }
+    else if (pose === 'stop') { const u = reduce ? 1 : clamp(t / 0.45, 0, 1); scale = 1 - 0.4 * ease(u); alpha = 1 - u; }
+    else if (pose === 'fly') scale = 1 - Math.abs(squash) * 0.2;
+    else if ((pose === 'done' || pose === 'fail') && !reduce) scale = 0.86 + 0.14 * ease(t / 0.3);
+    m.time = time;
+    m.sphere.draw(dt, {
+      size, state: STATES[pose] ?? 'idle', theme: R.lightTheme ? 'light' : 'dark', look: sp > 1 ? [vx / sp, vy / sp] : null,
+      opts: { ...(R.sphere ?? window.TandemSphere.options()), palette: colour(id), ...(reduce && { reduced: true }) },
+    });
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    let cx = S / 2, cy = S / 2 + 2 * dpr, r = S * 0.34, sx = 1, sy = 1, rot = 0, open = blinkAt(T, seed) ? 0.5 : 1, alpha = 1;
-    const css = () => ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (pose === 'hatch') {
-      const u = reduce ? 1 : clamp(t / 0.6, 0, 1);
-      if (u < 1) {
-        // Three dots gathering into an egg.
-        for (let i = 0; i < 3; i++) {
-          const a = (i * Math.PI * 2) / 3 + t * 6, d = (1 - ease(u)) * S * 0.32;
-          blob(ctx, cx + Math.cos(a) * d, cy + Math.sin(a) * d, S * 0.09 + u * S * 0.08, 1, 1, 0, cell);
-        }
-        return;
-      }
-      const pulse = reduce ? 0 : Math.sin((t - 0.6) * 6) * 0.05;
-      blob(ctx, cx, cy, r * (0.72 + pulse), 0.86, 1.1, 0, cell);
-      return;
-    }
-    if (pose === 'fly') {
-      const sp = Math.hypot(vx, vy), k = clamp(sp / 1600, 0, 0.35);
-      sx = 1 + k - squash * 0.2; sy = 1 - k * 0.6 + squash * 0.25; rot = sp > 1 ? Math.atan2(vy, vx) : 0;
-      if (squash < 0) { sx = 1 - squash * 0.35; sy = 1 + squash * 0.3; rot = 0; }
-      blob(ctx, cx, cy, r, sx, sy, rot, cell);
-      eyes(ctx, cx, cy, r, 1, 1, cell, 1, [clamp(vx / 600, -1, 1), clamp(vy / 600, -1, 1)]);
-      return;
-    }
-    if (pose === 'work') {
-      cy += Math.sin(T * 2.4 + seed) * 1.2 * dpr; sy = 1 + Math.sin(T * 4.8 + seed) * 0.03; sx = 2 - sy;
-      blob(ctx, cx, cy, r, sx, sy, 0, cell); eyes(ctx, cx, cy, r, sx, sy, cell, open, [0.3, 0]);
-      if (glyph && GLYPHS[glyph]) bits(ctx, GLYPHS[glyph], S - 7 * dpr, 0, Math.max(1, Math.round(dpr)), G?.HOT ?? '#e6fffa');
-      return;
-    }
-    if (pose === 'wait') {
-      const p = T % 2, hop = !reduce && p < 0.45 ? Math.sin((p / 0.45) * Math.PI) * 4 * dpr : 0;
-      if (!reduce && p >= 0.45 && p < 0.6) { sy = 0.86; sx = 1.12; }
-      blob(ctx, cx, cy - hop + (1 - sy) * r, r, sx, sy, 0, cell); eyes(ctx, cx, cy - hop, r, sx, sy, cell, 1, [0, -1]);
-      // A pixel "?" in a small bubble, top right.
-      const px = Math.max(1, Math.round(dpr)), bx = S - 8 * dpr, by = 0;
-      ctx.fillStyle = 'rgba(5,18,20,0.95)'; ctx.fillRect(bx - px, by, 7 * px, 9 * px);
-      bits(ctx, ASK, bx, by + px, px, G?.ACC ?? '#78ffe2');
-      return;
-    }
-    if (pose === 'done') {
-      const hop = reduce ? 0 : t < 0.5 ? Math.sin((t / 0.5) * Math.PI) * 5 * dpr : 0;
-      if (!reduce && t >= 0.5 && t < 0.62) { sy = 0.86; sx = 1.12; }
-      blob(ctx, cx, cy - hop, r, sx, sy, 0, cell); eyes(ctx, cx, cy - hop, r, sx, sy, cell, t > 0.3 && t < 0.9 ? 0.5 : 1, [0, -1]);
-      css();
-      // Sparkles, then the pen's tick (agent-cards.js draws the same mark).
-      if (!reduce && t < 1.2) for (let i = 0; i < 4; i++) {
-        const a = -Math.PI / 2 + (i - 1.5) * 0.9, d = 6 + t * 8, f = clamp(1 - Math.abs(t - 0.5) / 0.6, 0, 1);
-        ctx.globalAlpha = f; ctx.fillStyle = i % 2 ? (G?.ACC ?? '#78ffe2') : (G?.HOT ?? '#e6fffa');
-        const x = size / 2 + Math.cos(a) * (size * 0.3 + d) - 1, y = size / 2 - 4 + Math.sin(a) * (size * 0.3 + d) - 1;
-        ctx.fillRect(x, y - 1, 1, 3); ctx.fillRect(x - 1, y, 3, 1);
-      }
-      ctx.globalAlpha = 1;
-      if (G) G.pen(ctx, [[size - 10, 6], [size - 7.5, 8.5], [size - 3, 2.5]], G.HOT, 2, reduce ? 1 : clamp((t - 0.4) / 0.3, 0, 1));
-      return;
-    }
-    if (pose === 'fail') {
-      sx = 1.14; sy = 0.8; cy += 2 * dpr;
-      blob(ctx, cx, cy, r, sx, sy, 0, cell, 0.9); eyes(ctx, cx, cy + cell, r, sx, sy, cell, 0.5, [0, 1]);
-      css();
-      if (G) { G.pen(ctx, [[size - 9, 2.5], [size - 3, 8.5]], G.CORAL, 2, reduce ? 1 : clamp(t / 0.15, 0, 1)); G.pen(ctx, [[size - 3, 2.5], [size - 9, 8.5]], G.CORAL, 2, reduce ? 1 : clamp((t - 0.1) / 0.15, 0, 1)); }
-      return;
-    }
-    if (pose === 'stop') {
-      const u = reduce ? 1 : clamp(t / 0.45, 0, 1);
-      if (u < 0.7) blob(ctx, cx, cy, r * (1 - u / 0.7), 1, 1, 0, cell, 1 - u);
-      // A poof of dots flying out.
-      ctx.globalAlpha = 1 - u;
-      for (let i = 0; i < 10; i++) {
-        const a = (i / 10) * Math.PI * 2 + seed, d = (0.2 + ease(u) * 0.5) * S;
-        ctx.fillStyle = PAL[3 + (i % 2)];
-        ctx.fillRect(Math.round((cx + Math.cos(a) * d) / cell) * cell, Math.round((cy + Math.sin(a) * d) / cell) * cell, cell - 1, cell - 1);
-      }
-      ctx.globalAlpha = 1;
-      return;
-    }
-    blob(ctx, cx, cy, r, 1, 1, 0, cell); eyes(ctx, cx, cy, r, 1, 1, cell, open);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = alpha;
+    const w = size * scale;
+    ctx.drawImage(m.sphere.canvas, (size - w) / 2, (size - w) / 2, w, w);
+    ctx.globalAlpha = 1;
+    if (!G) return;
+    // The same marks as on the desktop (agent-cards.js): a tick or a cross in the top right corner.
+    if (pose === 'done') G.pen(ctx, [[size - 10, 6], [size - 7.5, 8.5], [size - 3, 2.5]], G.HOT, 2, reduce ? 1 : clamp((t - 0.2) / 0.3, 0, 1));
+    if (pose === 'fail') { G.pen(ctx, [[size - 9, 2.5], [size - 3, 8.5]], G.CORAL, 2, reduce ? 1 : clamp(t / 0.15, 0, 1)); G.pen(ctx, [[size - 3, 2.5], [size - 9, 8.5]], G.CORAL, 2, reduce ? 1 : clamp((t - 0.1) / 0.15, 0, 1)); }
   }
 
-  R.minis = { draw, icon, fileKind, KINDS, GLYPHS: Object.keys(GLYPHS) };
+  R.minis = { draw, icon, fileKind, KINDS };
 })();

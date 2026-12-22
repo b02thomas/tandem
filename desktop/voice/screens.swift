@@ -3,7 +3,7 @@ import AppKit
 // Which displays a panel was built for, and whether it has to be built again. A borderless panel made while one set of
 // displays was attached has been seen to stop being drawn once the set changes (a monitor plugged in, the laptop lid
 // closed): it still fades to alpha 1 beside the cursor, but the window server reports it off screen, while a panel made
-// after the change draws normally. The listening pill (wave.swift) and the drawing layer (ink.swift) both ask
+// after the change draws normally. The listening sphere (wave.swift) and the drawing layer (ink.swift) both ask
 // screensChanged.
 
 /// One display: its frame in global points and its CGDirectDisplayID (0 if the screen doesn't report one).

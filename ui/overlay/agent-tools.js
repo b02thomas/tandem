@@ -1,5 +1,4 @@
-// Tool-call performances for the sidekick: how long each tool plays, its sounds, and its face (mouth, brows and where
-// it looks). What it's doing shows on the task tag under it (agent.js), so nothing else is drawn. The agent layer runs
+// Tool-call performances for the sidekick: how long each tool plays, its sounds, and where it looks. What it's doing shows on the task tag under it (agent.js), so nothing else is drawn. The agent layer runs
 // them via agent.tool().
 (() => {
   const R = window.Jarvis;
@@ -11,7 +10,6 @@
   T.look = {
     variants: ['screen', 'window'], label: 'looking at your screen',
     update(st) { if (st.age > 0.5 && !st.status) st.finish(true); },
-    pose: () => null, // its usual face and pose: nothing to act out
   };
 
   // ===== SCREENSHOT =====  variants: screen | region | window
@@ -31,10 +29,9 @@
       if (t >= SHOT.aim + SHOT.scan && !d.snapped) { d.snapped = st.age; c.S('shutter'); c.sq.kick(8); }
       if (d.snapped && st.age - d.snapped > SHOT.after) { c.S('gulp'); st.finish(true); }
     },
-    pose(st, c) {
-      const d = st.d, r = st.target, waiting = d.aimAt === Infinity;
+    aim(st, c) {
+      const r = st.target;
       if (r) c.look((r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
-      return { mouth: d.snapped ? 'grin' : waiting ? 'o' : 'flat', brow: !waiting && !d.snapped ? 'determined' : waiting ? 'raised' : null };
     },
   };
 
@@ -57,15 +54,14 @@
       }
       d.u = (((st.age % per) / per) * 6) % 1;
     },
-    pose(st, c) {
+    aim(st, c) {
       const d = st.d;
       if (st.variant === 'search') {
         // Its eyes sweep about, as if scanning for the match.
         c.look(c.bx + (0.1 + Math.sin(st.age * 2.6) * 0.55) * c.R * 2, c.by + (0.45 + Math.cos(st.age * 1.9) * 0.18 - (d.hit ? 0.25 : 0)) * c.R);
-        return { mouth: d.hit ? 'o' : 'flat', brow: d.hit ? 'raised' : 'determined' };
+        return;
       }
       c.look(c.bx + lerp(-0.4, 0.4, d.u ?? 0) * c.R, c.by + c.R);
-      return { mouth: 'flat', brow: null };
     },
   };
 
@@ -86,11 +82,8 @@
       if (st.age > t0 && d.wline < d.lines && Math.random() < dt * 9) c.S('scribble');
       if (d.wline >= d.lines + 1) st.finish(true);
     },
-    pose(st, c) {
-      const d = st.d;
+    aim(st, c) {
       c.look(c.bx, c.by + c.R);
-      if (st.variant === 'delete' || st.variant === 'crumble') return { mouth: d.crumble ? 'frown' : 'o', brow: d.crumble ? 'raised' : null };
-      return { mouth: st.variant === 'create' && st.age < 0.7 ? 'o' : 'flat', brow: 'determined' };
     },
   };
 
@@ -111,10 +104,8 @@
         else st.finish(true);
       }
     },
-    pose(st, c) {
-      const fail = st.status === 'fail';
+    aim(st, c) {
       c.look(c.bx, c.by + c.R * 1.4); // down at its tag
-      return { mouth: fail ? 'frown' : st.status === 'ok' ? 'grin' : 'flat', brow: fail ? 'angry' : 'determined' };
     },
   };
 
@@ -126,9 +117,8 @@
       if (st.variant === 'search' && Math.random() < dt * 3) c.S('tick');
       if (st.age > (st.variant === 'fetch' ? 2.9 : 2.4)) st.finish(true);
     },
-    pose(st, c) {
+    aim(st, c) {
       c.look(c.bx + c.R * 0.8, c.by - c.R * 1.4);
-      return { mouth: 'o', brow: 'raised' };
     },
   };
 })();

@@ -83,8 +83,6 @@
   // and key repeat all just work. Type to ask (m.bar) shows its own field beside the cursor instead (ask-bar.js).
   const field = document.createElement('input');
   Object.assign(field.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' });
-  // Its name is Tandem for the LED globe, or a custom character's name when selected.
-  const NAMES = { jarvis: 'Tandem', glayos: 'GlayOS', ultren: 'Ultren', sarah: 'Sarah', adrian: 'Adrian', rita: 'Rita X' };
   field.setAttribute('aria-label', 'Message for Tandem');
   field.autocomplete = 'off'; field.spellcheck = false;
   document.addEventListener('DOMContentLoaded', () => document.body.appendChild(field));
@@ -118,6 +116,14 @@
       send({ type: 'menu', id: 'stop', via: 'esc' });
     };
     Jarvis.companion.hooks.onOpenSettings = (pane) => { invoke('open_settings', { pane }).catch(() => {}); };
+    Jarvis.companion.hooks.turnRunning = () => responding || liveOn;
+    // The work is done: back to the sphere beside the cursor, while there's a call or something to read or answer.
+    Jarvis.companion.hooks.onHide = (from) => {
+      const a = getAgent();
+      if (a && !workspaceFocused && !notchOn() && (liveOn || a.speaking)) a.show?.({ from });
+      // Its listening bubble went when the work began: the call is listening again, so it's back too.
+      if (a && liveState === 'listening' && !a.speaking) { listen = null; liveFresh = true; onLive({ state: liveState }); }
+    };
   }
   const finishAsk = (text) => {
     if (!ask) return;
@@ -147,6 +153,7 @@
       focusField();
       return;
     }
+    Jarvis.companion?.yieldTo?.();
     endTalk();
     field.value = '';
     field.type = m.mask ? 'password' : 'text';
@@ -387,6 +394,7 @@
         jobs.push({ id: e.id, anim: e.anim }); playTools();
         break;
       case 'tool_end':
+        if (e.isError) Jarvis.companion?.stepFailed?.();
         settle(e.id, e.isError);
         break;
       // A drawing's next segment (beats with their places already on screen), or clearing what's drawn.
@@ -426,12 +434,13 @@
         break;
       case 'done':
         responding = false;
+        Jarvis.companion?.turnOver?.();
         a.working?.(false);
         if (agentish) { agentish = false; Jarvis.agentHome?.hatchOff(); }
         if (research) panel()?.end(fromWeb ? 'From the web' : 'Answer');
         research = waveTurn = false;
         endTalk();
-        if (liveOn) {
+        if (liveOn && !notchOn()) {
           a.setAuto?.(false);
           if (!a.visible) a.show?.();
         }
@@ -442,6 +451,8 @@
       case 'error':
         dropAutoListen();
         responding = false;
+        Jarvis.companion?.stepFailed?.();
+        Jarvis.companion?.turnOver?.();
         a.working?.(false);
         if (agentish) { agentish = false; Jarvis.agentHome?.hatchOff(); }
         if (research) panel()?.fail(e.message);
@@ -515,17 +526,20 @@
   // open (in Classic, starting to talk closes it as a no). Her words come through the agent stream, as in Classic.
   // The bubble opens when the call does and again when they speak; between turns her reply stays up.
   // liveOn: a call is open or being made (Esc hangs it up, so Esc is held meanwhile).
-  let liveHint = 'Live · Listening…', liveFresh = false, liveOn = false, workspaceFocused = false; // fresh: the bubble still says Connecting
+  let liveHint = 'Live · Listening…', liveFresh = false, liveOn = false, liveState = null, workspaceFocused = false; // fresh: the bubble still says Connecting
   function onLive(m) {
     const a = getAgent();
     if (!a) return;
-    if (m.state) liveOn = m.state !== 'closed';
+    if (m.state) { liveOn = m.state !== 'closed'; liveState = m.state; }
+    if ((m.state === 'listening' && !handsBusy) || m.state === 'closed' || m.state === 'error') Jarvis.companion?.turnOver?.();
     if (workspaceFocused && m.state !== 'closed' && m.state !== 'error') {
       // In-app voice mode: the bottom Ask-Bar sphere handles animations, so keep the floating desktop orb tucked away.
       if (a.visible) a.hide();
       return;
     }
-    if (liveOn) {
+    // In the notch the capsule carries the call's sphere: never a second one on the desktop.
+    if (liveOn && notchOn()) { if (a.visible) a.hide(); }
+    else if (liveOn) {
       a.setAuto?.(false);
       if (!a.visible) a.show?.();
     }
@@ -595,17 +609,11 @@
       workspaceFocused = !!m.focused;
       const a = getAgent();
       if (workspaceFocused && a?.visible && !Jarvis.guide?.active) a.hide();
-      else if (!workspaceFocused && liveOn && a && !a.visible) { a.setAuto?.(false); a.show?.(); }
+      else if (!workspaceFocused && liveOn && !notchOn() && a && !a.visible) { a.setAuto?.(false); a.show?.(); }
       return;
     }
     if (m.kind === 'sound') { if (Jarvis.sfx) Jarvis.sfx.enabled = m.on; return; }
     if (m.kind === 'size') { for (const t of Jarvis.tiles ?? []) t.creature.setForm?.(m.size); return; }
-    if (m.kind === 'look') {
-      for (const t of Jarvis.tiles ?? []) t.creature.setLook?.(m.look);
-      field.setAttribute('aria-label', `Message for ${NAMES[m.look] ?? NAMES.jarvis}`);
-      if (Jarvis.notch) { Jarvis.notch.name = NAMES[m.look] ?? NAMES.jarvis; Jarvis.notch.look = m.look; }
-      return;
-    }
     if (m.kind === 'onboarding') {
       onboardingOpen = !!m.open;
       const a = getAgent();
@@ -714,8 +722,9 @@
       const orbSize = s.orbSize || ob.size || 'Default';
       const uiTheme = s.theme === 'light' ? 'light' : 'dark';
       Jarvis.setSphere?.({ ...s, orbTheme });
+      const { PALETTES, options } = window.TandemSphere;
+      send({ type: 'sphere_look', stops: PALETTES[options({ orbTheme }).palette][uiTheme], light: uiTheme === 'light' }); // for the one drawn natively while the talk key is held
       Jarvis.companion?.setPrefs?.({ ...s, orbTheme });
-      Jarvis.setOrbTheme?.(orbTheme);
       Jarvis.setOrbSize?.(orbSize);
       Jarvis.glass?.setTheme?.(uiTheme);
       if (typeof document !== 'undefined' && document.documentElement?.dataset) {

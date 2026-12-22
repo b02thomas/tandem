@@ -1,5 +1,5 @@
 // Agent layer for the sidekick. Speech, question and listening bubbles, the thinking tag and the task tag are drawn in
-// the card look (glass.js) over the LED body; talking, thinking and tools drive the pose, face and voice blips.
+// the card look (glass.js) over the sphere (body.js); talking, thinking and tools set its state and the voice blips.
 // API: agent.say(text) / agent.think(text) return handles with append(), end() and a `closed` promise.
 (() => {
   const R = window.Jarvis;
@@ -147,12 +147,10 @@
   const deferred = () => { let res; const p = new Promise((r) => (res = r)); p.resolve = res; return p; };
 
   R.agentPlugin = (k) => {
-    const { m, face, PAL, L, th, put, setPx } = k;
-    const DARK = PAL[0], EDGE = PAL[Math.max(1, L - 2)], RIM = PAL[L - 1], HOT = PAL[L];
-    const css = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+    const { m, face } = k;
     const tcan = document.createElement('canvas');
     const tctx = tcan.getContext('2d');
-    let b = null, dying = [], now = 0, W = 800, H = 600, mouthT = 0, mouthMode = null, gestT = 0;
+    let b = null, dying = [], now = 0, W = 800, H = 600;
     let tool = null, lastPose = null, lookAt = null, actUntil = 0, typedAt = -9;
     // Context handed to tool performances (agent-tools.js): timing, sounds and the face; the task tag shows the rest.
     const C = {
@@ -164,10 +162,8 @@
     };
 
     // Presence: in auto mode the sidekick hides when idle and comes back for anything it has to do.
-    const ORDER = ['materialize', 'crt', 'drop'];
-    const forcedVariant = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('enter') : null;
     // ptr: the real cursor whenever it's on this screen (even when it hasn't moved for a while), else null.
-    const presence = { auto: false, idle: 1.5, summonIdle: 4.5, lastActive: 0, summoned: false, working: false, cursor: null, ptr: null, n: 0 };
+    const presence = { auto: false, idle: 1.5, summonIdle: 4.5, lastActive: 0, summoned: false, working: false, cursor: null, ptr: null };
     let SAFE = R.safe;
     // The visible screen: overlay minus menu bar / Dock / taskbar.
     const bounds = () => ({ l: SAFE.left, t: SAFE.top, r: W - SAFE.right, b: H - SAFE.bottom });
@@ -361,9 +357,6 @@
       setStation(x, y, p.slice()); m.goTo(x, y);
       station.moving = true; station.rush = true; station.flee = 0; station.quietUntil = now + 4;
     };
-    const nextVariant = () => (ORDER.includes(forcedVariant) ? forcedVariant : ORDER[presence.n++ % ORDER.length]);
-    // Popping up at the cursor: in place (materialize or crt), never dropping in from the top of the screen.
-    const entrance = () => { let v = nextVariant(); if (v === 'drop' && station.byCursor && !forcedVariant) v = nextVariant(); return v; };
     const visible = () => k.presence === 'shown' || k.presence === 'in';
     // Bubbles and tools wait until the body has (nearly) arrived.
     const stage = () => k.presence === 'shown' || (k.presence === 'in' && k.presU > 0.72);
@@ -388,7 +381,7 @@
       if (visible()) return;
       fol.keep = false; // a new appearance picks its side afresh
       const [x, y] = spot();
-      k.appear(entrance(), x, y);
+      k.appear(null, x, y);
     };
     const MAX_COLS = 38, MAX_LINES = 7, THINK_COLS = 28, THINK_LINES = 1, METER = 7;
     // Bubble text: Martian Mono (0.7 em per letter), sized to the bubble's line grid.
@@ -507,8 +500,6 @@
             if ('.!?'.includes(ch)) bb.wait = 0.2; else if (ch === ',') bb.wait = 0.08; else if (ch === '\n') bb.wait = 0.25;
             if (ch === '!') { k.sq.kick(3); bb.pop.v += 2.5; }
             if (/[aeiouy]/i.test(ch)) k.S('blip', 0.85 + (ch.charCodeAt(0) % 7) * 0.06);
-            mouthMode = /[aeiouAEIOU]/.test(ch) ? (/[oO]/.test(ch) ? 'talk2' : 'talk1') : /\s/.test(ch) ? null : 'flat';
-            mouthT = 0.09;
           } else if (i % 9 === 0) k.S('tick');
           if (bb.wait) break;
         }
@@ -723,7 +714,7 @@
       };
       let curFont = '';
       tctx.textBaseline = 'middle'; tctx.textAlign = 'left';
-      const ink = dim ? (G?.DIM || css(PAL[L - 2], 0.9)) : getTextInk(), accent = dim ? ink : getTextAccent();
+      const ink = dim ? G.DIM : getTextInk(), accent = dim ? ink : getTextAccent();
       for (let li = first; li <= last; li++) {
         const line = lines[li], cy = (li - s0 + 0.5) * lh;
         // Lines scrolling past the top or bottom fade out instead of being cut in half.
@@ -772,7 +763,7 @@
         if (bb.text) ({ li, col } = caretAt(bb.lines, bb.input.caret ?? bb.text.length));
         if (col >= bb.cols) col = bb.cols - 1;
         const cy = (li - s0) * lh;
-        if (cy > -1 && cy < ih) { tctx.fillStyle = css(HOT); tctx.fillRect(col * cw + 0.5, cy + lh * 0.15, Math.max(1.5, t * 0.8), lh * 0.7); }
+        if (cy > -1 && cy < ih) { tctx.fillStyle = getTextInk(); tctx.fillRect(col * cw + 0.5, cy + lh * 0.15, Math.max(1.5, t * 0.8), lh * 0.7); }
       }
       // Clip to the frame as it is this instant: it may still be growing, or shrinking away on close.
       const cx1 = fr.x + fr.w - padX(bb) + 2, cy1 = fr.y + fr.h - padY(bb) - (bb.input?.listen ? (METER + 1) * P : 0) - footH(bb) + 2;
@@ -880,19 +871,23 @@
       hush: () => { if (b) close(b); },
       // Act out an emote (wave, hype, upset, remind, motivate). Skipped while a tool is on stage.
       act: (name) => { if (tool) return false; ensureShown(); actUntil = now + (k.presence === 'in' ? 4.2 : 3.3); k.startAct(name); return true; },
-      show: ({ summoned = false, variant } = {}) => {
+      // Something is up beside it that needs the body: words, a question, listening.
+      get speaking() { return !!(b && !b.closing); },
+      // from: where it was a moment ago as the working sphere (companion.js); it comes from there.
+      show: ({ summoned = false, from = null } = {}) => {
         if (R.companion?.active) return false;
         presence.lastActive = now; presence.summoned = summoned;
         if (visible()) { if (summoned) comeToCursor(); return false; }
-        const [x, y] = spot();
-        return k.appear(variant ?? entrance(), x, y);
+        const [x, y] = spot(), done = k.appear(null, ...(from ?? [x, y]));
+        if (from) m.goTo(x, y);
+        return done;
       },
-      hide: ({ instant = false, variant } = {}) => {
+      hide: ({ instant = false } = {}) => {
         if (pen.held) penRelease();
         if (b) close(b);
         if (tool) tool.finish(true);
         presence.summoned = false;
-        return k.vanish(instant ? null : variant ?? nextVariant(), instant);
+        return k.vanish(instant);
       },
       toggle: () => (visible() ? api.hide() : api.show({ summoned: true })),
       // First-run hello: drop in from the menu bar right under the tray icon (x in overlay px) and point up at it.
@@ -903,7 +898,7 @@
         const S = bounds(), r = k.R, HAND_DX = 0.35;
         const px = clamp(x - HAND_DX * r, S.l + r * 1.7, S.r - r * 1.7), py = S.t + r * 2.1;
         const reach = clamp((x - px) / r, -1.2, 1.2);
-        if (visible()) k.vanish(null, true);
+        if (visible()) k.vanish(true);
         setStation(px, py);
         presence.summoned = true; presence.lastActive = now;
         k.appear('drop', px, py);
@@ -1086,8 +1081,6 @@
       busy: () => !!(b || tool || pen.held),
       // Held as the pen: clicks go through it to the app underneath (it may be parked right on the thing to click).
       ghost: () => pen.held,
-      // A bubble is up: emotes keep their gestures but drop icons and particles, so the text stays readable.
-      calm: () => !!(b && !b.closing),
       hit: (x, y) => hitBubble(b, x, y),
       press: (x, y) => {
         if (!b) return;
@@ -1107,74 +1100,24 @@
         b.scrollTarget = (b.scrollTarget ?? 0) + dy / 40;
         if (b.scrollTarget >= b.lines.length - b.rows) b.follow = b.ended ? false : true;
       },
-      pose: (dt) => {
+      // What the sphere shows (body.js): its state, the mic's level, and a small shift with the voice.
+      pose: () => {
         lookAt = null;
         if (now < actUntil && !tool) { lastPose = null; return null; }
-        const tp0 = tool ? tool.def.pose(tool, C) : null, tp = tp0 && { ...tp0, arms: 0, tl: undefined, tr: undefined };
-        const bp = bubblePose(dt);
-        let p = tp ?? bp;
-        if (tp && bp && b?.kind === 'speech' && mouthT > 0) p = { ...tp, mouth: bp.mouth };
-        if (tool && tool.status && tool.out > 0.35) p = p && { ...p, arms: tool.out > 0.6 ? 0 : p.arms };
-        lastPose = p;
-        return p;
+        tool?.def.aim?.(tool, C);
+        return (lastPose = showing());
       },
     };
-    // The voice's feeling (voice-out.js feel()) on the face while it talks: the eyes (the kit's face moods), the brows
-    // and the mouth between words. Every look draws these its own way (JARVIS, with no face, by its heart and a tremor).
-    const FEEL = {
-      joy: { face: 'happy', rest: 'grin' },
-      laugh: { face: 'happy', brow: 'raised', rest: 'grin' },
-      warm: { rest: 'closed' },
-      sad: { brow: 'sad', rest: 'frown' },
-      cry: { brow: 'sad', rest: 'frown' },
-      angry: { brow: 'angry', rest: 'frown' },
-      shout: { face: 'surprised', brow: 'angry' },
-      surprised: { face: 'surprised', brow: 'raised', rest: 'o' },
-      scared: { face: 'surprised', brow: 'sad', rest: 'flat' },
-      curious: { brow: 'raised', rest: 'flat' },
-      smug: { brow: 'determined', rest: 'closed' },
-      flat: { rest: 'flat' },
-      determined: { brow: 'determined', rest: 'flat' },
-      tired: { brow: 'sad', rest: 'o' },
-    };
-    function bubblePose(dt) {
-      {
-        const t = now;
-        if (!b) return null;
-        if (b.input?.listen) {
-          const lv = b.input.level, wig = Math.sin(t * 7) * 0.04 * lv;
-          return {
-            arms: 1, tr: [0.98 + wig, -0.42 - lv * 0.08], tl: [-0.62, 0.88 + Math.sin(t * 2) * 0.03],
-            ox: k.R * 0.05, oy: -lv * k.R * 0.06, mouth: b.input.processing ? 'o' : 'flat', brow: 'raised', mode: 'listen', heard: lv,
-          };
-        }
-        if (b.input) {
-          const typing = now - typedAt < 0.35, bob = Math.sin(t * 2.2) * 0.03;
-          return { arms: 0.8, tl: [-0.42, 0.95 + bob], tr: [0.42, 0.95 - bob], oy: typing ? -k.R * 0.025 : 0, mouth: typing ? 'o' : 'flat', brow: b.text ? null : 'raised' };
-        }
-        if (b.kind === 'thought') {
-          return {
-            arms: 1, tl: [-0.08, 0.5 + Math.sin(t * 2) * 0.03], tr: [0.98, 0.34], ox: Math.sin(t * 1.3) * k.R * 0.04,
-            mouth: Math.sin(t * 0.9) > 0.6 ? 'o' : 'flat', brow: 'raised', mode: 'think',
-          };
-        }
-        const talking = b.shown < b.text.length || !!R.voiceOut?.playing();
-        gestT += dt * (talking ? 1 : 0.3);
-        const g = Math.sin(gestT * 3.1), g2 = Math.sin(gestT * 1.7 + 1);
-        const said = talking ? R.voiceOut?.feel?.() ?? null : null, feel = FEEL[said];
-        if (feel?.face) face.set(feel.face, 0.25);
-        const brow = feel?.brow ?? (b.mood === 'annoyed' ? 'angry' : b.mood === 'concerned' ? 'raised' : b.mood === 'determined' ? 'determined' : null);
-        if (b.point) {
-          const bob = Math.sin(t * 5) * 0.06;
-          return { arms: 1, tr: [b.point[0], b.point[1] + bob], tl: [-0.9, 0.45], mouth: mouthT > 0 ? mouthMode : feel?.rest ?? 'grin', brow: feel?.brow ?? 'raised', rest: feel?.rest, feel: said, mode: talking ? 'talk' : null };
-        }
-        return {
-          arms: talking ? 1 : 0.4,
-          tr: [0.95 + g * 0.08, 0.05 - Math.max(0, g) * 0.35], tl: [-0.98 - g2 * 0.06, 0.25 - Math.max(0, g2) * 0.18],
-          // No hop while it talks: the body (and the bubble and cards placed from it) stays level to be read.
-          mouth: mouthT > 0 ? mouthMode : feel?.rest ?? (b.mood === 'annoyed' ? 'frown' : null), brow, rest: feel?.rest, feel: said, mode: talking ? 'talk' : null,
-        };
-      }
+    const TROUBLE = new Set(['alert', 'annoyed', 'concerned']);
+    function showing() {
+      if (b?.input?.listen) return b.input.processing ? { mode: 'think' } : { mode: 'listen', heard: b.input.level, oy: -b.input.level * k.R * 0.06 };
+      if (b?.input) return { mode: 'ask' };
+      if (b?.kind === 'speech' && (b.shown < b.text.length || R.voiceOut?.playing())) return { mode: TROUBLE.has(b.mood) ? 'alert' : 'talk' };
+      if (tool) return { mode: tool.status === 'fail' ? 'alert' : tool.status ? 'done' : 'execute' };
+      if (b?.kind === 'thought') return { mode: 'think' };
+      if (b && TROUBLE.has(b.mood)) return { mode: 'alert' };
+      if (R.voiceOut?.playing()) return { mode: 'talk' };
+      return presence.working ? { mode: 'execute' } : null;
     }
     const self = {
       ...plugin,
@@ -1207,14 +1150,13 @@
           const busyNow = b || dying.length || tool || pen.held || now < actUntil || m.dragging || m.flung || hover || k.presence === 'in' || R.panel?.working || presence.working || R.voiceOut?.playing();
           if (busyNow) presence.lastActive = now;
           const idleFor = presence.summoned ? presence.summonIdle : presence.idle;
-          if (k.presence === 'shown' && now - presence.lastActive > idleFor) { presence.summoned = false; k.vanish(nextVariant()); }
+          if (k.presence === 'shown' && now - presence.lastActive > idleFor) { presence.summoned = false; k.vanish(); }
         }
         if (!onStage) {
           // Bubbles closed by hide() still need to finish dissolving (unseen) so their promises settle.
           for (let i = dying.length - 1; i >= 0; i--) { dying[i].closing += dt; if (dying[i].closing > 0.35) { dying[i].closed.resolve(); dying.splice(i, 1); } }
           return;
         }
-        mouthT -= dt;
         if (k.presence === 'shown') {
           if (station.x == null) setStation(m.x, m.y);
           const held = m.dragging || m.flung;
@@ -1296,8 +1238,7 @@
           if (dying[i].closing > 0.35) { dying[i].closed.resolve(); dying.splice(i, 1); }
         }
       },
-      gridOver: () => {},
-      // The area drawn off the grid (bubbles, their tails, the task tag), so the patch on screen covers it.
+      // The area drawn beside the body (bubbles, their tails, the task tag), so the patch on screen covers it.
       extent: () => {
         if (!stage()) return null;
         let e = null;
@@ -1306,16 +1247,7 @@
         if (tool) { const g = tagBox(tool); add(g.x, g.y - 10, g.x + g.w, g.y + g.h); }
         return e;
       },
-      // The body is drawn snapped to its grid cell while it follows (10-dither.js): bubbles riding with it move too.
-      shift: (dx, dy) => {
-        for (const bb of [b, ...dying]) {
-          if (!bb) continue;
-          bb.x.x += dx; bb.y.x += dy; bb.tail.x.x += dx; bb.tail.y.x += dy;
-          if (bb.mx != null) { bb.mx += dx; bb.my += dy; }
-          if (bb.ax != null) { bb.ax += dx; bb.ay += dy; }
-        }
-      },
-      // Nothing drawn outside the LED grid this frame, so the grid alone decides whether the picture changed.
+      // Nothing drawn beside the body this frame, so the body alone decides whether the picture changed.
       quiet: () => !b && !dying.length && !tool,
       over: (ctx, env) => {
         if (!stage()) return;

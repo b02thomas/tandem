@@ -1,7 +1,7 @@
-// Records the beats (speaker.mjs BEATS) in every look's voice and both paid Fish models, into beats/*.pcm + index.json,
+// Records the beats (speaker.mjs BEATS) in every Fish voice the app offers and both paid Fish models, into beats/*.pcm + index.json,
 // so the app ships them and never makes them at run time. 24 kHz from Fish itself (about half the size of 44.1, still
 // full speech bandwidth); the overlay plays each chunk at its own rate. Needs the Fish Audio key in the Keychain (from the app).
-//   node beats/make.mjs [--only <voiceId>]          re-run after changing BEATS or a look's voice
+//   node beats/make.mjs [--only <voiceId>]          re-run after changing BEATS or FISH_PRESETS
 import { appEnv } from '../env.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,12 +9,12 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_VOICE, FishVoice } from '../fish.mjs';
 import { BEATS } from '../speaker.mjs';
 import { createSecrets } from '../secrets.mjs';
+import { FISH_PRESETS } from '../voice-providers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HANDS = appEnv('HANDS') || '/Applications/Tandem.app/Contents/MacOS/tandem-hands';
 const MODELS = ['drama-3', 's2.1-pro'], RATE = 24000;
-// Every look's voice, from the LOOKS table in sidekick.mjs (the default one is DEFAULT_VOICE).
-const LOOK_VOICES = [DEFAULT_VOICE, ...new Set([...fs.readFileSync(path.join(HERE, '..', 'sidekick.mjs'), 'utf8').matchAll(/\['\w+', '[^']+', '([0-9a-f]{32})'\]/g)].map((m) => m[1]))];
+const VOICES = [DEFAULT_VOICE, ...FISH_PRESETS.map((v) => v.id)];
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : null;
 const key = await createSecrets({ hands: HANDS }).get('fish-audio');
 if (!key) { console.error('No Fish Audio key in the Keychain: add one in Tandem first.'); process.exit(1); }
@@ -35,7 +35,7 @@ const record = (voice, model, phrase) => new Promise((resolve, reject) => {
 
 const indexFile = path.join(HERE, 'index.json');
 const index = fs.existsSync(indexFile) ? JSON.parse(fs.readFileSync(indexFile, 'utf8')) : { rate: RATE, sets: {} };
-for (const voice of LOOK_VOICES) {
+for (const voice of VOICES) {
   if (only && voice !== only) continue;
   for (const model of MODELS) {
     const parts = [], set = {};

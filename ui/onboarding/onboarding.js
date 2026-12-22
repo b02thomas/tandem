@@ -38,32 +38,13 @@ function showError(message) {
 function clearError() { const alert = $('#onboarding-error'); if (alert) { alert.textContent = ''; alert.hidden = true; } }
 let mode = 'idle', speakUntil = 0;
 
-/* ---------- LED globe (gallery #29 B) ---------- */
-const SPH = (() => { const n = 520, out = [], g = Math.PI * (3 - Math.sqrt(5)); for (let i = 0; i < n; i++) { const y = 1 - (i / (n - 1)) * 2, r = Math.sqrt(1 - y * y), a = g * i; out.push([Math.cos(a) * r, y, Math.sin(a) * r]); } return out; })();
-const cl = (v, a, b) => Math.max(a, Math.min(b, v));
+/* ---------- the sphere (../sphere.js) ---------- */
 (() => {
-  const cv = $('#globe'), ctx = cv.getContext('2d'), N = 48, grid = new Uint8Array(N * N); let spin = 0, t = 0, last = performance.now();
-  const put = (x, y, l) => { const i = Math.floor(x), j = Math.floor(y); if (i < 0 || j < 0 || i >= N || j >= N) return; const k = j * N + i; if (l > grid[k]) grid[k] = l; };
-  const level = (m) => m === 'talk' ? cl(0.45 + 0.35 * Math.abs(Math.sin(t * 11.3)) * Math.abs(Math.sin(t * 2.9 + 1)) + 0.2 * Math.sin(t * 23), 0, 1) : m === 'listen' ? cl(0.35 + 0.3 * Math.abs(Math.sin(t * 4.1)), 0, 1) : m === 'think' ? 0.25 : 0.12 + 0.05 * Math.sin(t * 1.4);
+  const orb = new TandemSphere.Sphere($('#globe')); let last = performance.now();
   const frame = (now) => {
-    const dt = RM() ? 0 : Math.min(.05, (now - last) / 1000); last = now; t += dt;
-    const m = performance.now() < speakUntil ? 'talk' : mode, v = level(m), PAL = [null, ...COL[S.color].map((x) => x.split(',').map(Number))];
-    const D = Math.min(2, devicePixelRatio || 1), px = Math.round(168 * D); if (cv.width !== px) cv.width = cv.height = px; /* drawn at 168, scaled by CSS for Small / Cursor */
-    grid.fill(0); const cx = N / 2, cy = N / 2, rad = N * 0.36, L = 4; spin += (m === 'think' ? 1.6 : 0.32) * dt;
-    const cyw = Math.cos(spin), syw = Math.sin(spin), cp = Math.cos(-0.42), sp = Math.sin(-0.42), breath = 1 + 0.015 * Math.sin(t * 1.4), wavy = m === 'talk' || m === 'listen' ? v : 0.12;
-    for (const p of SPH) {
-      const band = Math.sin(p[1] * 7 - t * (m === 'talk' ? 9 : 3)) * 0.5 + Math.sin(Math.atan2(p[2], p[0]) * 5 + t * 4) * 0.5, r = rad * breath * (1 + wavy * 0.16 * band);
-      let X = p[0] * cyw + p[2] * syw, Z = -p[0] * syw + p[2] * cyw; const Y = p[1] * cp - Z * sp; Z = p[1] * sp + Z * cp;
-      const x = cx + X * r, y = cy + Y * r;
-      if (Z < -0.15) { put(x, y, 1); continue; }
-      const lam = cl(-X * 0.45 - Y * 0.6 + Z * 0.66, 0, 1);
-      put(x, y, cl(Math.round(1 + lam * 1.6 + Math.max(0, band) * wavy * 1.4 + (Z > 0.7 ? 0.4 : 0)), 1, L - 1));
-    }
-    const hr = Math.max(1, Math.round(rad * (0.17 + v * 0.07)));
-    for (let y = -hr - 1; y <= hr + 1; y++) for (let x = -hr - 1; x <= hr + 1; x++) { const d = Math.hypot(x / (hr + 0.5), y / (hr + 0.5)); if (d > 1.35) continue; put(cx + x, cy + y, d < 0.55 ? L : d < 1 ? L - 1 : 2); }
-    if (m === 'think') for (let i = 0; i < 10; i++) { const a = t * 3.2 - i * 0.07; put(cx + Math.cos(a) * (rad + 2), cy + Math.sin(a) * (rad + 2) * 0.96, i < 3 ? L : i < 6 ? L - 1 : 2); }
-    const C = px / N; ctx.clearRect(0, 0, px, px);
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const l = grid[j * N + i]; if (!l) continue; const c = PAL[l]; ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(i * C + C * .1, j * C + C * .1, C * .8, C * .8); }
+    const dt = Math.min(.05, (now - last) / 1000); last = now;
+    const opts = TandemSphere.options({ orbTheme: S.color, ...(RM() && { orbMotion: 'reduced' }) });
+    orb.draw(dt, { size: 168, state: now < speakUntil ? 'talk' : mode, theme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark', opts }); /* drawn at 168, scaled by CSS for Small / Cursor */
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);

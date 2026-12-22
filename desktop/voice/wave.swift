@@ -1,19 +1,17 @@
-// The listening indicator: a small pixel pill of voice bars that rides beside the cursor while ⌃⌥ is
-// talking, so nothing else pops up. Bars follow the mic level; after letting go they shrink to dots that
-// keep following and pulse until the sidekick starts answering (handoff), which then appears on that spot
-// and stays put. Never takes the mouse, follows the cursor across screens.
+// The listening indicator: a small Tandem sphere that rides beside the cursor while ⌃⌥ is talking, so nothing else
+// pops up. It swells and brightens with the mic level (more than on the page: here it's the only sign that you're
+// heard). After letting go it keeps following and turns faster until the sidekick starts answering (handoff), which
+// then appears on that spot and stays put. Never takes the mouse, follows the cursor across screens. The same drawing
+// as ui/sphere.js ("mond", its small size), in the colours the page sends (setLook).
 import AppKit
 import QuartzCore
 
 final class Wave {
-    private static let w: CGFloat = 50, h: CGFloat = 24, barW: CGFloat = 3, gap: CGFloat = 2.5, minH: CGFloat = 4, maxH: CGFloat = 16
-    // Taller in the middle, and each bar wobbles at its own pace so it reads as a voice, not a meter.
-    private static let shape: [CGFloat] = [0.45, 0.7, 0.9, 1, 0.9, 0.7, 0.45]
-    private static let speed: [Double] = [7.1, 9.3, 6.2, 8.4, 10.1, 7.7, 6.8]
-    private static let phase: [Double] = [0, 1.7, 0.6, 2.9, 1.1, 2.2, 0.3]
+    private static let size: CGFloat = 34
 
     private var panel: NSPanel
-    private var bars: [CALayer]
+    private var sphere: SphereView
+    private var look = SphereLook()
     private var level: CGFloat = 0, target: CGFloat = 0
     private var shown = false, thinking = false, hidden = false
     private var waitID = 0
@@ -23,7 +21,7 @@ final class Wave {
     private var screenObserver: NSObjectProtocol?
 
     init() {
-        (panel, bars) = Self.build()
+        (panel, sphere) = Self.build(look)
         builtScreens = currentScreenKeys()
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.rebuildIfScreensChanged()
@@ -32,8 +30,8 @@ final class Wave {
 
     deinit { if let o = screenObserver { NotificationCenter.default.removeObserver(o) } }
 
-    private static func build() -> (NSPanel, [CALayer]) {
-        let size = NSSize(width: Self.w, height: Self.h)
+    private static func build(_ look: SphereLook) -> (NSPanel, SphereView) {
+        let size = NSSize(width: Self.size, height: Self.size)
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -47,66 +45,36 @@ final class Wave {
         panel.alphaValue = 0
         panel.setAccessibilityLabel("Tandem is listening")
 
-        let view = NSView(frame: NSRect(origin: .zero, size: size))
+        let view = SphereView(frame: NSRect(origin: .zero, size: size))
+        view.look = look
         view.wantsLayer = true
-        let root = view.layer!
-        let pill = CAShapeLayer()
-        let pillRect = CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
-        let corner = min(pillRect.height / 2, 12)
-        pill.path = CGPath(roundedRect: pillRect, cornerWidth: corner, cornerHeight: corner, transform: nil)
-        pill.fillColor = CGColor(srgbRed: 0x0e / 255, green: 0x0e / 255, blue: 0x12 / 255, alpha: 0.95)
-        pill.strokeColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16)
-        pill.lineWidth = 1
-        root.addSublayer(pill)
-        let host = CALayer()
-        host.frame = root.bounds
-        host.shadowColor = CGColor(srgbRed: 0x00 / 255, green: 0x70 / 255, blue: 0xf3 / 255, alpha: 0.85)
-        host.shadowOpacity = 0.55
-        host.shadowRadius = 4
-        host.shadowOffset = .zero
-        root.addSublayer(host)
-        let bars: [CALayer] = (0 ..< Self.shape.count).map { _ in
-            let b = CALayer()
-            b.backgroundColor = CGColor(srgbRed: 0x00 / 255, green: 0x70 / 255, blue: 0xf3 / 255, alpha: 1)
-            b.cornerRadius = Self.barW / 2
-            host.addSublayer(b)
-            return b
-        }
         panel.contentView = view
-        return (panel, bars)
+        return (panel, view)
     }
 
     /// A panel made for another set of displays can sit at alpha 1 and never be on screen, so when the displays change
-    /// it is built again (never with no display attached). If the pill was showing, the new one takes its place at once.
+    /// it is built again (never with no display attached). If the sphere was showing, the new one takes its place at once.
     private func rebuildIfScreensChanged() {
         let now = currentScreenKeys()
         guard screensChanged(built: builtScreens, now: now) else { return }
         let old = panel
         old.orderOut(nil)
         old.contentView = nil
-        (panel, bars) = Self.build()
+        (panel, sphere) = Self.build(look)
         builtScreens = now
         lastOrigin = NSPoint(x: -1, y: -1)
         if shown {
-            tick() // places it and gives the new bars their frames, so no frame shows a blank pill
+            tick() // places it and draws it, so no frame shows an empty panel
             panel.orderFrontRegardless()
             panel.alphaValue = hidden ? 0 : 1
         }
     }
 
-    /// The Jarvis pixel frame: corners cut in two 2-pt steps (same as the setup guide's .px boxes).
-    private static func pixelPill(_ r: CGRect) -> CGPath {
-        let s: CGFloat = 2, (x0, y0, x1, y1) = (r.minX, r.minY, r.maxX, r.maxY)
-        let pts: [(CGFloat, CGFloat)] = [
-            (x0 + 2 * s, y0), (x1 - 2 * s, y0), (x1 - 2 * s, y0 + s), (x1 - s, y0 + s), (x1 - s, y0 + 2 * s), (x1, y0 + 2 * s),
-            (x1, y1 - 2 * s), (x1 - s, y1 - 2 * s), (x1 - s, y1 - s), (x1 - 2 * s, y1 - s), (x1 - 2 * s, y1), (x0 + 2 * s, y1),
-            (x0 + 2 * s, y1 - s), (x0 + s, y1 - s), (x0 + s, y1 - 2 * s), (x0, y1 - 2 * s), (x0, y0 + 2 * s), (x0 + s, y0 + 2 * s),
-            (x0 + s, y0 + s), (x0 + 2 * s, y0 + s),
-        ]
-        let p = CGMutablePath()
-        p.addLines(between: pts.map { CGPoint(x: $0.0, y: $0.1) })
-        p.closeSubpath()
-        return p
+    /// The sphere's colours from the settings: four stops from its dark side to the light, and whether it's on white.
+    func setLook(stops: [[Double]], light: Bool) {
+        guard stops.count == 4, stops.allSatisfy({ $0.count == 3 }) else { return }
+        look = SphereLook(stops: stops, light: light)
+        sphere.look = look
     }
 
     /// Off while the notch capsule shows the listening instead (the page draws it there, not beside the cursor).
@@ -131,7 +99,7 @@ final class Wave {
         if shown { thinking = true }
     }
 
-    /// The words went off: keep the dots until the sidekick's answer appears (handoff).
+    /// The words went off: keep the sphere until the sidekick's answer appears (handoff).
     func awaitAnswer() {
         if off { hide(); return }
         guard shown else { return }
@@ -141,8 +109,8 @@ final class Wave {
         DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in if self?.waitID == id { self?.hide() } }
     }
 
-    /// The answer is showing: the dots go. Not while it's still listening (thinking is false until they let go): a turn
-    /// cut short by talking again ends right after the mic opens, and its answer mustn't take the bars away.
+    /// The answer is showing: this one goes. Not while it's still listening (thinking is false until they let go): a turn
+    /// cut short by talking again ends right after the mic opens, and its answer mustn't take the sphere away.
     func handoff() {
         guard shown, thinking else { return }
         hide()
@@ -174,8 +142,8 @@ final class Wave {
     private func place() {
         let m = NSEvent.mouseLocation
         guard let f = (NSScreen.screens.first { NSMouseInRect(m, $0.frame, false) } ?? NSScreen.main)?.frame else { return }
-        var x = m.x + 18, y = m.y - 12 - Self.h / 2
-        if x + Self.w > f.maxX - 2 { x = m.x - 8 - Self.w }
+        var x = m.x + 18, y = m.y - 12 - Self.size / 2
+        if x + Self.size > f.maxX - 2 { x = m.x - 8 - Self.size }
         if y < f.minY + 2 { y = m.y + 8 }
         let o = NSPoint(x: x.rounded(), y: y.rounded())
         if o != lastOrigin { lastOrigin = o; panel.setFrameOrigin(o) }
@@ -187,24 +155,77 @@ final class Wave {
         place()
         level += (target - level) * (target > level ? 0.55 : 0.12)
         target *= 0.9
-        let t = uptime(), still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let x0 = (Self.w - CGFloat(bars.count) * Self.barW - CGFloat(bars.count - 1) * Self.gap) / 2
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (i, b) in bars.enumerated() {
-            var bh = Self.minH, alpha: Float = 1
-            if thinking {
-                // A soft highlight runs along the dots.
-                alpha = still ? 0.75 : Float(0.35 + 0.65 * max(0, sin(t * 7 - Double(i) * 0.7)))
-            } else {
-                let wob: CGFloat = still ? 1 : 0.65 + 0.35 * CGFloat(sin(t * Self.speed[i] + Self.phase[i]))
-                let idle: CGFloat = still ? 0 : CGFloat(1 + sin(t * 3 + Double(i) * 0.9)) // a gentle breath while quiet
-                bh = Self.minH + idle + (Self.maxH - Self.minH) * min(1, level * 1.3) * Self.shape[i] * wob
-            }
-            bh = max(Self.minH, (bh / 2).rounded() * 2) // whole 2-pt steps, like the pixel art
-            b.frame = CGRect(x: x0 + CGFloat(i) * (Self.barW + Self.gap), y: ((Self.h - bh) / 2).rounded(), width: Self.barW, height: bh)
-            b.opacity = alpha
+        sphere.step(level: Double(level), thinking: thinking, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+}
+
+struct SphereLook {
+    var stops: [[Double]] = [[150, 90, 20], [245, 165, 36], [255, 200, 90], [255, 236, 190]] // amber, the default
+    var light = false
+}
+
+/// ui/sphere.js "mond" at its small size, in Core Graphics: points on a golden spiral, one side in the light.
+final class SphereView: NSView {
+    var look = SphereLook() { didSet { needsDisplay = true } }
+    private var time = 1.0, spin = 0.6, turnSpeed = 0.22, level = 0.3, light = [0.2, 0.1], last = 0.0
+    override var isFlipped: Bool { true } // y down, as on the page
+
+    private static let points: [(p: [Double], patch: Double)] = (0 ..< 180).map { i in
+        let y = 1 - 2 * (Double(i) + 0.5) / 180, r = sqrt(1 - y * y), a = Double.pi * (3 - sqrt(5)) * Double(i)
+        let p = [cos(a) * r, y, sin(a) * r], q = p.map { $0 * 1.7 }
+        // The faint, uneven patches of the moon.
+        return (p, max(0, fold(q[0], q[1], q[2], 3) * 0.72 + fold(q[0] * 2.1 + 3, q[1] * 2.1, q[2] * 2.1 - 5, 4.2) * 0.28))
+    }
+    private static func fold(_ x: Double, _ y: Double, _ z: Double, _ t: Double) -> Double {
+        let a = sin(x * 1.9 + t * 0.7 + 1.4 * sin(y * 1.6 - t * 0.4))
+        let b = sin(y * 2.3 - t * 0.5 + 1.3 * sin(z * 1.8 + t * 0.3))
+        let c = sin(z * 2.1 + t * 0.6 + 1.2 * sin(x * 2 + t * 0.5))
+        return (a + b + c) / 3
+    }
+
+    func step(level now: Double, thinking: Bool, still: Bool) {
+        let t = uptime(), dt = min(0.1, t - last)
+        last = t
+        if !still {
+            time += dt
+            turnSpeed += ((thinking ? 0.7 : 0.22) - turnSpeed) * (1 - exp(-dt * 5))
+            spin += turnSpeed * dt
         }
-        CATransaction.commit()
+        level = thinking ? 0 : min(1, now * 1.3)
+        light = still ? [-0.5, -0.45] : [cos(time * 0.5) * 0.7, sin(time * 0.63) * 0.55]
+        needsDisplay = true
+    }
+
+    override func draw(_ dirty: NSRect) {
+        guard let g = NSGraphicsContext.current?.cgContext else { return }
+        let px = Double(bounds.width), c = px / 2, disc = bounds.insetBy(dx: 1, dy: 1)
+        g.setFillColor(look.light ? CGColor(gray: 1, alpha: 1) : CGColor(gray: 0x0a / 255, alpha: 1))
+        g.fillEllipse(in: disc)
+        g.setStrokeColor(look.light ? CGColor(gray: 0, alpha: 0.15) : CGColor(gray: 1, alpha: 0.17))
+        g.setLineWidth(1)
+        g.strokeEllipse(in: disc)
+        let l = [light[0] * 1.5, light[1] * 1.5, 0.32], m = sqrt(l[0] * l[0] + l[1] * l[1] + l[2] * l[2])
+        let cy = cos(spin), sy = sin(spin), cp = cos(-0.35), sp = sin(-0.35)
+        let turned = Self.points.map { o -> (x: Double, y: Double, z: Double, patch: Double) in
+            let x = o.p[0] * cy + o.p[2] * sy, z = -o.p[0] * sy + o.p[2] * cy
+            return (x, o.p[1] * cp - z * sp, o.p[1] * sp + z * cp, o.patch)
+        }
+        for front in [false, true] {
+            for p in turned where (p.z >= 0) == front {
+                let k = max(0, min(1, ((p.x * l[0] + p.y * l[1] + p.z * l[2]) / m + 0.18) / 1.13)), lit = k * k * (3 - 2 * k)
+                let q = 2.5 / (2.5 - p.z * 0.45), r = px * (0.38 + level * 0.04) * q
+                let shade = max(0, 0.1 + lit * 2.75 - p.patch * lit * 0.9 + (look.light ? 0.75 : 0.45) + p.z * 0.45 - (front ? 0 : 0.25) + level * 0.8)
+                let alpha = (0.544 + lit * 0.456) * (front ? 0.86 + 0.14 * p.z : 0.5 + p.z * 0.34)
+                let dot = max(0.6, px / 43) * (0.86 + lit * 0.2) * q * (0.86 + p.z * 0.24)
+                g.setFillColor(color(shade, max(0, min(1, alpha))))
+                g.fillEllipse(in: CGRect(x: c + p.x * r - dot, y: c + p.y * r - dot, width: dot * 2, height: dot * 2))
+            }
+        }
+    }
+
+    private func color(_ shade: Double, _ alpha: Double) -> CGColor {
+        let v = min(3, shade), i = min(2, Int(v)), k = v - Double(i)
+        let c = (0 ..< 3).map { CGFloat((look.stops[i][$0] + (look.stops[i + 1][$0] - look.stops[i][$0]) * k) / 255) }
+        return CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: CGFloat(alpha))
     }
 }

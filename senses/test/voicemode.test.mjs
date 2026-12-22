@@ -55,6 +55,6 @@ const ob = side.slice(side.indexOf('function obState()'), side.indexOf('\n}\n', 
 assert.match(ob, /voiceMode: voiceModeOf\(config\)/, 'obState reports the mode, so setup starts on the saved one');
 assert.match(guide, /type: 'ob_voicemode', mode: S\.voice/);
 assert.match(side, /m\.type === 'ob_livevoice'\) \{ if \(setLiveVoice\(config, m\.voice, GEMINI_VOICES\)\) saveConfig\(\); obState\(\); \}/);
-assert.match(ob, /liveVoice: liveVoiceOf\(config, geminiVoice\(\)\)/, 'obState reports the voice Live speaks in');
-assert.match(side, /voice: liveVoiceOf\(config, geminiVoice\(\)\), tools, system: liveSystem/, 'the Live call speaks in that same voice');
+assert.match(ob, /liveVoice: liveVoiceOf\(config, pickedVoice\(config, 'gemini'\)\)/, 'obState reports the voice Live speaks in');
+assert.match(side, /voice: liveVoiceOf\(config, pickedVoice\(config, 'gemini'\)\), tools, system: liveSystem/, 'the Live call speaks in that same voice');
 console.log('voice mode tests: passed');

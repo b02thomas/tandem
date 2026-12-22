@@ -1969,8 +1969,8 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         Some("wake_hold") => to_voice(app, &json!({ "cmd": "wake_hold", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
         // Esc while it's listening: drop the take.
         Some("listen_cancel") => to_voice(app, &json!({ "cmd": "cancel" })),
-        // Notch mode: the capsule at the notch shows the listening, so the pill by the cursor stays off.
-        Some("pill") => to_voice(app, &json!({ "cmd": "pill", "on": msg.get("on").and_then(Value::as_bool) != Some(false) })),
+        // Notch mode: the capsule at the notch shows the listening, so the sphere by the cursor stays off. It wears the page's colours.
+        Some("pill") => to_voice(app, &json!({ "cmd": "pill", "on": msg.get("on").and_then(Value::as_bool) != Some(false), "stops": msg.get("stops"), "light": msg.get("light") })),
         // Whether any screen has a camera notch: the notch capsule is only offered then.
         Some("notch_screen") => to_sidecar(app, &json!({ "type": "notch_screen", "on": HAS_NOTCH.load(Ordering::SeqCst) })),
         // The panel's mic picker: ask for the list, and pass on the pick (an id from it, or "" for automatic).

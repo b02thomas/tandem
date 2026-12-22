@@ -42,6 +42,7 @@ const ctx = {
   requestAnimationFrame: (f) => { rafs.push(f); return rafs.length; }, cancelAnimationFrame: noop, setTimeout: (f) => { timers.push(f); return 0; }, clearTimeout: noop,
   getComputedStyle: () => ({}),
 };
+ctx.window.TandemSphere = { Sphere: class { draw() {} }, options: () => ({}) };
 ctx.window.Jarvis = { safe: { top: 38, notch: { x: 666, w: 180, h: 38 } }, wake: noop };
 vm.runInNewContext(fs.readFileSync(new URL('../../ui/overlay/notch.js', import.meta.url), 'utf8'), ctx);
 const R = ctx.window.Jarvis;

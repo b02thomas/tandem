@@ -11,6 +11,8 @@
   const RIPPLE_SECS = 0.52;
   const LAND_SECS = 1.35;
   const REDUCED_LAND_SECS = 0.7;
+  const HOLD_MS = 45_000; // between two steps of a turn; longer without a word means the turn got lost
+  const ALONE_MS = 1500; // an app opened outside a turn (a background agent): shown briefly
 
   const ARROW_SVG = '<svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true"><path d="M3 2v15.2l4.1-3.8 2.7 6.2 2.8-1.2-2.7-6.1h5.6z" fill="var(--tc-orb)" stroke="var(--tc-surface)" stroke-width="1.6" stroke-linejoin="round"/></svg>';
 
@@ -94,6 +96,7 @@
     if (act === 'click' || act === 'click_text' || act === 'double_click' || act === 'right_click' || act === 'click_at') {
       return clean ? `Klicke „${clean}“` : 'Klicke';
     }
+    if (act === 'open') return clean ? `Öffne ${clean}` : 'Öffne die App';
     if (act === 'fill') return clean ? `Fülle „${clean}“ aus` : 'Fülle Feld aus';
     if (act === 'type') return 'Tippe Text';
     if (act === 'press' || act === 'key' || act === 'hotkey') return clean ? `Drücke ${clean}` : 'Drücke Taste';
@@ -142,6 +145,8 @@
   let lastEscAt = -Infinity;
   let hintTimer = null;
   let layoutKey = '';
+  let heldAt = 0; // since when it waits for the next step of a turn that's still going (0: it isn't)
+  let failed = false;
 
   let prefs = { theme: 'dark', opts: S ? S.options() : { style: 'mond', palette: 'amber', density: 1, tempo: 1, glow: 1, reduced: false } };
 
@@ -150,6 +155,8 @@
     onCancel: null,
     onAbort: null,
     onOpenSettings: null,
+    turnRunning: null, // () => is the turn these steps belong to still going?
+    onHide: null, // ([x, y]) where the sphere was when it left
   };
 
   function currentTheme() {
@@ -404,7 +411,7 @@
       const [hx, hy] = homePos();
       springPos = { p: isReduced() ? [...to] : [hx - 18, hy - 18], v: [0, 0] };
     }
-    if (isReduced() || dt <= 0) {
+    if (isReduced()) {
       springPos.p = [...to];
       springPos.v = [0, 0];
       return springPos.p;
@@ -422,7 +429,7 @@
     if (mode === 'ask') return 'ask';
     if (mode === 'alert') return 'alert';
     if (mode === 'land') return landState;
-    return 'execute';
+    return R.voiceOut?.playing?.() ? 'talk' : 'execute';
   }
 
   function setRootState(s) {
@@ -449,6 +456,7 @@
     setRootState(st);
     measureShell();
 
+    if (mode === 'step' && heldAt && now - heldAt > (hooks.turnRunning?.() ? HOLD_MS : ALONE_MS)) turnOver();
     if (mode === 'land') {
       landElapsed += dt;
       const limit = isReduced() ? REDUCED_LAND_SECS : LAND_SECS;
@@ -510,7 +518,7 @@
         const dx = ptrPos[0] - (x + 18), dy = ptrPos[1] - (y + 18), len = Math.hypot(dx, dy);
         look = len > 14 ? [dx / len, dy / len] : [0.1, 0.1];
       }
-      orb.draw(dt, { size: 30, state: st, theme: currentTheme(), opts: currentOpts(), look });
+      orb.draw(dt, { size: 30, state: st, theme: currentTheme(), opts: currentOpts(), look, level: st === 'talk' ? R.voiceOut.level() : null });
     }
   }
 
@@ -520,7 +528,14 @@
       active = true;
       root.classList.add('on');
       R.guide?.clear?.();
-      R.tiles?.find((tile) => tile.creature?.agent)?.creature.agent.hide({ instant: true });
+      // The sphere that was listening goes to work: it leaves from where it stands, so there is only ever one.
+      const body = R.tiles?.find((tile) => tile.creature?.agent)?.creature;
+      if (body && !body.hidden) {
+        const { x, y } = body.mover;
+        springPos = { p: [x - 18, y - 18], v: [0, 0] };
+        if (!ptrShown) ptrPos = [x - 33, y - 37];
+      } else if (!ptrShown) ptrPos = homePos();
+      body?.agent.hide({ instant: true });
     }
     startLoop();
   }
@@ -553,6 +568,8 @@
 
   function hide() {
     clearHint();
+    const left = active && springPos ? [springPos.p[0] + 18, springPos.p[1] + 18] : null;
+    heldAt = 0;
     active = false;
     mode = 'idle';
     runId = '';
@@ -574,6 +591,7 @@
       fxCtx.setTransform(1, 0, 0, 1, 0, 0);
       fxCtx.clearRect(0, 0, fx.width, fx.height);
     }
+    if (left) hooks.onHide?.(left);
   }
 
   function approve() {
@@ -693,7 +711,23 @@
 
   function onHands(m) {
     if (!m || typeof m !== 'object') return;
-    if (m.step) {
+    if (m.on !== false) { heldAt = 0; failed = false; runId = ''; }
+    if (m.open) {
+      ptrShown = false;
+      targetRect = null;
+      activate();
+      mode = 'step';
+      cardId = null;
+      curAction = 'open';
+      curLabel = String(m.open);
+      stepNo = stepTotal = null;
+      tiEl.textContent = stepText(curAction, curLabel);
+      suEl.textContent = '';
+      updateCounter();
+      layoutKey = '';
+      heldAt = performance.now(); // opening has no end of its own: the turn's is
+      render(0, performance.now());
+    } else if (m.step) {
       const s = m.step;
       const bounds = toLocalBounds(s.bounds);
       if (!bounds) return;
@@ -722,9 +756,24 @@
       layoutKey = '';
       render(0, performance.now());
     } else if (m.on === false) {
-      if (active && mode === 'step') beginReturn('Fertig.', 'done');
+      if (!active || mode !== 'step') return;
+      if (hooks.turnRunning?.()) heldAt = performance.now();
+      else beginReturn('Fertig.', 'done');
     }
   }
+
+  /** The turn is over (its answer is there, or it failed): the steps it took are done. A brain run ends by itself (finishRun). */
+  function turnOver() {
+    if (!active || !heldAt || mode !== 'step') return;
+    heldAt = 0;
+    if (failed) hide(); else beginReturn('Fertig.', 'done');
+  }
+
+  /** The last thing it tried didn't work: the turn may still fix it, but it must not end on "Fertig." */
+  function stepFailed() { if (active && mode === 'step') failed = true; }
+
+  /** Makes room for a question beside the cursor. Its own card (a brain step waiting for a yes) stays. */
+  function yieldTo() { if (active && (mode === 'step' || mode === 'land')) hide(); }
 
   function finishRun(ev) {
     if (!active || mode === 'ask' || mode === 'alert' || mode === 'land') return;
@@ -766,6 +815,9 @@
     onStep,
     onHands,
     finishRun,
+    turnOver,
+    stepFailed,
+    yieldTo,
     onEsc,
     approve,
     cancel,
