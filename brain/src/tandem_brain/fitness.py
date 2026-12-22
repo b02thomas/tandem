@@ -263,6 +263,12 @@ class Fitness:
             row = {"done": False, "day": entry["day"], "date": when, "sport": entry["sport"], "title": entry["title"],
                    "dur": entry["dur"], "ex": entry.get("ex", [])}
             self._upsert("workout", f"plan:{when}", row)
+        missing = [
+            e for e in plan
+            if not self.store.read({"entity": "event", "id": f"fit:{week[e['day']].isoformat()}"})
+        ]
+        if not missing:
+            return {"status": "accepted", "workouts": len(plan), "calendar_card": None}
         calendar_id = f"fit-cal-{week[0].isoformat()}"
         old = self.store.read({"entity": "card", "id": calendar_id})
         if old and old[0].get("status") == "open":  # a re-accepted plan replaces its open calendar card
@@ -271,9 +277,9 @@ class Fitness:
             calendar_id += "-" + uuid.uuid4().hex[:6]
         calendar = self.cards.prepare({
             "id": calendar_id, "kind": "shift", "app": "tandem", "agent": COACH, "tool": CALENDAR_TOOL, "cta": "Add to calendar",
-            "title": f"Block {len(plan)} workouts in your calendar",
+            "title": f"Block {len(missing)} workouts in your calendar",
             "why": "Calendar entries are only made with their own approval (CONTRACTS §20).",
-            "fields": {"events": [{"date": week[e["day"]].isoformat(), "day": e["day"], "title": e["title"], "dur": e["dur"]} for e in plan]},
+            "fields": {"events": [{"date": week[e["day"]].isoformat(), "day": e["day"], "title": e["title"], "dur": e["dur"]} for e in missing]},
         })
         return {"status": "accepted", "workouts": len(plan), "calendar_card": calendar}
 

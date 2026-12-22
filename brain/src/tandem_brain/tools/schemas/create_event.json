@@ -1,33 +1,41 @@
 {
   "name": "create_event",
   "title": "New event",
-  "description": "New event. Prototype dialog: event. create_event(title, day, start, duration_min, category, hop_in?, hop_to?, attendees?)",
+  "description": "Add a new event to the calendar of the current week. To move or rename an existing event use calendar.update instead.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "title": {
-        "type": "string"
+        "type": "string",
+        "description": "What the event is"
       },
       "day": {
-        "type": "integer"
+        "type": "integer",
+        "description": "0 = Monday, 1 = Tuesday, 2 = Wednesday, 3 = Thursday, 4 = Friday, 5 = Saturday, 6 = Sunday. Always the current week; another week is not possible yet."
       },
       "start": {
-        "type": "string"
+        "type": "string",
+        "description": "Start as HH:MM, 24-hour"
       },
       "duration_min": {
-        "type": "number"
+        "type": "number",
+        "description": "Length in minutes"
       },
       "category": {
-        "type": "string"
+        "type": "string",
+        "description": "work, fitness, verein, studium, finance, personal or focus"
       },
       "hop_in": {
-        "type": "string"
+        "type": "string",
+        "description": "Meeting link, address or phone number"
       },
       "hop_to": {
-        "type": "string"
+        "type": "string",
+        "description": "Project folder or note that belongs to it"
       },
       "attendees": {
-        "type": "integer"
+        "type": "integer",
+        "description": "Number of other people"
       }
     },
     "required": [

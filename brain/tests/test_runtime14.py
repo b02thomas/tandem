@@ -344,3 +344,63 @@ def test_html_email_is_saved_as_clean_markdown(tmp_path):
         assert "[Rechnung öffnen](https://tradingview.com/billing)" in text
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_social_prepare_post_and_approval_gated_connectors(tmp_path):
+    from tandem_brain.cards import Cards
+    from tandem_brain.connectors.composio import LinkedInConnector, XConnector, connector_commands
+
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+
+        async def request_grant(self, slug, account, card_id):
+            self.calls.append(("grant", slug, account, card_id))
+            return "grant_1"
+
+        async def execute(self, slug, account, args, *, grant=None):
+            self.calls.append(("exec", slug, account, args, grant))
+            return {"ok": True, "slug": slug}
+
+    class FakeSenses:
+        async def call(self, method, path, body):
+            return {"ok": True}
+
+    store = Store(tmp_path / "test.db")
+    try:
+        cards = Cards(tmp_path, store)
+        store.apply({"entity": "connection", "op": "insert", "data": {
+            "id": "linkedin", "access": "actions", "accts": [{"n": "Personal", "d": "LinkedIn", "on": True, "connectedAccountId": "ca_li1"}],
+        }}, by="you")
+        store.apply({"entity": "connection", "op": "insert", "data": {
+            "id": "x", "access": "actions", "accts": [{"n": "Main", "d": "X", "on": True, "connectedAccountId": "ca_x1"}],
+        }}, by="you")
+
+        cmds = connector_commands(store, FakeSenses(), cards=cards, home=tmp_path)
+        res_li = cmds["social.prepare_post"]({"platform": "linkedin", "text": "Hello LinkedIn!", "title": "Launch Post"})
+        assert res_li["ok"] is True
+        assert res_li["tool"] == "LINKEDIN_CREATE_LINKED_IN_POST"
+
+        res_x = cmds["social.prepare_post"]({"platform": "x", "text": "Hello X!", "title": "Short Update"})
+        assert res_x["ok"] is True
+        assert res_x["tool"] == "TWITTER_CREATION_OF_A_POST"
+
+        with pytest.raises(CommandError):
+            cmds["social.prepare_post"]({"platform": "x", "text": "a" * 281})
+
+        fc = FakeClient()
+        li = LinkedInConnector(store, fc)
+        x = XConnector(store, fc)
+
+        with pytest.raises(CommandError):
+            await li.post({"id": "c1", "acct": "ca_li1", "draft": "Unapproved"})
+        with pytest.raises(CommandError):
+            await x.post({"id": "c2", "acct": "ca_x1", "draft": "Unapproved"})
+
+        await li.post({"id": res_li["cardId"], "acct": "ca_li1", "draft": "Hello LinkedIn!", "approved": True})
+        await x.post({"id": res_x["cardId"], "acct": "ca_x1", "draft": "Hello X!", "approved": True})
+        assert ("exec", "LINKEDIN_CREATE_LINKED_IN_POST", "ca_li1", {"commentary": "Hello LinkedIn!"}, "grant_1") in fc.calls
+        assert ("exec", "TWITTER_CREATION_OF_A_POST", "ca_x1", {"text": "Hello X!"}, "grant_1") in fc.calls
+    finally:
+        store.close()

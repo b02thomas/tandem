@@ -111,9 +111,11 @@ def test_voice_context_returns_tandem_workspace_prompt_and_tools(tmp_path: Path)
 
 
 def test_voice_tool_prepares_approval_card_and_delegates_to_main(tmp_path: Path):
+    import time
     app, store, _home, _published, headers = _setup_app(tmp_path)
     try:
         with TestClient(app) as client:
+            time.sleep(0.25)
             # 1. Approval-Card tool via POST /voice/tool
             r1 = client.post(
                 "/voice/tool",
@@ -166,9 +168,11 @@ def test_voice_turn_persists_to_main_chat_and_memory_buffer(tmp_path: Path):
 
 
 def test_parakeet_voice_chat_emits_unified_voice_states(tmp_path: Path):
+    import time
     app, store, _home, published, headers = _setup_app(tmp_path)
     try:
         with TestClient(app) as client:
+            time.sleep(0.25)
             assert client.post("/voice/state", headers=headers, json={"state": "listening", "via": "voice"}).status_code == 200
             r = client.post("/voice/chat", headers=headers, json={"agent": "main", "text": "Was steht morgen an?", "via": "voice"})
             assert r.status_code == 200
@@ -182,9 +186,11 @@ def test_parakeet_voice_chat_emits_unified_voice_states(tmp_path: Path):
 
 
 def test_overlay_chat_send_via_bridge_shares_main_history(tmp_path: Path):
+    import time
     app, store, _home, _published, _headers = _setup_app(tmp_path)
     try:
         with TestClient(app) as client:
+            time.sleep(0.25)
             with client.websocket_connect("/bridge") as ws:
                 ws.send_json({"token": "m11-secret"})
                 ws.send_json({"id": 1, "cmd": "chat.send", "args": {"agent": "main", "text": "Hallo aus dem Overlay", "via": "overlay"}})

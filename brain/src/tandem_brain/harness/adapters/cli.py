@@ -10,8 +10,11 @@ import tempfile
 from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from tandem_brain.harness import LIVE
+from tandem_brain.safety.policy import profile_for
+from tandem_brain.safety.shell import GuardedRequest, open_guarded
 
 # Gemini CLI's own tools (shell, web, files, sub-agents), switched off like `--tools ""` for Claude Code and the
 # features.* flags for Codex: a run reaches files and the outside only through Tandem's scoped MCP tools.
@@ -86,6 +89,11 @@ async def run(
     if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
         raise CliError("Harness args must be a list of strings")
     scope = run_dir / "work"
+    coding_folder = harness.get("coding_folder")
+    if isinstance(coding_folder, str) and coding_folder.strip():
+        candidate = Path(coding_folder).expanduser().resolve()
+        if candidate.is_dir():
+            scope = candidate
     config_path: str | None = None
     try:
         env = {key: value for key, value in (os.environ if base_env is None else base_env).items() if not key.startswith("TANDEM_")}
@@ -95,7 +103,7 @@ async def run(
                 raise CliError("Harness MCP needs a run token and brain URL")
             if harness.get("mcp_format") == "codex":
                 env["CODEX_MCP_TOKEN"] = run_token
-                config = f'mcp_servers.tandem={{url={json.dumps(mcp_url)},bearer_token_env_var="CODEX_MCP_TOKEN",required=true,default_tools_approval_mode="approve",startup_timeout_sec=30}}'
+                config = f'mcp_servers.tandem={{url={json.dumps(mcp_url)},bearer_token_env_var="CODEX_MCP_TOKEN",required=true,default_tools_approval_mode="approve",startup_timeout_sec=30,tool_timeout_sec=660}}'
                 insert_at = args.index("-") if "-" in args else len(args)
                 args[insert_at:insert_at] = ["-c", config]
             else:
@@ -118,52 +126,62 @@ async def run(
         claude_tools = ",".join(f"mcp__tandem__{name}" for name in tool_names)
         values = {"scope": str(scope), "task": task, "mcp_config": config_path or "", "model": model or "", "allowed_tools": claude_tools}
         argv = [arg.replace("{scope}", values["scope"]).replace("{task}", task).replace("{mcp_config}", values["mcp_config"]).replace("{model}", values["model"]).replace("{allowed_tools}", values["allowed_tools"]) for arg in args]
-        proc = await asyncio.create_subprocess_exec(
-            command, *argv, cwd=scope, env=env,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        mcp_port = urlparse(mcp_url).port if mcp_url else None
+        sandbox_mode = harness.get("sandbox") if isinstance(harness.get("sandbox"), str) else "direct"
+        profile = profile_for(sandbox_mode)
+        keep_env = frozenset({"CODEX_MCP_TOKEN", "GEMINI_CLI_SYSTEM_SETTINGS_PATH"})
+        request = GuardedRequest(
+            argv=(command, *argv),
+            cwd=scope,
+            home=Path.home(),
+            profile=profile,
+            write_roots=(scope,),
+            env=env,
+            keep_env=keep_env,
+            allow_localhost_ports=(mcp_port,) if mcp_port else (),
+            stdin=asyncio.subprocess.PIPE,
         )
-        LIVE.add_child(proc.pid)
-        assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
-        proc.stdin.write(task.encode())
-        await proc.stdin.drain()
-        proc.stdin.close()
-        stderr_task = asyncio.create_task(proc.stderr.read())
-        events = harness.get("events", {})
-        protocol = harness.get("protocol", "jsonl")
-        output_category = "runtime"
-        async for line in proc.stdout:
-            text = line.decode(errors="replace").rstrip("\r\n")
-            if not text:
-                continue
-            if protocol == "text":
-                yield {"kind": "progress", "data": {"text": text}}
-                continue
+        async with open_guarded(request) as (proc, _backend, _stats):
+            LIVE.add_child(proc.pid)
             try:
-                record = json.loads(text)
-            except ValueError:
-                continue
-            if not isinstance(record, dict):
-                continue
-            detected = _error_category(json.dumps(record, ensure_ascii=False))
-            if detected != "runtime" and output_category != "usage_limit":
-                output_category = detected
-            for kind, expression in events.items():
-                matched, value = _matches(record, expression)
-                if matched:
-                    yield _event(kind, record, value)
-        code = await proc.wait()
-        stderr = (await stderr_task).decode(errors="replace")
-        if code:
-            category = _error_category(stderr)
-            if category == "runtime" or output_category == "usage_limit":
-                category = output_category
-            raise CliError(f"{harness.get('name', 'CLI')} exited with status {code} ({category})")
+                assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+                proc.stdin.write(task.encode())
+                await proc.stdin.drain()
+                proc.stdin.close()
+                stderr_task = asyncio.create_task(proc.stderr.read())
+                events = harness.get("events", {})
+                protocol = harness.get("protocol", "jsonl")
+                output_category = "runtime"
+                async for line in proc.stdout:
+                    text = line.decode(errors="replace").rstrip("\r\n")
+                    if not text:
+                        continue
+                    if protocol == "text":
+                        yield {"kind": "progress", "data": {"text": text}}
+                        continue
+                    try:
+                        record = json.loads(text)
+                    except ValueError:
+                        continue
+                    if not isinstance(record, dict):
+                        continue
+                    detected = _error_category(json.dumps(record, ensure_ascii=False))
+                    if detected != "runtime" and output_category != "usage_limit":
+                        output_category = detected
+                    for kind, expression in events.items():
+                        matched, value = _matches(record, expression)
+                        if matched:
+                            yield _event(kind, record, value)
+                code = await proc.wait()
+                stderr = (await stderr_task).decode(errors="replace")
+                if code:
+                    category = _error_category(stderr)
+                    if category == "runtime" or output_category == "usage_limit":
+                        category = output_category
+                    raise CliError(f"{harness.get('name', 'CLI')} exited with status {code} ({category})")
+            finally:
+                LIVE.drop_child(proc.pid)
     finally:
-        if "proc" in locals():
-            if proc.returncode is None:
-                proc.kill()
-                await proc.wait()
-            LIVE.drop_child(proc.pid)
         if config_path:
             try:
                 os.unlink(config_path)
@@ -205,6 +223,8 @@ class CliAdapter:
             insert_at = args.index("-") if adapter == "codex" and "-" in args else len(args)
             args[insert_at:insert_at] = ["--model" if adapter == "claude-code" else "-m", "{model}"]
             config["args"] = args
+        if isinstance(self.agent.get("folder"), str) and self.agent["folder"].strip() and self.agent.get("codingMode", False):
+            config["coding_folder"] = self.agent["folder"].strip()
         return config
 
     async def events(self, task: str, thread_id: str, *, resume: Mapping[str, Any] | None = None) -> AsyncIterator[dict[str, Any]]:

@@ -42,7 +42,7 @@ def test_migrations_run_on_an_empty_database(store):
     assert store.version == LATEST
     tables = {r[0] for r in store.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"thread", "card", "agent", "run", "outcome", "memory_index", "setting", "store_column", "search"} <= tables
-    assert len(store.columns) == 32  # 31 prior entities + M30 chat_thread
+    assert len(store.columns) == 33  # 31 prior entities + M30 chat_thread + task
 
 
 def test_migrations_run_on_a_database_at_the_previous_version(tmp_path):
@@ -176,7 +176,12 @@ def test_demo_seed_reads_back_exactly_the_fakes_rows(store):
     n = seed(store, data, settings)
     assert n == sum(len(rows) for rows in data.values())
     for entity, rows in data.items():
-        assert store.read({"entity": entity}) == [{k: v for k, v in r.items() if v is not None} for r in rows], entity
+        actual = store.read({"entity": entity})
+        expected = [{k: v for k, v in r.items() if v is not None} for r in rows]
+        if entity == "notification":
+            for row in expected:
+                row.setdefault("read", False)
+        assert actual == expected, entity
     assert store.settings_get() == settings
 
 

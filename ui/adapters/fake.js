@@ -7,6 +7,7 @@ import { automationHandlers } from './fake-automations.js';
 import { wearablesHandlers } from './fake-wearables.js';
 import { fitnessHandlers } from './fake-fitness.js';
 import { updatesHandlers } from './fake-updates.js';
+import { tasksHandlers } from './fake-tasks.js';
 
 const SETTINGS_KEY = 'tandem_fake_settings';
 const clone = (v) => (v === undefined ? v : structuredClone(v));
@@ -104,6 +105,138 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     'workspace.health': () => ({ ok: true, brain: true, senses: true, modelsCount: 3, composioKey: true, gitAvailable: true, issues: [] }),
     'screen.abort': () => ({ ok: true, aborted: true }),
     'screen.reset': () => ({ ok: true, aborted: false, paused: false }),
+    'updates.remove': ({ id }) => { const rows = table('notification'); const i = rows.findIndex((r) => r.id === id); if (i >= 0) rows.splice(i, 1); changed('notification', id); return { id, removed: true }; },
+    'updates.cleanup': () => { const rows = table('notification'); const before = rows.length; for (let i = rows.length - 1; i >= 0; i--) { if (rows[i].read && !rows[i].pinned) rows.splice(i, 1); } changed('notification', '*'); return { removed: before - rows.length }; },
+    'updates.get_retention': () => ({ days: Number(saved['updates.retention_days'] || 3), allowed: [2, 3, 7] }),
+    'updates.set_retention': ({ days }) => { saved['updates.retention_days'] = Number(days) || 3; return { days: saved['updates.retention_days'], pruned: 0 }; },
+    'briefing.get': () => ({ config: saved['briefing.config'] || { enabled: true, time: '07:30', catchUp: true, depth: 'detailed' }, latest: saved['briefing.latest'] || null }),
+    'briefing.configure': (patch) => { saved['briefing.config'] = { ...(saved['briefing.config'] || {}), ...(patch || {}) }; return saved['briefing.config']; },
+    'briefing.generate': () => ({ ok: true, date: '2026-12-21', tiles: [], sections: [] }),
+    'briefing.acknowledge': () => ({ ok: true, seen: true }),
+    'newsletter.get': () => {
+      const defCfg = {
+        title: 'Die Morgenausgabe',
+        morningEnabled: true,
+        time: '08:00',
+        eveningEnabled: true,
+        eveningTime: '20:00',
+        days: [1, 1, 1, 1, 1, 1, 0],
+        schedule: 'every day 08:00',
+        catchUp: true,
+        sections: [
+          { id: 'ai', name: 'KI & Agenten', enabled: true, kicker: 'KI & AGENTEN' },
+          { id: 'depot', name: 'Aktien & Depot', enabled: true, kicker: 'AKTIEN & DEPOT' },
+          { id: 'world', name: 'Welt & Wirtschaft', enabled: true, kicker: 'WELT & WIRTSCHAFT' },
+        ],
+        sources: [
+          { id: 'src-lc', kind: 'RSS', section: 'ai', label: 'beispiel-labor.example', url: 'https://beispiel-labor.example/rss', status: 'ok', storyCount: 14, lastChecked: '08:00' },
+          { id: 'src-cc', kind: 'RSS', section: 'ai', label: 'agentenblatt.example', url: 'https://agentenblatt.example/atom', status: 'ok', storyCount: 6, lastChecked: '08:00' },
+          { id: 'src-fin', kind: 'RSS', section: 'depot', label: 'finanzbeispiel.example', url: 'https://finanzbeispiel.example/rss', status: 'ok', storyCount: 9, lastChecked: '08:00' },
+          { id: 'src-w1', kind: 'RSS', section: 'world', label: 'reiseblatt.example', url: 'https://reiseblatt.example/rss', status: 'ok', storyCount: 11, lastChecked: '08:00' },
+          { id: 'src-w2', kind: 'RSS', section: 'world', label: 'stadtnotiz.example', url: 'https://stadtnotiz.example/rss', status: 'error', error: 'Seit gestern nicht erreichbar', storyCount: 0, lastChecked: '08:00' },
+        ],
+        watchlist: ['Musterwerk AG', 'Nordlicht SE', 'Beispiel ETF Welt'],
+      };
+      const cfg = saved['newsletter.config'] ? { ...defCfg, ...saved['newsletter.config'] } : defCfg;
+      return { config: cfg, editions: saved['newsletter.editions'] || [] };
+    },
+    'newsletter.configure': (patch) => {
+      const cur = handlers['newsletter.get']().config;
+      const next = { ...cur, ...(patch || {}) };
+      if (next.time) next.schedule = `every day ${next.time}`;
+      saved['newsletter.config'] = next;
+      changed('setting', 'newsletter.config');
+      return next;
+    },
+    'newsletter.check_source': ({ id, url } = {}) => {
+      const cfg = handlers['newsletter.get']().config;
+      const src = (cfg.sources || []).find((s) => (id && s.id === id) || (url && s.url === url));
+      if (src) {
+        src.status = 'ok';
+        src.storyCount = src.storyCount || 7;
+        src.lastChecked = now();
+        delete src.error;
+        saved['newsletter.config'] = cfg;
+      }
+      return { ok: true, error: null, source: src || { url, status: 'ok', storyCount: 7, lastChecked: now() }, config: cfg };
+    },
+    'newsletter.run_now': ({ editionType = 'morning' } = {}) => {
+      const cfg = handlers['newsletter.get']().config;
+      const enabled = (cfg.sections || []).filter((s) => s.enabled !== false);
+      const edNum = (saved['newsletter.editions'] || []).length + 1;
+      const isEvening = editionType === 'evening';
+      const pages = (isEvening
+        ? [{ id: 'recap', name: 'Tagesrückblick', kicker: 'ABENDAUSGABE' }, { id: 'projects', name: 'Projekte & Code', kicker: 'PROJEKTE' }, ...enabled]
+        : enabled
+      ).map((sec, idx) => {
+        const srcs = (cfg.sources || []).filter((s) => s.section === sec.id && s.status !== 'error');
+        const empty = !isEvening && srcs.length === 0;
+        const srcLabel = srcs[0]?.label || 'Tandem Workspace';
+        const srcUrl = srcs[0]?.url || '#';
+        const page = {
+          id: sec.id,
+          num: `S. ${idx + 1}`,
+          tab: sec.name,
+          kicker: sec.kicker || sec.name.toUpperCase(),
+          empty,
+          lead: empty ? null : {
+            kicker: sec.kicker || sec.name.toUpperCase(),
+            headline: isEvening ? `Abend-Update: ${sec.name}` : `Aktuelle Meldung aus ${sec.name}`,
+            byline: `Kuratiert aus ${srcLabel} · ${now()}`,
+            paragraphs: [`Zusammenfassung der wichtigsten Entwicklung im Ressort ${sec.name}.`],
+            takeaway: 'Gespeichert in deiner Tagesausgabe — per Chat oder Vorlesen abrufbar.',
+            sourceLabel: srcLabel,
+            url: srcUrl,
+            imageUrl: '',
+          },
+          items: empty ? [] : [
+            { headline: `Weitere Meldung in ${sec.name}`, text: 'Kurzüberblick aus deinen Quellen.', sourceLabel: srcLabel, url: srcUrl },
+          ],
+          sourceCount: srcs.length,
+          unreachableSources: (cfg.sources || []).filter((s) => s.section === sec.id && s.status === 'error').map((s) => ({ label: s.label, url: s.url, error: s.error || 'Nicht erreichbar' })),
+        };
+        if (sec.id === 'depot') {
+          page.watchlist = cfg.watchlist || [];
+          page.tickers = (cfg.watchlist || []).map((sym) => ({ sym, val: null, chg: null }));
+        }
+        return page;
+      });
+      const ed = {
+        id: (isEvening ? 'ed_eve_' : 'ed_') + uid(),
+        kind: 'newsletter',
+        editionType,
+        label: isEvening ? 'Abendausgabe' : 'Newsletter',
+        editionNo: isEvening ? `Abendausgabe #${edNum}` : `Ausgabe #${edNum}`,
+        issueNumber: edNum,
+        date: '2026-12-22',
+        dateLabel: 'Di, 22.12.2026',
+        time: now(),
+        title: isEvening ? 'Die Abendausgabe' : (cfg.title || 'Die Morgenausgabe'),
+        body: `${(cfg.sources || []).length} Quellen in ${pages.length} Ressorts ausgewertet.`,
+        empty: pages.every((p) => p.empty),
+        bullets: pages.filter((p) => p.lead).slice(0, 3).map((p) => ({ headline: p.lead.headline, sourceLabel: p.lead.sourceLabel })),
+        pages,
+        sourceCount: (cfg.sources || []).length,
+      };
+      saved['newsletter.editions'] = [ed, ...(saved['newsletter.editions'] || [])].slice(0, 20);
+      insert('notification', {
+        id: 'upd_ed-' + ed.id,
+        kind: 'newsletter',
+        area: 'newsletter',
+        title: ed.title,
+        body: ed.body,
+        time: ed.time,
+        created_at: new Date().toISOString(),
+        read: false,
+        go: 'updates',
+        bullets: ed.bullets,
+        edition: ed,
+      }, 'system');
+      return ed;
+    },
+    'newsletter.save_context': ({ project }) => ({ ok: true, path: `Projekte/${project || 'Steve'}/context/daily.md`, project: project || 'Steve' }),
+    'newsletter.dossier_now': () => ({ id: 'dos_fake', title: 'Dossier', pages: [] }),
+    'news.podcast': () => ({ ok: true, script: 'Hier ist dein Tandem News-Podcast für heute.' }),
     'voice.catalog': () => ({
       providers: [
         { id: 'gemini', name: 'Gemini TTS & Live', count: 30, hasKey: true, local: false, voices: [{ id: 'Sulafat', name: 'Sulafat', style: 'Warm', lang: 'multi' }, { id: 'Charon', name: 'Charon', style: 'Informative', lang: 'multi' }, { id: 'Puck', name: 'Puck', style: 'Upbeat', lang: 'multi' }] },
@@ -390,10 +523,20 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       emit('voice.state', { state: 'thinking', runId, agent, via });
       chatRuns.set(runId, agent); setStatus(agent, 'running');
       const response = reply(a, text);
+      const stepList = Array.isArray(response.steps) ? response.steps : [];
+      if (stepList.length) {
+        stepList.forEach((stepName, idx) => {
+          setTimeout(() => cancelled.has(runId) || emit('run', {
+            runId, agent, thread: agent, via, kind: 'step',
+            data: { label: stepName, status: 'done', result: idx === 0 ? 'bereit' : '' },
+          }), 40 + idx * 45);
+        });
+      }
       const pieces = response.text.match(/.{1,24}(?:\s|$)/g) || [response.text];
+      const streamStart = stepList.length ? 160 : 100;
       pieces.forEach((piece, index) => setTimeout(() => cancelled.has(runId) || emit('run', {
         runId, agent, thread: agent, via, kind: 'progress', data: { text: pieces.slice(0, index + 1).join('') },
-      }), 100 + index * 90));
+      }), streamStart + index * 90));
       setTimeout(() => {
         if (cancelled.has(runId)) return;
         chatRuns.delete(runId); setStatus(agent, 'idle');
@@ -482,6 +625,18 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     ...wearablesHandlers({ table, insert, changed, fail, uid }),
     ...fitness.handlers,
     ...updatesHandlers({ table, insert: (...a) => insert(...a), changed, fail }),
+    ...tasksHandlers({
+      table,
+      insert: (...a) => insert(...a),
+      changed,
+      fail,
+      uid,
+      getSetting: (k) => (k in saved ? saved[k] : SETTINGS[k]),
+      setSetting: (values) => handlers['settings.set']({ values }),
+      chatSend: (args) => handlers['chat.send'](args),
+      acceptAutomation: (args) => handlers['automation_suggestion.accept'](args),
+      dismissAutomation: (args) => handlers['automation_suggestion.dismiss'](args),
+    }),
   };
 
   const pending = new Map(); // card id -> undo timer

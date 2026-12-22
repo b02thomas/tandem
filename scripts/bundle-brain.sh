@@ -35,12 +35,15 @@ rsync -a --delete \
   --exclude '*/test' \
   "$venv/lib/python3.13/site-packages" "$stage/lib/python3.13/"
 rsync -a --delete ../templates/workspace "$stage/lib/templates/"
+mkdir -p "$stage/lib/shared"
+rsync -a --delete ../shared/ "$stage/lib/shared/"
 # Confirm the installed package contains data used at runtime before Tauri embeds it.
 PATH=/usr/bin:/bin "$stage/bin/python3.13" -IB - <<'PY'
 import tandem_brain.main
+from tandem_brain.safety.policy import load_rules
 from tandem_brain.store import MIGRATIONS
 from tandem_brain.tools.registry import SCHEMAS
 from tandem_brain.workspace.onboarding import TEMPLATE_ROOT
-assert list(MIGRATIONS.glob("*.sql")) and list(SCHEMAS.glob("*.json")) and TEMPLATE_ROOT.is_dir()
+assert list(MIGRATIONS.glob("*.sql")) and list(SCHEMAS.glob("*.json")) and TEMPLATE_ROOT.is_dir() and load_rules()
 PY
 du -sh "$stage"

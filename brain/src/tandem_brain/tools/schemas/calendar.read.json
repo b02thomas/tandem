@@ -1,12 +1,18 @@
 {
   "name": "calendar.read",
   "title": "Read calendar",
-  "description": "Read calendar events from the local Store for an optional day range.",
+  "description": "Read this workspace's calendar events, all of them or a range of weekdays. Use it before you change or delete an event: it returns the event ids.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "start_day": { "type": "string" },
-      "end_day": { "type": "string" }
+      "start_day": {
+        "type": "string",
+        "description": "First weekday as a digit. 0 = Monday, 1 = Tuesday, 2 = Wednesday, 3 = Thursday, 4 = Friday, 5 = Saturday, 6 = Sunday"
+      },
+      "end_day": {
+        "type": "string",
+        "description": "Last weekday as a digit, same numbering"
+      }
     },
     "required": [],
     "additionalProperties": false

@@ -1,15 +1,17 @@
 {
   "name": "log_weight",
   "title": "Log weight",
-  "description": "Log weight. Prototype dialog: weight. log_weight(kg, date)",
+  "description": "Save today's body weight. Earlier days are not possible yet.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "kg": {
-        "type": "number"
+        "type": "number",
+        "description": "Weight in kilograms"
       },
       "date": {
-        "type": "string"
+        "type": "string",
+        "description": "Today's date as YYYY-MM-DD"
       }
     },
     "required": [

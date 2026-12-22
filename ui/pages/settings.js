@@ -16,7 +16,7 @@ J.dlg('__keys', { page: 'settings', title: 'Keyboard shortcuts', sub: 'Global sh
 } }], ok() {} });
 
 /* =================== SETTINGS =================== */
-const ST = { tab: 'appearance', remote: null, remoteErr: '', remoteBusy: false, voiceCat: null, voiceLoading: false, voiceProvider: 'gemini', voiceFilter: '', perms: null, audit: null, backupInfo: null };
+const ST = { tab: 'lang', remote: null, remoteErr: '', remoteBusy: false, voiceCat: null, voiceLoading: false, voiceProvider: 'gemini', voiceFilter: '', perms: null, audit: null, backupInfo: null };
 async function loadSafetyData(force = false) {
   if (!ST.audit || force) {
     request('workspace.audit', { limit: 40 }).then((res) => {
@@ -32,7 +32,23 @@ async function loadSafetyData(force = false) {
     }).catch(() => { ST.perms = {}; });
   }
 }
-const TABS = [['profile', 'Profile', 'user'], ['models', 'Models & sign-ins', 'key'], ['voice', 'Voice & Stimmen', 'mic'], ['appearance', 'Appearance', 'palette'], ['sources', 'Inbox sources', 'inbox'], ['calendar', 'Calendar', 'calendar'], ['chat', 'Chat & avatar', 'chat'], ['orb', 'Floating orb', 'sparkles'], ['notifications', 'Notifications & motion', 'bell'], ['tools', 'Agent tools', 'bot'], ['safety', 'Safety', 'shield'], ['devices', 'Remote & Tailscale', 'activity']];
+const TABS = () => [
+  ['lang', J.t('Sprache', 'Language'), 'globe'],
+  ['appearance', J.t('Darstellung', 'Appearance'), 'palette'],
+  ['chat', J.t('Chat & Agenten', 'Chat and agents'), 'chat'],
+  ['notifications', J.t('Benachrichtigungen', 'Notifications'), 'bell'],
+  ['voice', J.t('Stimme', 'Voice'), 'mic'],
+  ['models', J.t('Modelle & Anmeldung', 'Models & sign-ins'), 'bot'],
+  ['safety', J.t('Sicherheit', 'Safety'), 'shield'],
+  ['profile', J.t('Profil', 'Profile'), 'user'],
+  ['sources', J.t('Posteingang', 'Inbox sources'), 'inbox'],
+  ['calendar', J.t('Kalender', 'Calendar'), 'calendar'],
+  ['orb', J.t('Orb & Kürzel', 'Orb & shortcuts'), 'sparkles'],
+  ['tools', J.t('Agenten-Tools', 'Agent tools'), 'grid'],
+  ['devices', J.t('Fernzugriff', 'Remote & Tailscale'), 'activity'],
+];
+const pickCards = (act, cur, label, items) => `<div class="pick" role="radiogroup" aria-label="${esc(label)}">${items.map(([k, h, s, extra]) => `<button type="button" role="radio" aria-checked="${k === cur}" data-act="${act}" data-v="${esc(k)}">${extra || ''}<b>${h}</b>${s ? `<small>${s}</small>` : ''}</button>`).join('')}</div>`;
+const setSec = (h, p, body = '') => `<section class="set-sec"><h2>${h}</h2><p class="hint">${p}</p>${body}</section>`;
 async function loadVoiceCatalog(force = false) {
   if (ST.voiceLoading || (ST.voiceCat && !force)) return;
   ST.voiceLoading = true;
@@ -172,19 +188,55 @@ function loadLiveTools(force = false) {
 }
 function settingsBody() {
   const S = J.S;
+  if (ST.tab === 'lang') {
+    const lang = J.lang();
+    const replyLang = J.replyLang();
+    return setSec(
+      J.t('Sprache der App', 'App language'),
+      J.t('Gilt sofort für Menüs, Knöpfe, Daten und Beträge.', 'Applies right away to menus, buttons, dates and amounts.'),
+      pickCards('set-lang', lang, J.t('Sprache der App', 'App language'), [
+        ['de', 'Deutsch', '22.12.2026, 1.250,00 €'],
+        ['en', 'English', '22/12/2026, €1,250.00'],
+      ]),
+    ) + setSec(
+      J.t('Sprache der Antworten', 'Reply language'),
+      J.t('In welcher Sprache Tandem und deine Agenten schreiben und sprechen.', 'The language Tandem and your agents write and speak.'),
+      pickCards('set-reply-lang', replyLang, J.t('Sprache der Antworten', 'Reply language'), [
+        ['auto', J.t('Wie meine Nachricht', 'Same as my message'), J.t('Fragst du englisch, antwortet Tandem englisch', 'Ask in German and Tandem replies in German')],
+        ['de', J.t('Immer Deutsch', 'Always German'), ''],
+        ['en', J.t('Immer Englisch', 'Always English'), ''],
+      ]),
+    ) + setSec(
+      J.t('Was im Original bleibt', 'What stays in the original'),
+      J.t('Mails, Chats, Dateien und Zeitungsmeldungen werden nie automatisch übersetzt.', 'Mail, chats, files and news stories are never translated automatically.'),
+    );
+  }
   if (ST.tab === 'models' && J.modelsTab) return J.modelsTab();
   if (ST.tab === 'voice') return voiceTabHtml();
   if (ST.tab === 'profile') {
     const prof = J.profile || {};
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
-    const sbLabel = prof.secondBrainRoot ? `${esc(prof.secondBrainRoot)} · Second Brain on disk` : 'Not configured yet · complete onboarding or choose a folder';
+    const sbLabel = prof.secondBrainRoot ? `${esc(prof.secondBrainRoot)} · Second Brain` : J.t('Noch nicht eingerichtet', 'Not configured yet · complete onboarding or choose a folder');
+    const lang = J.lang();
     return `<div class="row" style="gap:16px;margin-bottom:16px"><span class="av on" style="width:64px;height:64px;font-size:22px;border-radius:18px">${esc(prof.initials || 'TA')}</span><div><b style="font-size:16px">${esc(prof.name || 'Tandem')}</b><div class="small muted">Mac · ${esc(tz)}</div></div></div>
-    ${setRow('Second Brain folder', sbLabel, '<button class="btn sm" data-go="projects">Open Projects</button>')}${setRow('Language', 'UI language; agents answer in the language you write', '<div class="seg sm"><button class="on">Deutsch</button><button>English</button></div>')}${setRow('Main model', 'Sign-ins, API keys and local models are under Models & sign-ins', '<button class="btn sm" data-act="set-tab" data-v="models">Open</button>')}`;
+    ${setRow(J.t('Second-Brain-Ordner', 'Second Brain folder'), sbLabel, `<button class="btn sm" data-go="projects">${J.t('Projekte öffnen', 'Open Projects')}</button>`)}${setRow(J.t('Sprache', 'Language'), J.t('Oberfläche und Antworten', 'UI language and replies'), `<div class="seg sm"><button class="${lang === 'de' ? 'on' : ''}" data-act="set-lang" data-v="de">Deutsch</button><button class="${lang === 'en' ? 'on' : ''}" data-act="set-lang" data-v="en">English</button></div>`)}${setRow(J.t('Hauptmodell', 'Main model'), J.t('Anmeldungen, API-Keys und lokale Modelle unter Modelle & Anmeldung', 'Sign-ins, API keys and local models are under Models & sign-ins'), `<button class="btn sm" data-act="set-tab" data-v="models">${J.t('Öffnen', 'Open')}</button>`)}`;
   }
-  if (ST.tab === 'appearance') return `<div class="lbl" style="margin-bottom:10px">Layout · only V1 and V2</div><div class="grid g2" style="margin-bottom:20px">${[['dark', 'V1 · Geist Dark', '#000', '#0A0A0A', '#111'], ['light', 'V2 · Geist Light', '#FAFAFA', '#FFFFFF', '#F4F4F5']].map(([k, l, a, b, c]) => `<button class="theme-card ${S.theme === k ? 'on' : ''}" data-act="set-theme" data-v="${k}"><div class="tp" style="background:${a}"><i style="width:14%;background:${b};box-shadow:0 0 0 1px rgba(128,128,128,.2)"></i><i style="width:26%;background:${b};box-shadow:0 0 0 1px rgba(128,128,128,.2)"></i><i style="flex:1;background:${c};box-shadow:0 0 0 1px rgba(128,128,128,.2)"></i><i style="width:20%;background:${b};box-shadow:0 0 0 1px rgba(128,128,128,.2)"></i></div><div class="tl">${l}${S.theme === k ? ic('check', 14, 2.4) : ''}</div></button>`).join('')}</div>
-    <div class="lbl" style="margin-bottom:10px">Accent color</div><div class="sw" style="margin-bottom:20px">${[['blue', '#0070F3', 'Blue'], ['amber', '#F59E0B', 'Tandem Amber'], ['emerald', '#10B981', 'Emerald'], ['crimson', '#E11D48', 'Crimson'], ['violet', '#8B5CF6', 'Violet'], ['mono', '#A1A1AA', 'Mono']].map(([k, c, l]) => `<button class="${S.accent === k ? 'on' : ''}" data-act="set-accent" data-v="${k}"><i style="background:${c}"></i>${l}</button>`).join('')}</div>
-    ${setRow('Density', 'Compact fits more rows in Inbox and tables', `<div class="seg sm"><button class="${S.density !== 'compact' ? 'on' : ''}" data-act="set-density" data-v="comfortable">Comfortable</button><button class="${S.density === 'compact' ? 'on' : ''}" data-act="set-density" data-v="compact">Compact</button></div>`)}
-    ${setRow('Sidebar', 'Click the orb logo at the top of the rail to toggle it', tog(!S.sideOff, 'toggle-side'))}${setRow('Right pane (Parallel Subagent)', 'Toggle with the panel button in the title bar', tog(!S.rightOff, 'toggle-right'))}`;
+  if (ST.tab === 'appearance') return setSec(
+    'Design',
+    J.t('Gilt für alle Fenster.', 'Applies to all windows.'),
+    pickCards('set-theme', S.theme, 'Design', [
+      ['dark', J.t('Dunkel', 'Dark'), '', '<span class="th-p"><i></i><i></i><i></i></span>'],
+      ['light', J.t('Hell', 'Light'), '', '<span class="th-p l"><i></i><i></i><i></i></span>'],
+    ]),
+  ) + setSec(
+    J.t('Akzentfarbe', 'Accent colour'),
+    J.t('Für Auswahl, Schalter und Fortschritt.', 'For selection, switches and progress.'),
+    `<div class="sw">${[['blue', '#0070F3', J.t('Blau', 'Blue')], ['amber', '#F59E0B', J.t('Bernstein', 'Amber')], ['emerald', '#10B981', J.t('Grün', 'Green')], ['crimson', '#E11D48', J.t('Rot', 'Red')], ['violet', '#8B5CF6', J.t('Violett', 'Violet')], ['mono', '#A1A1AA', J.t('Grau', 'Mono')]].map(([k, c, l]) => `<button class="${S.accent === k ? 'on' : ''}" data-act="set-accent" data-v="${k}"><i style="background:${c}"></i>${l}</button>`).join('')}</div>`,
+  ) + setSec(
+    J.t('Zeilenabstand', 'Row spacing'),
+    J.t('Kompakt zeigt mehr Zeilen auf einmal.', 'Compact shows more rows at once.'),
+    `<div class="seg sm"><button class="${S.density !== 'compact' ? 'on' : ''}" data-act="set-density" data-v="comfortable">Normal</button><button class="${S.density === 'compact' ? 'on' : ''}" data-act="set-density" data-v="compact">${J.t('Kompakt', 'Compact')}</button></div>`,
+  ) + `<div style="margin-top:20px">${setRow(J.t('Navigation anzeigen', 'Show navigation sidebar'), J.t('Über das Symbol oben links ein- oder ausklappbar', 'Collapse or expand via the top-left panel button'), tog(!S.sideOff, 'toggle-side'))}${setRow(J.t('Kontext-Leiste rechts', 'Context panel on the right'), J.t('Zeigt Seitenkontext und laufende Agenten', 'Shows page context and running agents'), tog(!S.rightOff, 'toggle-right'))}</div>`;
   if (ST.tab === 'sources') { const inboxApps = Object.keys(J.APPS).filter((id) => J.APPS[id].inbox); return `<div class="small sub" style="margin-bottom:12px">Choose which apps and accounts feed the unified Inbox. An app can have several accounts; each message is labelled with its account.</div>${inboxApps.map((id) => { const c = J.conn[id]; return `<div class="srcblk">${setRow(`<span class="row" style="gap:10px">${J.tile(id, 24)}${J.APPS[id].name}</span>`, c ? `${J.acctLbl(c)} · ${c.accts.filter((x) => x.on).length} in Inbox` : 'Not connected', c ? tog(S.sources.includes(id), 'src-tog', `data-a="${id}"`) : `<button class="btn sm" data-go="apps" data-connect="${id}">Connect</button>`)}${c ? `<div class="accts ${S.sources.includes(id) ? '' : 'off'}">${c.accts.map((x, i) => `<div class="acct"><span class="dot ${x.on ? 'g' : ''}"></span><b>${esc(x.n)}</b><span class="tiny muted sp">${esc(x.d)}</span><span class="tiny muted">In Inbox</span>${tog(x.on, 'acct-tog', `data-a="${id}" data-i="${i}"`)}<button class="ib sm" data-act="acct-rm" data-a="${id}" data-i="${i}" title="Remove account">${ic('x', 13)}</button></div>`).join('')}<button class="btn xs ghost" data-dlg="account" data-app="${id}">${ic('plus', 11)}Add ${J.APPS[id].name} account</button></div>` : ''}</div>`; }).join('')}`; }
   if (ST.tab === 'calendar') { const hrs = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i); const sel = (k, list) => `<select class="inp" style="width:96px" data-in="cal-h" data-k="${k}">${list.map((h) => `<option value="${h}" ${S[k] === h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select>`;
     return `<div class="lbl" style="margin-bottom:10px">Visible hours in Week view</div><div class="sw" style="margin-bottom:12px">${[['Work', 8, 19], ['Day', 7, 22], ['Early bird', 5, 21], ['Full day', 0, 24]].map(([l, a, b]) => `<button class="${S.calH0 === a && S.calH1 === b ? 'on' : ''}" data-act="cal-preset" data-a="${a}" data-b="${b}">${l}<span class="tiny muted">${String(a).padStart(2, '0')}–${String(b).padStart(2, '0')}</span></button>`).join('')}</div>
@@ -212,9 +264,24 @@ function settingsBody() {
   }
   if (ST.tab === 'notifications') {
     const np = S.notifPrefs;
-    return `<div class="lbl" style="margin-bottom:6px">Banners</div>${[['priority', 'Priority messages', 'Only threads that score Priority'], ['renewal', 'Renewals & due dates', '7 days before a subscription renews'], ['guardrail', 'Recovery guardrails', 'When a guardrail proposes a change'], ['subagent', 'Parallel Subagent finished', 'Background work done'], ['suggestion', 'Automation suggestions', 'New pattern found overnight'], ['quiet', 'Quiet hours 22:00–07:00', 'Everything waits in the notification center']].map(([k, t, s]) => setRow(t, s, tog(np[k] !== false, 'set-notif', `data-k="${k}"`))).join('')}
-      <div class="lbl" style="margin:20px 0 6px">Motion map · press play to preview</div>
-      ${[['Toast banner', 'Slides in from the right, auto-hides after 5 s', 'demo-toast'], ['Approve & File', 'A label flies from the row to its destination in the sidebar', 'demo-fly'], ['Approve & Send', 'Draft lifts, turns into a “Sent” line', 'demo-send'], ['Event shift', 'Event slides to its new slot after approval', 'demo-shift'], ['Orb pulse', 'The orb pulses when Tandem wants attention', 'demo-pulse'], ['Parallel Subagent lane', 'Progress bar fills, turns green, toast on finish', 'run-sub'], ['Window close / open', 'Window scales down, orb detaches and follows the cursor', 'close-win']].map(([n, d, a]) => `<div class="anim-row"><button class="btn xs" data-act="${a}">${ic('play', 10)}Play</button><b style="width:170px">${n}</b><span class="sub sp">${d}</span></div>`).join('')}`;
+    const ttl = Number(ST.updRetention || 3);
+    const ttlCtrl = `<div class="seg">${[2, 3, 7].map((d) => `<button class="${ttl === d ? 'on' : ''}" data-act="set-upd-ttl" data-d="${d}">${J.t(`Nach ${d} Tagen`, `After ${d} days`)}</button>`).join('')}</div>`;
+    return setSec(
+      J.t('Gelesene Updates entfernen', 'Remove read updates'),
+      J.t('Danach verschwinden ältere Newsletter, Berichte und Hinweise von selbst.', 'Older newsletters, reports and notices disappear automatically after this time.'),
+      ttlCtrl,
+    ) + setSec(
+      J.t('Mitteilungen auf dem Mac', 'Notifications on the Mac'),
+      J.t('Nur bei Dingen, die auf dich warten.', 'Only for things that are waiting for you.'),
+      [
+        ['priority', J.t('Wichtige Nachrichten', 'Priority messages'), J.t('Nur Nachrichten mit hoher Priorität', 'Only threads that score Priority')],
+        ['renewal', J.t('Abo-Verlängerungen & Fristen', 'Renewals & due dates'), J.t('7 Tage vor einer Verlängerung', '7 days before a subscription renews')],
+        ['guardrail', J.t('Schutzregeln (Erholung)', 'Recovery guardrails'), J.t('Wenn eine Schutzregel eine Anpassung vorschlägt', 'When a guardrail proposes a change')],
+        ['subagent', J.t('Hintergrund-Agent fertig', 'Parallel Subagent finished'), J.t('Wenn ein längerer Lauf beendet ist', 'Background work done')],
+        ['suggestion', J.t('Automations-Vorschläge', 'Automation suggestions'), J.t('Wenn ein neues Muster erkannt wurde', 'New pattern found overnight')],
+        ['quiet', J.t('Nachts stumm (22:00 bis 07:00)', 'Mute at night (22:00 to 07:00)'), J.t('Alles wartet in den Mitteilungen', 'Everything waits in the notification center')],
+      ].map(([k, title, sub]) => setRow(title, sub, tog(np[k] !== false, 'set-notif', `data-k="${k}"`))).join(''),
+    ) + `<details class="ctxjson" style="margin-top:20px"><summary><span class="lbl">${J.t('Bewegungs-Vorschau', 'Motion preview')}</span>${ic('chevd', 13)}</summary><div style="padding:8px 12px 12px">${[['Toast banner', J.t('Gleitet rechts ein, blendet nach 5 s aus', 'Slides in from the right, auto-hides after 5 s'), 'demo-toast'], ['Approve & File', J.t('Label fliegt in den Zielordner', 'A label flies from the row to its destination in the sidebar'), 'demo-fly'], ['Approve & Send', J.t('Entwurf wechselt in Gesendet', 'Draft lifts, turns into a “Sent” line'), 'demo-send'], ['Event shift', J.t('Termin gleitet auf neuen Slot', 'Event slides to its new slot after approval'), 'demo-shift'], ['Orb pulse', J.t('Orb pulsiert bei Hinweis', 'The orb pulses when Tandem wants attention'), 'demo-pulse'], ['Parallel Subagent lane', J.t('Fortschrittsbalken läuft durch', 'Progress bar fills, turns green, toast on finish'), 'run-sub']].map(([n, d, a]) => `<div class="anim-row"><button class="btn xs" data-act="${a}">${ic('play', 10)}${J.t('Abspielen', 'Play')}</button><b style="width:170px">${n}</b><span class="sub sp">${d}</span></div>`).join('')}</div></details>`;
   }
   if (ST.tab === 'tools') {
     if (LIVE_TOOLS === null) { loadLiveTools(); }
@@ -261,9 +328,9 @@ function settingsBody() {
   return remoteTabHtml();
 }
 J.page('settings', {
-  title: 'Settings', icon: 'gear', sub: () => TABS.find((t) => t[0] === ST.tab)[1],
+  title: () => J.t('Einstellungen', 'Settings'), icon: 'gear', sub: () => (TABS().find((t) => t[0] === ST.tab) || TABS()[0])[1],
   onGo: (o) => { if (o.tab) ST.tab = o.tab; if (J.isRemote && ST.tab === 'orb') ST.tab = 'devices'; if (ST.tab === 'devices' && !J.isRemote) loadRemote(true); if (ST.tab === 'tools') loadLiveTools(true); if (ST.tab === 'voice') loadVoiceCatalog(true); if (ST.tab === 'safety') loadSafetyData(true); },
-  render() { J.setCtx({ activeView: 'settings', tab: ST.tab, selection: null }); const tabs = J.isRemote ? TABS.filter(([k]) => ['devices', 'appearance', 'chat'].includes(k)) : TABS; return `<div style="display:flex;gap:28px;max-width:1040px"><nav class="setnav">${tabs.map(([k, l, i]) => `<button class="${ST.tab === k ? 'on' : ''}" data-act="set-tab" data-v="${k}">${ic(i, 15)}${l === 'Remote & Tailscale' && J.isRemote ? 'Web-Client' : l}</button>`).join('')}</nav><div class="sp" style="min-width:0">${settingsBody()}</div></div>`; },
+  render() { J.setCtx({ activeView: 'settings', tab: ST.tab, selection: null }); const allTabs = TABS(); const tabs = J.isRemote ? allTabs.filter(([k]) => ['lang', 'devices', 'appearance', 'chat'].includes(k)) : allTabs; return `<div style="display:flex;gap:28px;max-width:1040px"><nav class="setnav" aria-label="${J.t('Einstellungen', 'Settings')}">${tabs.map(([k, l, i]) => `<button class="${ST.tab === k ? 'on' : ''}" data-act="set-tab" data-v="${k}" ${ST.tab === k ? 'aria-current="page"' : ''}>${ic(i, 15)}${k === 'devices' && J.isRemote ? 'Web-Client' : l}</button>`).join('')}</nav><div class="sp" style="min-width:0">${settingsBody()}</div></div>`; },
   prd: {
     goal: 'All personal configuration in one place, reached only through the gear at the bottom of the sidebar.',
     functions: ['Profile, Second Brain folder, language, main model', 'Appearance: V1 Dark / V2 Light + 6 accent colors + density (theme is never in a page header)', 'Inbox sources: add/remove apps and several accounts per app (e.g. Outlook · Uni + Work)', 'Calendar: visible hours (presets or custom), working hours, default event length', 'Chat & avatar: 4 chat styles with live previews, 4 Tandem avatars', 'Floating orb: color, follow cursor, dock in ask bar, hotkeys', 'Notifications & motion: banner types, quiet hours, motion map with previews', 'Agent tools: every dialog → tool signature', 'Safety and iPhone/CarPlay pairing'],
@@ -359,6 +426,8 @@ J.inp['set-hk'] = async (el) => {
 };
 const setP = async (k, v) => { await J.set({ [k]: v }); J.drawOrb(); J.render(); };
 J.act['set-theme'] = (el) => setP('theme', el.dataset.v);
+J.act['set-lang'] = async (el) => { const v = el.dataset.v === 'en' ? 'en' : 'de'; await J.set({ 'ui.lang': v }); J.render(); };
+J.act['set-reply-lang'] = async (el) => { const v = ['auto', 'de', 'en'].includes(el.dataset.v) ? el.dataset.v : 'auto'; await J.set({ 'ui.replyLang': v }); J.refresh(); };
 J.act['set-accent'] = (el) => setP('accent', el.dataset.v);
 J.act['set-density'] = (el) => setP('density', el.dataset.v);
 J.act['set-orb'] = (el) => setP('orbTheme', el.dataset.v);
@@ -366,6 +435,12 @@ J.act['set-av'] = (el) => setP('jarvisAv', el.dataset.v);
 J.act['set-follow'] = () => setP('orbFollow', !J.S.orbFollow);
 J.act['set-orbshow'] = () => setP('orbShow', !J.S.orbShow);
 J.act['set-notif'] = (el) => { const np = J.S.notifPrefs, k = el.dataset.k; J.set({ notifPrefs: { ...np, [k]: np[k] === false } }).then(J.refresh); };
+J.act['set-upd-ttl'] = async (el) => {
+  const days = Number(el.dataset.d);
+  ST.updRetention = days;
+  try { await request('updates.set_retention', { days }); J.toast({ kind: 'ok', title: `Auto-Ablauf: ${days} Tage`, body: 'Ältere Updates werden automatisch entfernt.' }); } catch (e) { J.toast({ kind: 'warn', title: 'Nicht gespeichert', body: e.message || String(e) }); }
+  J.refresh();
+};
 J.act['demo-toast'] = () => J.notify({ kind: 'priority', title: 'Priority · Verein', body: 'Example banner.', go: 'inbox' });
 J.act['demo-fly'] = (el) => J.fly(el, '.si[data-nav="projects"]', 'Rechnung → Admin & Finanzen');
 J.act['demo-send'] = () => J.go('inbox', { thread: 't1' });

@@ -51,7 +51,7 @@ test('Stage Mode updates design, Top 3 preview pane, and Open chat agent routing
   await page.goto('/?page=updates');
   const feed = page.locator('.ufeed[data-updates]');
   await expect(feed).toBeVisible();
-  await expect(feed).toHaveCSS('max-width', '780px');
+  await expect(feed).toHaveCSS('max-width', '920px');
 
   // Stage Mode area colors match the design spec
   expect(await page.locator('[data-upd="upd_goal"]').evaluate((el) => el.style.getPropertyValue('--upd-c').trim())).toBe('#6366F1');

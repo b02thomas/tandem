@@ -46,12 +46,14 @@ class Cards:
         resume_run: Callable[[dict[str, Any]], Any] | None = None,
         clock: Any = None,
         reject_run: Callable[[dict[str, Any]], Any] | None = None,
+        on_notify: Callable[[str, dict[str, Any]], Any] | None = None,
     ):
         self.root = Path(root).expanduser().resolve()
         self.folder = self.root / "Prepared"
         self.store = store
         self.resume_run = resume_run
         self.reject_run = reject_run
+        self.on_notify = on_notify
         self.clock = clock or _RealClock()
         self._lock = threading.RLock()
         self._processing: set[str] = set()
@@ -251,6 +253,15 @@ class Cards:
                     self._write(path, card, body)
                     self._index(path)
                 self._processing.discard(card_id)
+            if self.on_notify is not None:
+                try:
+                    self.on_notify("notify", {
+                        "kind": "warn",
+                        "title": f"Aktion fehlgeschlagen: {card.get('title') or card_id}",
+                        "body": f"{error} — Karte wurde wieder geöffnet.",
+                    })
+                except Exception:
+                    pass
             return
         with self._lock:
             card, path = self._required(card_id)

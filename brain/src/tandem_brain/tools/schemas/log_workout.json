@@ -1,24 +1,29 @@
 {
   "name": "log_workout",
   "title": "Add workout",
-  "description": "Add or update a workout idempotently (deduplicates by date/day + sport + title). Do not log rest days. log_workout(day, sport, title, duration_min, date?, exercises[] | distance_km, rpe?, done?)",
+  "description": "Add one training session, or update the one with the same day, sport and title. Call it once per session; a plan for a week needs one call for every training day. Never log rest days.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "day": {
-        "type": "integer"
+        "type": "integer",
+        "description": "0 = Monday, 1 = Tuesday, 2 = Wednesday, 3 = Thursday, 4 = Friday, 5 = Saturday, 6 = Sunday"
       },
       "date": {
-        "type": "string"
+        "type": "string",
+        "description": "Date as YYYY-MM-DD. Give it whenever you know it: it decides the week, and its weekday replaces day"
       },
       "sport": {
-        "type": "string"
+        "type": "string",
+        "description": "For example strength, run, cycling, swim"
       },
       "title": {
-        "type": "string"
+        "type": "string",
+        "description": "Name of the session, for example Push or Easy run"
       },
       "duration_min": {
-        "type": "number"
+        "type": "number",
+        "description": "Planned or actual length in minutes"
       },
       "exercises": {
         "type": "array",
@@ -26,20 +31,26 @@
         "items": {
           "type": "array",
           "items": {
-            "type": ["string", "number"]
+            "type": [
+              "string",
+              "number"
+            ]
           },
           "minItems": 4,
           "maxItems": 6
         }
       },
       "distance_km": {
-        "type": "number"
+        "type": "number",
+        "description": "Distance for endurance sessions"
       },
       "rpe": {
-        "type": "number"
+        "type": "number",
+        "description": "Effort from 1 to 10"
       },
       "done": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "true only if the user already did it"
       }
     },
     "required": [

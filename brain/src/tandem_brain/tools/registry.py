@@ -11,10 +11,13 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from tandem_brain.calc.calendar import calendar_week
 from tandem_brain.automations import CATEGORIES, NO_FOLDER, default_category, folder_name
+from tandem_brain import tasks
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import ReadOnly, below
 from tandem_brain.screen import FreefallScreenEngine
@@ -38,7 +41,7 @@ REACH.update(dict.fromkeys((
     "calendar.read", "calendar.update", "calendar.delete",
     "create_automation", "create_event", "create_file", "create_folder", "create_project", "draft_message",
     "export_accounting", "import_bank_csv", "import_health", "inbox.draft", "log_meal", "log_sleep", "log_vitals",
-    "log_weight", "log_workout", "mail.assign_project", "mail.triage_batch", "save_week_template", "set_weekly_goals", "spawn_agent",
+    "log_weight", "log_workout", "mail.assign_project", "mail.triage_batch", "save_week_template", "set_weekly_goals",
     "tasks.create", "tasks.list", "tasks.complete",
     "doc.create_pdf", "doc.create_docx", "doc.create_xlsx", "doc.create_pptx", "doc.read",
     "project.onboard",
@@ -107,6 +110,8 @@ def _signature(schema: dict[str, Any]) -> inspect.Signature:
     for name in ordered:
         spec = schema["properties"][name]
         annotation = _annotation(spec)
+        if spec.get("description"):
+            annotation = Annotated[annotation, Field(description=spec["description"])]
         params.append(inspect.Parameter(name, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=annotation, default=inspect.Parameter.empty if name in required else None))
     return inspect.Signature(params, return_annotation=Any)
 
@@ -169,6 +174,7 @@ def _invoke(
     home: Path | None = None,
     publish_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> Any:
+    args = {key: value for key, value in args.items() if value is not None}  # left out, so the defaults below apply
     if name in CONNECTOR_TOOLS:
         return {"status": "not_connected", "tool": name}
     if name == "calendar.read":
@@ -198,47 +204,11 @@ def _invoke(
         store.apply({"entity": "event", "op": "delete", "id": eid}, by="agent")
         return {"ok": True, "deleted": eid}
     if name == "tasks.create":
-        title = str(args["title"]).strip()
-        if not title:
-            raise CommandError("bad_args", "Task title is required")
-        tasks = list(store.settings_get().get("workspace.tasks") or [])
-        item = {
-            "id": _id(),
-            "title": title,
-            "due": str(args.get("due") or "").strip(),
-            "project": str(args.get("project") or "").strip(),
-            "notes": str(args.get("notes") or "").strip(),
-            "status": "open",
-            "createdAt": datetime.now().astimezone().isoformat(timespec="seconds"),
-        }
-        tasks.append(item)
-        store.settings_set({"workspace.tasks": tasks}, by="agent")
-        return item
+        return tasks.tool_create(store, args)
     if name == "tasks.list":
-        status = str(args.get("status") or "open").strip().lower()
-        proj = str(args.get("project") or "").strip()
-        tasks = list(store.settings_get().get("workspace.tasks") or [])
-        filtered = [
-            t for t in tasks
-            if isinstance(t, dict)
-            and (status in {"", "all"} or str(t.get("status") or "open").lower() == status)
-            and (not proj or str(t.get("project") or "") == proj)
-        ]
-        return {"count": len(filtered), "tasks": filtered}
+        return tasks.tool_list(store, args)
     if name == "tasks.complete":
-        tid = str(args["task_id"]).strip()
-        tasks = list(store.settings_get().get("workspace.tasks") or [])
-        updated = None
-        for t in tasks:
-            if isinstance(t, dict) and t.get("id") == tid:
-                t["status"] = "done"
-                t["completedAt"] = datetime.now().astimezone().isoformat(timespec="seconds")
-                updated = t
-                break
-        if updated is None:
-            raise CommandError("not_found", f"No task {tid}")
-        store.settings_set({"workspace.tasks": tasks}, by="agent")
-        return updated
+        return tasks.tool_complete(store, args)
     if name == "app.open":
         import subprocess
         target = str(args["target"]).strip()
@@ -344,8 +314,6 @@ def _invoke(
         for row in store.read({"entity": "invoice"}):
             writer.writerow([row["vendor"], row["amt"], row["date"], row["due"], row["cat"], str(row["tax"]).lower(), row["status"]])
         return {"filename": f"accounting-{_slug(args['period'])}.csv", "mime_type": "text/csv", "content": stream.getvalue()}
-    if name == "spawn_agent":
-        return _insert(store, "agent", {"id": _slug(args["name"]), "name": args["name"], "role": args["role"], "model": args["model"], "av": "AG", "scopes": args.get("scopes", []), "sandbox": args["sandbox_policy"], "color": args.get("avatar")})
     if name == "draft_message":
         return _insert(store, "message", {"id": _id(), "agent": "main", "day": date.today().isoformat(), "who": "main", "text": f"Draft to {args['to']} via {args['channel']}\n{args.get('subject', '')}\n{args['body']}"})
     if name == "add_triage_rule":

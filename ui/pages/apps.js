@@ -26,6 +26,9 @@ const TOOLKIT_MAP = {
   linear: 'linear',
   notion: 'notion',
   dropbox: 'dropbox',
+  linkedin: 'linkedin',
+  x: 'twitter',
+  vercel: 'vercel',
 };
 const PRIORITY_ORDER = ['outlook', 'gmail', 'gcal', 'drive', 'acal'];
 // Outlook Calendar shares the Outlook toolkit and account; a linked Outlook account belongs to the Outlook app.

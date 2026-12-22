@@ -19,6 +19,7 @@ class RunTokens:
         self._scopes: dict[str, Any] = {}
         self._approvals: dict[str, frozenset[str]] = {}
         self._meta: dict[str, dict[str, str]] = {}
+        self._profiles: dict[str, Any] = {}
         self._lock = threading.Lock()
 
     def mint(
@@ -29,6 +30,7 @@ class RunTokens:
         run_id: str = "",
         agent_id: str = "",
         approval_tools: Iterable[str] = (),
+        profile: Any = None,
     ) -> str:
         token = secrets.token_hex(32)
         with self._lock:
@@ -39,7 +41,14 @@ class RunTokens:
                 self._approvals[token] = frozenset(approval_tools)
             if run_id or agent_id:
                 self._meta[token] = {"run_id": run_id, "agent_id": agent_id}
+            if profile is not None:
+                self._profiles[token] = profile
         return token
+
+    def profile_for(self, token: str | None) -> Any:
+        """The agent's SandboxProfile the token was minted with, or None."""
+        with self._lock:
+            return self._profiles.get(token or "")
 
     def scope_for(self, token: str | None) -> Any:
         """The agent's file scope the token was minted with, or None (no scope, unknown or revoked token)."""

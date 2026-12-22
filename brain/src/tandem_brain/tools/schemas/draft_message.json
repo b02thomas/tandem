@@ -1,24 +1,29 @@
 {
   "name": "draft_message",
   "title": "Compose",
-  "description": "Compose. Prototype dialog: compose. draft_message(channel, to, subject, body, project?)",
+  "description": "Write a message draft into the chat. It is not sent and not saved in the mailbox; for a mail use the mail tools or inbox.draft.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "channel": {
-        "type": "string"
+        "type": "string",
+        "description": "For example email or whatsapp"
       },
       "to": {
-        "type": "string"
+        "type": "string",
+        "description": "Recipient"
       },
       "subject": {
-        "type": "string"
+        "type": "string",
+        "description": "Subject line"
       },
       "body": {
-        "type": "string"
+        "type": "string",
+        "description": "The finished text"
       },
       "project": {
-        "type": "string"
+        "type": "string",
+        "description": "Project id"
       }
     },
     "required": [

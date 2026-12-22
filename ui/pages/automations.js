@@ -59,12 +59,13 @@ function groups(rows) {
 
 function suggestions() {
   const sg = J.auto.sugg.filter((s) => F.cat === 'all' || (s.category || 'system') === F.cat);
-  if (!sg.length) return '<div class="card empty auto-none">No new suggestions. Tandem looks for repeated actions once a night.</div>';
-  return `<div class="auto-sugg">${sg.map((s) => `<div class="sugg" id="sg-${esc(s.id)}"><div class="row"><span class="nk">${ic('sparkles', 14)}</span><b style="font-size:13px" class="sp">${esc(s.title)}</b>${s.category ? `<span class="pill">${esc(CAT[s.category]?.label || s.category)}</span>` : ''}</div>
+  const de = J.lang() === 'de';
+  if (!sg.length) return `<div class="card empty auto-none">${de ? 'Keine neuen Vorschläge. Tandem sucht einmal pro Nacht nach wiederkehrenden Aktionen.' : 'No new suggestions. Tandem looks for repeated actions once a night.'}</div>`;
+  return `<div class="auto-sugg">${sg.map((raw) => { const s = J.suggText(raw); return `<div class="sugg" id="sg-${esc(s.id)}"><div class="row"><span class="nk">${ic('sparkles', 14)}</span><b style="font-size:13px" class="sp">${esc(s.title)}</b>${s.category ? `<span class="pill">${esc(CAT[s.category]?.label || s.category)}</span>` : ''}</div>
     <span class="small sub" style="line-height:1.5">${esc(s.why)}</span><div class="chips">${(s.ev || []).map((e) => `<span class="pill">${esc(e)}</span>`).join('')}</div>
-    <div class="toolbox" style="padding:7px 9px"><span class="tiny"><b>When</b> ${esc(s.tl)} → <b>then</b> ${esc(s.act)}</span></div>
-    <label class="fld">Runs in folder<select data-sugg-dir="${esc(s.id)}" aria-label="Folder for ${esc(s.title)}">${dirOptions(SDIR[s.id] ?? s.project ?? '')}</select></label>
-    <div class="row"><button class="btn sm p" data-act="sugg-ok" data-s="${esc(s.id)}">Accept</button><span class="sp"></span><button class="btn sm ghost" data-act="sugg-no" data-s="${esc(s.id)}">Dismiss</button></div></div>`).join('')}</div>`;
+    <div class="toolbox" style="padding:7px 9px"><span class="tiny"><b>${de ? 'Wenn' : 'When'}</b> ${esc(s.tl)} → <b>${de ? 'dann' : 'then'}</b> ${esc(s.act)}</span></div>
+    <label class="fld">${de ? 'Läuft in Ordner' : 'Runs in folder'}<select data-sugg-dir="${esc(s.id)}" aria-label="Folder for ${esc(s.title)}">${dirOptions(SDIR[s.id] ?? s.project ?? '')}</select></label>
+    <div class="row"><button class="btn sm p" data-act="sugg-ok" data-s="${esc(s.id)}">${de ? 'Übernehmen' : 'Accept'}</button><span class="sp"></span><button class="btn sm ghost" data-act="sugg-no" data-s="${esc(s.id)}">${de ? 'Verwerfen' : 'Dismiss'}</button></div></div>`; }).join('')}</div>`;
 }
 
 function runLog() {
@@ -116,11 +117,12 @@ document.addEventListener('change', (e) => {
 });
 
 J.act['sugg-ok'] = async (el) => {
-  const s = J.auto.sugg.find((x) => x.id === el.dataset.s); if (!s) return;
+  const raw = J.auto.sugg.find((x) => x.id === el.dataset.s); if (!raw) return;
+  const s = J.suggText(raw);
   const project = SDIR[s.id] ?? s.project ?? '';
   try {
     await request('automation_suggestion.accept', { id: s.id, project: project || null });
-    J.toast({ kind: 'ok', title: 'Automation created', body: `${s.title} · ${dirName(project)}` });
+    J.toast({ kind: 'ok', title: J.lang() === 'de' ? 'Automation erstellt' : 'Automation created', body: `${s.title} · ${dirName(project)}` });
     rerender();
   } catch (error) { fail('Could not accept')(error); }
 };
@@ -138,20 +140,30 @@ J.act['auto-run'] = async (el) => {
   catch (error) { fail('Run could not start')(error); }
 };
 
+J.act['auto-preset'] = (el) => {
+  const inp = J.$('#dlg [data-k="detail"]');
+  if (inp) { inp.value = el.dataset.v || ''; inp.focus(); }
+};
 const SCHEDULES = [['schedule', 'Schedule'], ['mail', 'New message'], ['calendar', 'Calendar'], ['health', 'Health metric'], ['heartbeat', 'Heartbeat']];
 J.dlg('automation', { page: 'automations', title: 'New automation', sub: 'When something happens, Tandem does something in one folder. You choose the model and how much it may do alone.', tool: 'automation.create(name, trigger, action, approval, category, project, model)', ok_label: 'Create',
   fields: (d) => {
     loadModels();
     const t = d.trig || 'schedule';
     const models = MODELS || []; // no code-only runs until the brain registers code actions
-    return [{ k: 'name', label: 'Name', val: d.name || '', ph: 'e.g. Friday finance check' },
+    const presets = t === 'schedule'
+      ? ['every day 08:00', 'every day 20:00', 'Mon 09:00', 'Fri 16:00', 'Sun 18:00']
+      : t === 'heartbeat'
+        ? ['every 15 min', 'every 30 min', 'every 1 hour']
+        : [];
+    return [{ k: 'name', label: 'Name', val: d.name || '', ph: 'e.g. Daily briefing or Friday finance check' },
       { k: 'trig', label: 'When', type: 'seg', rerender: true, val: t, opts: SCHEDULES },
-      { k: 'detail', label: { schedule: 'Time', mail: 'Message matches', calendar: 'Calendar condition', health: 'Metric condition', heartbeat: 'Check every' }[t], val: d.detail || { schedule: 'Fri 16:00', mail: 'keywords: Rechnung, Mahnung', calendar: 'event has attendees and no agenda', health: 'Readiness < 70%', heartbeat: 'Every 30 min' }[t] },
+      { k: 'detail', label: { schedule: 'Time (daily, weekday, or interval)', mail: 'Message matches', calendar: 'Calendar condition', health: 'Metric condition', heartbeat: 'Check every' }[t], val: d.detail || { schedule: 'every day 08:00', mail: 'keywords: Rechnung, Mahnung', calendar: 'event has attendees and no agenda', health: 'Readiness < 70%', heartbeat: 'every 30 min' }[t], ph: t === 'schedule' ? 'every day 08:00, Mon 09:00, every 30 min' : '' },
+      ...(presets.length ? [{ type: 'html', html: `<div class="sched-presets" role="group" aria-label="Quick schedules">${presets.map((p) => `<button type="button" class="chip" data-act="auto-preset" data-v="${esc(p)}">${esc(p)}</button>`).join('')}</div>` }] : []),
       { k: 'act', label: 'Then', type: 'select', opts: ['Draft a reply', 'Summarize and post to Tandem DM', 'File into the project folder', 'Send me a reminder', 'Run a skill', 'Propose a calendar change'] },
       { type: 'row', items: [
         { k: 'category', label: 'Category', type: 'select', val: d.category || (F.cat === 'all' ? (t === 'mail' ? 'mail' : 'system') : F.cat), opts: CATS.map(([id, label]) => [id, label]) },
         { k: 'project', label: 'Folder', type: 'select', val: d.project ?? (F.dir === '*' ? '' : F.dir), opts: [['', 'No folder'], ...projects().map((p) => [p.id, p.name])] }] },
-      { k: 'model', label: 'Model', type: 'select', val: d.model || models[0] || '', opts: models.length ? models.map((m) => [m, m]) : [['', LOADING || MODELS === null ? 'Loading models…' : 'No model available – sign in under Settings']] },
+      { k: 'model', label: 'Model', type: 'searchable_select', val: d.model || models[0] || '', ph: 'Search models (e.g. sonnet, flash, gpt-6, codex)…', empty: LOADING || MODELS === null ? 'Loading models…' : 'No model available – sign in under Settings', opts: models.map((m) => [m, m]) },
       { k: 'ap', label: 'Approval', type: 'seg', opts: ['Always ask', 'Drafts only', 'No external effect'], val: 'Always ask' }];
   },
   async ok(v, d) {

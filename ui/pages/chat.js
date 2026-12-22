@@ -11,6 +11,132 @@ Object.defineProperty(J, 'threads', { get: () => Object.groupBy(read('message'),
 J.typing = null;
 J.chatStreams = Object.create(null);
 J.chatRunThreads = Object.create(null);
+const CHAT_RUN_META = Object.create(null); // threadId -> { startedAt, steps: [{label, result, status}], currentLabel, echo, echoFail, askCardId }
+let chatTimer = 0;
+let chatStickBottom = true;
+
+function ensureChatMeta(threadId, label) {
+  if (!CHAT_RUN_META[threadId]) {
+    CHAT_RUN_META[threadId] = {
+      startedAt: Date.now(),
+      steps: [],
+      currentLabel: label || J.t('Denkt nach …', 'Thinking …'),
+      echo: '',
+      echoFail: false,
+      askCardId: null,
+    };
+  } else if (label) {
+    CHAT_RUN_META[threadId].currentLabel = label;
+  }
+  if (!chatTimer) {
+    chatTimer = setInterval(() => {
+      const el = document.querySelector('[data-fl-time]');
+      const activeId = el?.closest('[data-fl-run]')?.dataset.flRun;
+      const meta = activeId ? CHAT_RUN_META[activeId] : null;
+      if (!el || !meta) {
+        if (!Object.keys(CHAT_RUN_META).length) { clearInterval(chatTimer); chatTimer = 0; }
+        return;
+      }
+      el.textContent = `${Math.max(1, Math.round((Date.now() - meta.startedAt) / 1000))} s`;
+    }, 500);
+  }
+  return CHAT_RUN_META[threadId];
+}
+
+function clearChatMeta(threadId) {
+  delete CHAT_RUN_META[threadId];
+  if (!Object.keys(CHAT_RUN_META).length && chatTimer) {
+    clearInterval(chatTimer);
+    chatTimer = 0;
+  }
+}
+
+function renderFokuszeileHtml(threadId, meta) {
+  const doneCount = meta.steps.filter((s) => s.status === 'done').length;
+  const dots = '<i class="done"></i>'.repeat(doneCount) + `<i class="${meta.echoFail ? 'fail' : 'now'}"></i>`;
+  const sec = Math.max(1, Math.round((Date.now() - meta.startedAt) / 1000));
+  return `<div class="xfl" data-fl-run="${esc(threadId)}">
+    <em>${dots}</em>
+    <div class="sw"><span class="in">${esc(meta.currentLabel || J.t('Denkt nach …', 'Thinking …'))}</span></div>
+    <span data-fl-echo>${meta.echo ? `<span class="fl-echo ${meta.echoFail ? 'fail' : ''}">${meta.echoFail ? '✕' : '✓'} ${esc(meta.echo)}</span>` : ''}</span>
+    <time data-fl-time>${sec} s</time>
+  </div>`;
+}
+
+function patchFokuszeileDom(threadId) {
+  const wrap = document.querySelector(`[data-fl-run="${CSS.escape(threadId)}"]`);
+  const meta = CHAT_RUN_META[threadId];
+  if (!wrap || !meta) return false;
+  const doneCount = meta.steps.filter((s) => s.status === 'done').length;
+  const em = wrap.querySelector('em');
+  if (em) em.innerHTML = '<i class="done"></i>'.repeat(doneCount) + `<i class="${meta.echoFail ? 'fail' : 'now'}"></i>`;
+  const sw = wrap.querySelector('.sw');
+  if (sw) {
+    const prev = sw.querySelector('.in');
+    if (!prev || prev.textContent !== meta.currentLabel) {
+      if (prev) { prev.className = 'out'; setTimeout(() => prev.remove(), 300); }
+      const sp = document.createElement('span');
+      sp.className = 'in';
+      sp.textContent = meta.currentLabel;
+      sw.append(sp);
+    }
+  }
+  const echoEl = wrap.querySelector('[data-fl-echo]');
+  if (echoEl) {
+    echoEl.innerHTML = meta.echo
+      ? `<span class="fl-echo ${meta.echoFail ? 'fail' : ''}">${meta.echoFail ? '✕' : '✓'} ${esc(meta.echo)}</span>`
+      : '';
+  }
+  const tm = wrap.querySelector('[data-fl-time]');
+  if (tm) tm.textContent = `${Math.max(1, Math.round((Date.now() - meta.startedAt) / 1000))} s`;
+  return true;
+}
+
+function renderFoldedStepsHtml(steps, seconds = 0) {
+  if (!Array.isArray(steps) || !steps.length) return '';
+  const n = steps.length;
+  const label = seconds
+    ? J.t(`${n} ${n === 1 ? 'Schritt' : 'Schritte'}, ${seconds} s`, `${n} ${n === 1 ? 'step' : 'steps'}, ${seconds} s`)
+    : J.t(`${n} ${n === 1 ? 'Schritt' : 'Schritte'}`, `${n} ${n === 1 ? 'step' : 'steps'}`);
+  const rows = steps.map((s) => {
+    const isObj = s && typeof s === 'object';
+    const text = isObj ? (s.label || s.text || '') : String(s);
+    const res = isObj ? (s.result || '') : '';
+    const cls = isObj && s.status === 'fail' ? 'fail' : 'done';
+    return `<div class="xlog-row ${cls}"><i></i><span><b>${esc(text)}</b></span>${res ? `<small>${esc(res)}</small>` : ''}</div>`;
+  }).join('');
+  return `<div class="xth-done"><button type="button" class="xsum" data-act="chat-fold-steps" aria-expanded="false"><span>${label}</span>${ic('chevd', 13)}</button><div class="xlog"><div><div class="xlog-in">${rows}</div></div></div></div>`;
+}
+
+function renderParallelLanesHtml(runs) {
+  if (!runs.length) return '';
+  return `<div class="xpl-group" data-par-lanes>${runs.map((l) => {
+    const ag = J.resolveAgent(l.agent, 'main');
+    const isDone = l.status === 'done';
+    const isFail = l.status === 'failed' || l.status === 'blocked';
+    return `<div class="xpl ${isDone ? 'is-done' : ''}">
+      ${J.avatar(ag, 28)}
+      <div class="grow"><b>${esc(ag.name)}</b><small>${esc(l.note || l.name || '')}</small></div>
+      <span class="ix">${isDone ? `<span class="end">${ic('check', 16, 2.4)}</span>` : isFail ? `<span class="bad">${ic('x', 15, 2.4)}</span>` : '<span class="dots"><i></i><i></i><i></i></span>'}</span>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+J.act['chat-fold-steps'] = (el) => {
+  const log = el.nextElementSibling;
+  if (!log) return;
+  const open = !log.classList.contains('open');
+  log.classList.toggle('open', open);
+  el.setAttribute('aria-expanded', String(open));
+};
+J.act['chat-jump-end'] = () => {
+  const m = $('#msgs');
+  if (!m) return;
+  chatStickBottom = true;
+  m.scrollTo({ top: m.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  const btn = $('#chat-jump');
+  if (btn) btn.hidden = true;
+};
 const nameOf = (id, fallbackAgentId) => J.resolveAgent(id, fallbackAgentId).name;
 const current = () => J.allAgents.find((x) => x.id === J.S.agent) || J.agents[0] || J.allAgents[0];
 // The run each agent's DM has open (chat.send answers with its runId), for Stop (runs.cancel).
@@ -288,19 +414,34 @@ function msgHtml(m) {
       card = mailCleanupCardHtml(m.card, m.id);
     } else if (m.card.kind === 'document') {
       card = documentCardHtml(m.card, m.id);
+    } else if (m.card.kind === 'approval') {
+      const liveCard = m.card.cardId ? read('card').find((c) => c.id === m.card.cardId) : m.card;
+      if (liveCard && J.renderApprovalCard) card = `<div class="chat-acard-wrap">${J.renderApprovalCard(liveCard)}</div>`;
     } else {
       const l = J.lanes.find((x) => x.id === m.card.lane) || { status: 'running', pct: 30 };
       const ag = J.resolveAgent(m.card.agent, m.agent || 'main');
-      card = `<div class="subcard"><div class="row">${J.avatar(ag, 22)}<b style="font-size:12.5px" class="sp">${esc(ag.name)} · Parallel Subagent</b><span class="pill ${l.status === 'done' ? 'g' : 'a'}">${l.status === 'done' ? 'Done' : 'Running'}</span></div>
-        <div class="small">${esc(m.card.title)}</div><div class="bar ${l.status === 'done' ? 'g' : ''}"><i style="width:${l.pct}%"></i></div>
-        <div class="row tiny muted">${ic('shield', 11)}<span class="sp">${esc(ag.sandbox || 'Strands Box')}</span>${l.status === 'done' && m.card.go ? `<button class="btn xs" data-go="${m.card.go}" ${m.card.thread ? `data-thread="${m.card.thread}"` : ''}>Open result ${ic('arrow', 10)}</button>` : ''}</div></div>`;
+      const isDone = l.status === 'done';
+      const isFail = l.status === 'failed' || l.status === 'blocked';
+      card = `<div class="subcard xpl ${isDone ? 'is-done' : ''}">
+        ${J.avatar(ag, 28)}
+        <div class="grow">
+          <b>${esc(ag.name)}</b>
+          <small>${esc(isDone && l.done ? l.done : (l.note || m.card.title || ''))}</small>
+        </div>
+        <span class="ix">
+          ${isDone ? `<span class="end">${ic('check', 16, 2.4)}</span>` : isFail ? `<span class="bad">${ic('x', 15, 2.4)}</span>` : '<span class="dots"><i></i><i></i><i></i></span>'}
+          <span class="pill ${isDone ? 'g' : isFail ? 'r' : 'a'}">${isDone ? J.t('Fertig', 'Done') : isFail ? J.t('Fehler', 'Failed') : J.t('Läuft', 'Running')}</span>
+          ${isDone && m.card.go ? `<button class="btn xs" data-go="${m.card.go}" ${m.card.thread ? `data-thread="${m.card.thread}"` : ''}>${J.t('Öffnen', 'Open')} ${ic('arrow', 10)}</button>` : ''}
+        </span>
+      </div>`;
     }
   }
   const extra = (m.briefing ? briefingCardHtml(m.briefing) : '')
     + (m.video ? videoInlineHtml(m.video) : '')
     + (m.liveSession ? liveSessionCardHtml(m.liveSession) : '')
     + (m.contextCard ? contextCardHtml(m.contextCard) : '');
-  return `<div class="msg ${isMe ? 'me' : ''}"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>${m.t}</span></div>${m.text ? `<div class="m-text${isMe ? '' : ' md'}">${txt}</div>` : ''}${m.steps ? `<div class="steps">${m.steps.map((s) => `<span class="step">${ic('check', 11, 2.4)}${esc(s)}</span>`).join('')}</div>` : ''}${card}${extra}</div></div>`;
+  const stepsHtml = Array.isArray(m.steps) && m.steps.length ? renderFoldedStepsHtml(m.steps, m.stepSeconds || 0) : '';
+  return `<div class="msg ${isMe ? 'me' : ''}"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>${m.t}</span></div>${stepsHtml}${m.text ? `<div class="m-text${isMe ? '' : ' md'}">${txt}</div>` : ''}${card}${extra}</div></div>`;
 }
 J.msgHtml = msgHtml;
 function handoff(text, source) {
@@ -478,7 +619,11 @@ J.chatSend = async (text) => {
   }
   const mentioned = handoff(text, id);
   J.typing = id;
-  J.thinkLbl = mentioned ? 'handing off' : 'thinking';
+  chatStickBottom = true;
+  const startLbl = mentioned ? J.t('Übergibt an Agent …', 'Handing off …') : J.t('Denkt nach …', 'Thinking …');
+  J.thinkLbl = startLbl;
+  clearChatMeta(id);
+  ensureChatMeta(id, startLbl);
   J.renderStage(true);
   try {
     const activeThreadId = THREAD_STATE.active[id];
@@ -492,6 +637,7 @@ J.chatSend = async (text) => {
     J.renderStage(true);
   } catch (error) {
     J.typing = null;
+    clearChatMeta(id);
     J.toast({ kind: 'warn', title: 'Chat could not start', body: error?.message || String(error) });
     J.renderStage(true);
   }
@@ -501,19 +647,64 @@ function handleRunEvent(event) {
   if (!thread) return;
   J.chatRunThreads[event.runId] = thread;
   if (event.kind === 'step') {
-    const lbl = event.data?.name || event.data?.tool || event.data?.step || 'working';
-    J.thinkLbl = String(lbl);
-    if (J.S.page === 'chat' && J.S.agent === thread) J.renderStage(true);
+    const lbl = String(event.data?.label || event.data?.name || event.data?.tool || event.data?.step || J.t('Arbeitet …', 'Working …'));
+    const res = String(event.data?.result || event.data?.summary || event.data?.detail || '').trim();
+    const fail = event.data?.status === 'failed' || event.data?.status === 'error';
+    J.thinkLbl = lbl;
+    const meta = ensureChatMeta(thread, lbl);
+    const prev = meta.steps[meta.steps.length - 1];
+    if (prev && prev.status === 'run') prev.status = 'done';
+    if (event.data?.status === 'done' || event.data?.status === 'failed' || res) {
+      if (prev && prev.label === lbl) {
+        prev.status = fail ? 'fail' : 'done';
+        if (res) prev.result = res;
+      } else {
+        meta.steps.push({ label: lbl, result: res, status: fail ? 'fail' : 'done' });
+      }
+      meta.echo = res || '';
+      meta.echoFail = fail;
+    } else {
+      meta.steps.push({ label: lbl, result: '', status: 'run' });
+      meta.echo = '';
+      meta.echoFail = false;
+    }
+    if (J.S.page === 'chat' && J.S.agent === thread) {
+      if (!patchFokuszeileDom(thread)) J.renderStage(true);
+    }
+  }
+  if (event.kind === 'ask') {
+    const meta = ensureChatMeta(thread, J.t('Wartet auf deine Freigabe', 'Waiting for your approval'));
+    meta.askCardId = event.data?.cardId || event.data?.card?.id || null;
+    refresh('card').then(() => { if (J.S.page === 'chat' && J.S.agent === thread) J.renderStage(true); });
   }
   if (event.kind === 'progress' && typeof event.data?.text === 'string') {
-    J.chatStreams[event.runId] = { thread, text: event.data.text };
-    if (J.S.page === 'chat' && J.S.agent === thread) J.renderStage(true);
+    const meta = CHAT_RUN_META[thread];
+    const frozenSteps = meta ? meta.steps.map((s) => ({ ...s, status: s.status === 'run' ? 'done' : s.status })) : [];
+    const stepSeconds = meta ? Math.max(1, Math.round((Date.now() - meta.startedAt) / 1000)) : 0;
+    const prevStream = J.chatStreams[event.runId];
+    J.chatStreams[event.runId] = {
+      thread,
+      text: event.data.text,
+      steps: prevStream?.steps?.length ? prevStream.steps : frozenSteps,
+      stepSeconds: prevStream?.stepSeconds || stepSeconds,
+    };
+    if (J.S.page === 'chat' && J.S.agent === thread) {
+      const liveNode = document.querySelector(`#msgs .msg.live[data-run="${CSS.escape(event.runId)}"] .m-text`);
+      if (liveNode) {
+        liveNode.innerHTML = renderMarkdownHtml(event.data.text, { streaming: true });
+        const m = $('#msgs');
+        if (m && chatStickBottom) m.scrollTop = m.scrollHeight;
+      } else {
+        J.renderStage(true);
+      }
+    }
   }
   if (event.kind === 'result') {
     delete J.chatStreams[event.runId];
     if (J.agentRuns[thread] === event.runId) delete J.agentRuns[thread];
     if (J.typing === thread) J.typing = null;
-    refresh('message', 'run').then(() => { if (J.S.page === 'chat' && J.S.agent === thread) J.renderStage(true); });
+    clearChatMeta(thread);
+    refresh('message', 'run', 'card').then(() => { if (J.S.page === 'chat' && J.S.agent === thread) J.renderStage(true); });
   }
 }
 on('run', handleRunEvent);
@@ -534,10 +725,45 @@ J.page('chat', {
     const th = (activeTid && agentThreads.length > 1)
       ? allMsgs.filter((m) => m.thread_id === activeTid || (!m.thread_id && activeTid === defaultTid))
       : allMsgs;
+    const liveStreams = Object.entries(J.chatStreams).filter(([, stream]) => stream.thread === a.id);
+    const meta = CHAT_RUN_META[a.id];
+    const activeParallel = a.id === 'main' ? J.lanes.filter((l) => ['running', 'waiting'].includes(l.status)) : [];
+    const askCard = meta?.askCardId ? read('card').find((c) => c.id === meta.askCardId && c.status === 'open') : null;
+    const liveHtml = liveStreams.map(([runId, stream]) => `<div class="msg live" data-run="${esc(runId)}">
+      <div class="m-av">${J.avatar(a, 34)}</div>
+      <div class="m-body">
+        <div class="m-meta"><b>${esc(nameOf(a.id))}</b><span>${J.t('jetzt', 'now')}</span></div>
+        ${stream.steps?.length ? renderFoldedStepsHtml(stream.steps, stream.stepSeconds || 0) : ''}
+        <div class="m-text md">${renderMarkdownHtml(stream.text, { streaming: true })}</div>
+      </div>
+    </div>`).join('');
+    const thinkingHtml = (J.typing === a.id && !liveStreams.length) ? `<div class="msg thinking">
+      <div class="m-av">${J.avatar(a, 34)}</div>
+      <div class="m-body">
+        <div class="m-meta"><b>${esc(a.name)}</b><span>${J.t('arbeitet', 'working')}</span></div>
+        ${activeParallel.length >= 2 ? renderParallelLanesHtml(activeParallel) : renderFokuszeileHtml(a.id, ensureChatMeta(a.id, J.thinkLbl))}
+        ${askCard && J.renderApprovalCard ? `<div class="chat-acard-wrap">${J.renderApprovalCard(askCard)}</div>` : ''}
+      </div>
+    </div>` : '';
     return `<div class="chat">
-      ${a.archived ? archiveBanner(a) : ''}<div class="msgs" data-chat="${a.project && a.harness ? a.chat || 'grok' : J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${Object.entries(J.chatStreams).filter(([, stream]) => stream.thread === a.id).map(([runId, stream]) => `<div class="msg live" data-run="${esc(runId)}"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(nameOf(a.id))}</b><span>now</span></div><div class="m-text md">${renderMarkdownHtml(stream.text, { streaming: true })}</div></div></div>`).join('')}${J.typing === a.id && !Object.values(J.chatStreams).some((stream) => stream.thread === a.id) ? `<div class="msg thinking"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>arbeitet…</span></div><div class="think"><span class="m-spin" style="display:inline-block"></span><span class="tx">${esc(J.thinkLbl || 'denkt nach…')}</span></div></div></div>` : ''}${!th.length && J.typing !== a.id && !a.archived ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}</div></div>`;
+      ${a.archived ? archiveBanner(a) : ''}<div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${liveHtml}${thinkingHtml}${!th.length && J.typing !== a.id && !a.archived ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}
+      <button type="button" class="btn sm chat-jump" id="chat-jump" data-act="chat-jump-end" hidden>${ic('chevd', 13)}${J.t('Zum Ende', 'Jump to end')}</button></div></div>`;
   },
-  after: () => { const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; J.renderAsk(); },
+  after: () => {
+    const m = $('#msgs');
+    if (m) {
+      if (chatStickBottom) m.scrollTop = m.scrollHeight;
+      if (!m.dataset.scrollWired) {
+        m.dataset.scrollWired = '1';
+        m.addEventListener('scroll', () => {
+          chatStickBottom = m.scrollHeight - m.scrollTop - m.clientHeight < 48;
+          const btn = $('#chat-jump');
+          if (btn) btn.hidden = chatStickBottom;
+        }, { passive: true });
+      }
+    }
+    J.renderAsk();
+  },
   context: () => { const a = current(); return a ? `<div class="card"><div class="lbl" style="margin-bottom:8px">Agent sandbox</div><div class="col small" style="gap:6px"><div class="row">${ic('shield', 13)}<span>${esc(a.sandbox)}</span></div><div class="row">${ic('folder', 13)}<span>${esc(a.scopes.join(', ') || 'No folders granted')}</span></div><div class="row">${ic('lock', 13)}<span>Credentials injected by the box, never visible to the agent</span></div></div></div>` : '<div class="card small muted">No active workspace agent.</div>'; },
   prd: {
     goal: 'Slack/Grok-style chat with the main Tandem agent and any number of role agents. Each agent has its own DM and its own sandbox. Main Tandem hands work to them with @mentions; the handoff runs as a Parallel Subagent.',
@@ -568,18 +794,21 @@ J.act['brief-speak'] = (el) => {
 J.act['brief-dismiss'] = (el) => { el.closest('.tcard')?.remove(); };
 function chatHeader() {
   const a = current();
-  const create = `<button class="btn sm" data-dlg="agent" ${J.canCreateAgents ? '' : 'disabled'}>${ic('plus', 13)}New agent</button>`;
+  const create = `<button class="btn sm" data-dlg="agent" ${J.canCreateAgents ? '' : 'disabled'}>${ic('plus', 13)}${J.t('Neuer Agent', 'New agent')}</button>`;
   if (!a) return `<h1>Chat</h1><div class="chat-actions">${browserButton}${create}</div>`;
-  const others = J.agents.filter(x => x.id !== a.id);
-  const target = others.length === 1 ? others[0] : others.find(x => x.pinned);
-  const mention = target ? `<button class="btn sm" data-act="handoff" data-name="${esc(target.name)}" title="Mention ${esc(target.name)}">@${esc(target.name.split(' ')[0])}</button>` :
-    '<button class="btn sm" data-act="handoff" data-name="">@ Mention</button>';
-  const agentThreads = THREAD_STATE.byAgent[a.id] || [];
+  const agentThreads = (THREAD_STATE.byAgent[a.id] || []).filter((th) => !th.archived);
   const activeTid = THREAD_STATE.active[a.id];
-  const threadSelect = agentThreads.length > 1
-    ? `<select class="inp" style="height:28px;width:160px;font-size:11.5px;padding:0 8px" data-in="chat-thread-switch" data-agent="${esc(a.id)}" aria-label="Chat thread">${agentThreads.map((t) => `<option value="${esc(t.id)}" ${t.id === activeTid ? 'selected' : ''}>${esc(t.title || 'Thread')}</option>`).join('')}</select>`
+  const activeThread = agentThreads.find((th) => th.id === activeTid) || agentThreads[0];
+  const threadBtn = agentThreads.length > 1
+    ? `<button class="btn sm" data-act="chat-threads-pop" data-agent="${esc(a.id)}" aria-haspopup="menu" title="${J.t('Gespräche wechseln oder archivieren', 'Switch or archive threads')}">
+        <span style="max-width:140px;overflow:hidden;text-overflow:ellipsis">${esc(activeThread?.title || 'Chat')}</span>
+        <span class="pill" style="height:17px;padding:0 5px;font-size:10px">${agentThreads.length}</span>
+        ${ic('chevd', 12)}
+      </button>`
     : '';
-  const newThreadBtn = !a.archived ? `<button class="btn sm" data-act="chat-thread-new" data-agent="${esc(a.id)}" title="Neuen persistenten Thread starten">${ic('plus', 12)}Thread</button>` : '';
+  const newChatBtn = !a.archived
+    ? `<button class="btn sm" data-act="chat-thread-new" data-agent="${esc(a.id)}" title="${J.t('Neuen Chat-Thread starten', 'Start a new chat thread')}">${ic('plus', 12)}${J.t('Neuer Chat', 'New chat')}</button>`
+    : '';
   return `<div class="chat-identity">
     ${a.pinned ? J.orbSvg(32, 'amber') : J.avatar(a, 30)}
     <h1 title="${esc(a.name)}">${esc(a.name)}</h1>
@@ -587,28 +816,58 @@ function chatHeader() {
     ${scopeChips(a)}
   </div>
   <div class="chat-actions">
-    ${threadSelect}${newThreadBtn}
-    <button class="btn sm" data-act="chat-access" aria-haspopup="dialog">${ic('shield',14)}Zugriff</button>
-    ${others.length && !a.archived ? mention : ''}
+    ${threadBtn}${newChatBtn}
+    <button class="btn sm" data-act="chat-access" aria-haspopup="dialog">${ic('shield', 14)}${J.t('Zugriff', 'Access')}</button>
     ${browserButton}${create}${agentControls(a)}
   </div>`;
 }
-J.act['chat-thread-new'] = async (el) => {
+function renderThreadsPopoverHtml(aid, filter = '') {
+  const list = (THREAD_STATE.byAgent[aid] || []).filter((th) => !th.archived);
+  const activeTid = THREAD_STATE.active[aid] || list[0]?.id;
+  const q = filter.trim().toLowerCase();
+  const shown = q ? list.filter((th) => String(th.title || 'Chat').toLowerCase().includes(q)) : list;
+  const searchHtml = list.length > 5
+    ? `<div class="tpop-search"><input type="search" class="inp" data-in="chat-thread-filter" data-agent="${esc(aid)}" value="${esc(filter)}" placeholder="${J.t('Threads filtern …', 'Filter threads …')}" autocomplete="off"></div>`
+    : '';
+  const rowsHtml = shown.length
+    ? shown.map((th) => {
+      const on = th.id === activeTid;
+      return `<div class="tpop-row ${on ? 'on' : ''}">
+        <button type="button" class="pi sp" data-act="chat-thread-pick" data-agent="${esc(aid)}" data-tid="${esc(th.id)}">
+          ${on ? ic('check', 13, 2.4) : ic('chat', 13)}
+          <span class="sp" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(th.title || 'Chat')}</span>
+        </button>
+        ${!on && list.length > 1 ? `<button type="button" class="ib sm" data-act="chat-thread-arch" data-agent="${esc(aid)}" data-tid="${esc(th.id)}" title="${J.t('Thread archivieren', 'Archive thread')}" aria-label="${J.t('Thread archivieren', 'Archive thread')}">${ic('archive', 12)}</button>` : ''}
+      </div>`;
+    }).join('')
+    : `<div class="tiny muted" style="padding:10px 8px">${J.t('Kein passender Thread.', 'No matching thread.')}</div>`;
+  const pruneHtml = list.length > 8
+    ? `<div class="pop-s"></div><button type="button" class="pi" data-act="chat-threads-prune" data-agent="${esc(aid)}">${ic('archive', 13)}<span class="sp">${J.t(`Ältere archivieren (${list.length - 5})`, `Archive older (${list.length - 5})`)}</span></button>`
+    : '';
+  return `<div class="pop-l">${J.t(`Chats (${list.length})`, `Threads (${list.length})`)}</div>
+    ${searchHtml}
+    <div class="tpop-list">${rowsHtml}</div>
+    ${pruneHtml}
+    <div class="pop-s"></div>
+    <button type="button" class="pi" data-act="chat-thread-new" data-agent="${esc(aid)}">${ic('plus', 13)}<span class="sp">${J.t('Neuer Chat', 'New chat')}</span></button>`;
+}
+J.act['chat-threads-pop'] = (el) => {
   const aid = el.dataset.agent || current()?.id || 'main';
-  try {
-    const res = await request('chat.thread_create', { agent: aid, title: 'Neuer Thread', switch: true });
-    if (res?.thread?.id) THREAD_STATE.active[aid] = res.thread.id;
-    loadAgentThreads(aid, true);
-    await refresh('message');
-    J.render();
-    J.toast({ kind: 'ok', title: 'Neuer Thread erstellt', body: 'Du kannst oben zwischen Threads wechseln.' });
-  } catch (e) {
-    J.toast({ kind: 'warn', title: 'Thread konnte nicht erstellt werden', body: e?.message || String(e) });
-  }
+  J.pop(el, renderThreadsPopoverHtml(aid));
 };
-J.inp['chat-thread-switch'] = async (el) => {
+J.inp['chat-thread-filter'] = (el) => {
   const aid = el.dataset.agent || current()?.id || 'main';
-  const tid = el.value;
+  const pop = $('#pop');
+  if (!pop) return;
+  const val = el.value;
+  pop.innerHTML = renderThreadsPopoverHtml(aid, val);
+  const nextInp = pop.querySelector('[data-in="chat-thread-filter"]');
+  if (nextInp) { nextInp.focus(); nextInp.setSelectionRange(val.length, val.length); }
+};
+J.act['chat-thread-pick'] = async (el) => {
+  J.popClose();
+  const aid = el.dataset.agent || current()?.id || 'main';
+  const tid = el.dataset.tid;
   if (!tid) return;
   try {
     await request('chat.thread_switch', { agent: aid, threadId: tid });
@@ -616,13 +875,71 @@ J.inp['chat-thread-switch'] = async (el) => {
     await refresh('message');
     J.render();
   } catch (e) {
-    J.toast({ kind: 'warn', title: 'Thread-Wechsel fehlgeschlagen', body: e?.message || String(e) });
+    J.toast({ kind: 'warn', title: J.t('Thread-Wechsel fehlgeschlagen', 'Could not switch thread'), body: e?.message || String(e) });
   }
 };
+J.act['chat-thread-arch'] = async (el) => {
+  const aid = el.dataset.agent || current()?.id || 'main';
+  const tid = el.dataset.tid;
+  if (!tid) return;
+  try {
+    await request('chat.thread_archive', { threadId: tid, archived: true });
+    THREAD_STATE.byAgent[aid] = (THREAD_STATE.byAgent[aid] || []).filter((th) => th.id !== tid);
+    const pop = $('#pop');
+    if (pop?.classList.contains('open')) pop.innerHTML = renderThreadsPopoverHtml(aid);
+    J.render();
+  } catch (e) {
+    J.toast({ kind: 'warn', title: J.t('Archivieren fehlgeschlagen', 'Archive failed'), body: e?.message || String(e) });
+  }
+};
+J.act['chat-threads-prune'] = async (el) => {
+  J.popClose();
+  const aid = el.dataset.agent || current()?.id || 'main';
+  const list = (THREAD_STATE.byAgent[aid] || []).filter((th) => !th.archived);
+  const activeTid = THREAD_STATE.active[aid];
+  const toKeep = new Set([activeTid, ...list.slice(0, 5).map((th) => th.id)].filter(Boolean));
+  const toArchive = list.filter((th) => !toKeep.has(th.id));
+  for (const th of toArchive) {
+    await request('chat.thread_archive', { threadId: th.id, archived: true }).catch(() => {});
+  }
+  THREAD_STATE.byAgent[aid] = list.filter((th) => toKeep.has(th.id));
+  J.render();
+  J.toast({ kind: 'ok', title: J.t(`${toArchive.length} ältere Threads archiviert`, `${toArchive.length} older threads archived`) });
+};
+J.act['chat-thread-new'] = async (el) => {
+  J.popClose();
+  const aid = el.dataset.agent || current()?.id || 'main';
+  const now = new Date();
+  const stamp = `${String(now.getDate()).padStart(2, '0')}.${String(now.getMonth() + 1).padStart(2, '0')}. ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  try {
+    const res = await request('chat.thread_create', { agent: aid, title: `Chat · ${stamp}`, switch: true });
+    if (res?.thread?.id) THREAD_STATE.active[aid] = res.thread.id;
+    loadAgentThreads(aid, true);
+    await refresh('message');
+    J.render();
+    J.toast({ kind: 'ok', title: J.t('Neuer Chat gestartet', 'New chat started'), body: J.t('Oben kannst du jederzeit zwischen Threads wechseln.', 'Switch between threads at the top anytime.') });
+  } catch (e) {
+    J.toast({ kind: 'warn', title: J.t('Thread konnte nicht erstellt werden', 'Could not create thread'), body: e?.message || String(e) });
+  }
+};
+
+function sandboxProfileOf(a) {
+  const scope = a?.scope || {};
+  const raw = String(a?.sandbox?.policy || a?.sandbox || '').toLowerCase();
+  if (raw.includes('direct')) return { key: 'direct', label: 'Direct · Warnung', cls: 'r', desc: 'Keine OS-Sandbox (env bereinigt)' };
+  if (raw.includes('strict') || (scope.write && Array.isArray(scope.write) && !scope.write.length && !scope.network)) {
+    return { key: 'strict', label: 'Strict · Offline', cls: 'g', desc: 'Seatbelt read-only · kein Netzwerk' };
+  }
+  if (raw.includes('devbox') || raw.includes('proxy') || scope.network === true) {
+    return { key: 'devbox', label: 'Seatbelt · Proxy', cls: 'y', desc: 'Seatbelt + 127.0.0.1 Egress-Allowlist' };
+  }
+  return { key: 'workspace', label: 'Seatbelt · Offline', cls: 'g', desc: 'Seatbelt Worktree · kein Netzwerk' };
+}
 
 function scopeChips(a) {
   const project = a.project && J.projects?.list.find(p => p.id === a.project);
   const context = (a.context || [])[0];
+  const sb = sandboxProfileOf(a);
   const chip = (key, text, icon = '') =>
     `<span class="chip" data-chip="${key}" title="${esc(text)}">${icon}<span>${esc(text)}</span></span>`;
   const parts = [];
@@ -633,6 +950,7 @@ function scopeChips(a) {
     if (a.harness) parts.push(chip('folder', project ? project.name + '/' : a.project || 'Chat only', ic('folder', 14)));
     if (context) parts.push(chip('context', context, ic('pin', 12)));
   }
+  parts.push(`<span class="pill ${sb.cls}" data-chip="sandbox" title="${esc(sb.desc)}">${esc(sb.label)}</span>`);
   return `<div class="scope">${parts.join('')}</div>`;
 }
 
@@ -640,15 +958,18 @@ J.act['chat-access'] = () => {
   const a = current();
   if (!a) return;
   const scope = a.scope || {};
+  const sb = sandboxProfileOf(a);
   const row = (key, label, value) => `<dt>${label}</dt><dd data-chip="${key}">${esc(value)}</dd>`;
   const paths = value => Array.isArray(value) ? value.join(', ') : value;
   const dlg = document.createElement('dialog');
   dlg.className = 'chat-access';
   dlg.setAttribute('aria-label', 'Zugriff');
   dlg.innerHTML = `<h2>${esc(a.name)} · Zugriff</h2>
-    <dl>${row('read', 'Lesen', paths(scope.read) || (!a.scope && paths(a.scopes)) || '–')}
+    <dl>${row('sandbox', 'Sandbox', `${sb.label} (${sb.desc})`)}
+    ${row('protection', 'Schutz', '~/.ssh, ~/.aws, Keychains & sources/ gesperrt')}
+    ${row('read', 'Lesen', paths(scope.read) || (!a.scope && paths(a.scopes)) || '–')}
     ${row('write', 'Schreiben', paths(scope.write) || '–')}
-    ${a.pinned ? '' : row('network', 'Netzwerk', scope.network === true ? 'Erlaubt' : 'Gesperrt') +
+    ${a.pinned ? '' : row('network', 'Netzwerk', scope.network === true ? 'Egress-Proxy (Allowlist)' : 'Gesperrt') +
       row('terminal', 'Terminal', scope.terminal === true ? 'Erlaubt' : 'Gesperrt')}</dl>
     <p>${a.pinned ? 'Externe Aktionen erfordern eine Freigabe.' : 'Diese Rechte gelten für die Werkzeuge des Agenten. Du kannst den Browser selbst öffnen.'}</p>
     <form method="dialog"><button class="btn sm p">Schließen</button></form>`;
@@ -658,22 +979,10 @@ J.act['chat-access'] = () => {
   dlg.showModal();
 };
 function agentControls(a) {
-  const newCtxBtn = a.archived ? '' : `<button class="btn sm ghost" data-act="new-chat-ctx" data-agent="${esc(a.id)}" title="Archiviert diesen Verlauf und startet einen neuen Chat mit Kurzfassung">${ic('sparkles', 12)}Neuer Chat</button>`;
-  if (a.pinned || !a.harness) return newCtxBtn;
+  if (a.pinned || !a.harness) return '';
   const running = a.status === 'running' || !!J.agentRuns[a.id];
-  return `${newCtxBtn}${running ? `<button class="stopbtn" data-act="agent-stop" data-agent="${esc(a.id)}" title="Stop this run"><i></i>Stop</button>` : ''}${a.archived ? '' : `<button class="btn sm ghost" data-act="agent-archive" data-agent="${esc(a.id)}" title="Archive: pauses its automations, keeps its folder and history">${ic('archive', 12)}Archive</button>`}`;
+  return `${running ? `<button class="stopbtn" data-act="agent-stop" data-agent="${esc(a.id)}" title="Stop this run"><i></i>Stop</button>` : ''}${a.archived ? '' : `<button class="btn sm ghost" data-act="agent-archive" data-agent="${esc(a.id)}" title="Archive: pauses its automations, keeps its folder and history">${ic('archive', 12)}Archive</button>`}`;
 }
-J.act['new-chat-ctx'] = async (el) => {
-  const id = el.dataset.agent || current()?.id || 'main';
-  try {
-    const res = await request('chat.new_with_context', { agent: id, pinnedFacts: [] });
-    await refresh('message');
-    J.renderStage(true);
-    J.toast({ kind: 'ok', title: 'Neuer Chat mit Kontext', body: `${res?.archived ?? 0} Einträge archiviert.` });
-  } catch (error) {
-    J.toast({ kind: 'warn', title: 'Konnte Verlauf nicht archivieren', body: error?.message || String(error) });
-  }
-};
 function archiveBanner(a) {
   return `<div class="arch-banner" role="status">${ic('archive', 14)}<span class="sp"><b>${esc(a.name)} is archived.</b> Its automations are paused and it starts no runs. History and folder stay.</span><button class="btn xs p" data-act="agent-restore" data-agent="${esc(a.id)}">Restore</button></div>`;
 }
@@ -830,7 +1139,8 @@ J.dlg('agent', {
   async ok(v, data) {
     const name = (v.name || '').trim();
     if (!name) { J.toast({ kind: 'warn', title: 'Enter a name' }); return false; }
-    if (!installed(v.harness)) { J.toast({ kind: 'warn', title: 'Install the harness first', body: harnessRow(v.harness)?.inst || '' }); return false; }
+    // Still checking: the brain decides (its harness_missing brings the install command).
+    if (spawn.rows && !installed(v.harness)) { J.toast({ kind: 'warn', title: 'Install the harness first', body: harnessRow(v.harness)?.inst || '' }); return false; }
     if (harnessRow(v.harness)?.signedIn === false) {
       J.toast({ kind: 'warn', title: 'Sign in under Settings → Models first' }); return false;
     }

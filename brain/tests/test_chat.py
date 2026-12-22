@@ -156,7 +156,9 @@ async def test_harness_uses_workspace_prompt_skills_and_harness_only_model(tmp_p
         run = await manager.start("main", "Answer")
         assert run.agent["harness"] == "claude-code"
         assert "model" not in run.agent
-        assert run.adapter.agent["instructions"].splitlines() == [
+        stable, now = run.adapter.agent["instructions"].split("\n\n## Now\n\n")
+        assert "UTC" in now
+        assert stable.splitlines() == [
             "## Workspace rules", "", "Workspace safety rules.", "", "## Workspace context", "",
             "Workspace routing context.", "", "## Skill: research", "", "Research skill instructions.",
             "", "## Agent instructions", "", "Main assistant.",

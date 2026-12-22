@@ -9,10 +9,12 @@ import re
 import subprocess
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+if TYPE_CHECKING:
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import config_file
@@ -22,11 +24,16 @@ from tandem_brain import workspace
 from tandem_brain.server.run_tokens import RunTokens
 
 
+def _now() -> datetime:
+    return datetime.now().astimezone()
+
+
 class Run:
-    def __init__(self, manager: Harness, run_id: str, folder: Path, agent: dict[str, Any], task: str, adapter: Any, *, state: str = "running", ask: dict[str, Any] | None = None, max_steps: int = 30):
+    def __init__(self, manager: Harness, run_id: str, folder: Path, agent: dict[str, Any], task: str, adapter: Any, *, state: str = "running", ask: dict[str, Any] | None = None, max_steps: int = 30, scope: Any = None):
         self.manager, self.id, self.folder = manager, run_id, folder
         self.agent, self.task, self.adapter = agent, task, adapter
         self.state, self.ask = state, ask
+        self.scope = scope if scope is not None else getattr(adapter, "scope", None)
         self.max_steps = max(1, int(max_steps or 30))
         self.steps_count = 0
         self.last_result: dict[str, Any] | None = None
@@ -154,6 +161,8 @@ class Harness:
         self._states: dict[str, str] = {}
 
     async def open(self) -> Harness:
+        from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         self._saver_context = AsyncSqliteSaver.from_conn_string(str(self.state_path))
         self.checkpointer = await self._saver_context.__aenter__()
@@ -305,6 +314,8 @@ class Harness:
         body = agent.get("instructions")
         if isinstance(body, str) and body.strip():
             sections.append(f"## Agent instructions\n\n{body.strip()}")
+        # Last, so everything before it stays the same between runs and can be cached.
+        sections.append(f"## Now\n\n{_now():%A, %Y-%m-%d, %H:%M (%Z, UTC%:z)}")
         return "\n\n".join(sections)
 
     def _adapter(self, agent: dict[str, Any], harness: dict[str, Any], run_id: str, folder: Path, second_brain: dict[str, str] | None, *, checkpoint_thread_id: str | None = None) -> Any:
@@ -377,6 +388,11 @@ class Harness:
             if cli:
                 options.update(harness=harness, tool_names=tool_names, mcp_url=self.mcp_url, run_token=run_token, probe=agent.get("_cli_probe") or self.probes.get(agent.get("harness")))
             adapter = factory(**options)
+            if getattr(adapter, "scope", None) is None:
+                try:
+                    adapter.scope = scoped
+                except (AttributeError, TypeError):
+                    pass
         except Exception:
             self._revoke_token(run_id)
             raise

@@ -119,11 +119,11 @@ def test_chat_clear_and_starter_automations():
     try:
         _ensure_starter_automations(store)
         autos = store.read({"entity": "automation"})
-        assert len(autos) == 4
+        assert len(autos) == 6
         assert any("Dreaming" in a["n"] for a in autos)
         # Idempotent
         _ensure_starter_automations(store)
-        assert len(store.read({"entity": "automation"})) == 4
+        assert len(store.read({"entity": "automation"})) == 6
 
         store.apply({"entity": "message", "op": "insert", "data": {"id": "m1", "agent": "main", "who": "me", "t": "10:00", "text": "hi"}}, by="you")
         store.apply({"entity": "message", "op": "insert", "data": {"id": "m2", "agent": "other", "who": "me", "t": "10:01", "text": "keep"}}, by="you")

@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node test/contract.test.mjs && node test/mux.test.mjs && node test/agents.test.mjs && playwright test",
-    "test:live": "node test/live.mjs --fresh && node test/live.mjs",
+    "test:live": "node test/live.mjs --fresh && node test/live.mjs && node test/spawn-live.mjs",
     "serve": "node test/serve.mjs"
   },
   "devDependencies": {

@@ -25,7 +25,6 @@ if (globalThis.__TAURI__) {
 </g>
 </g></svg>`;
   document.body.append(splash);
-  const start = performance.now();
   const fallback = setTimeout(() => {
     const retry = document.createElement('div');
     retry.className = 'retry';
@@ -35,13 +34,9 @@ if (globalThis.__TAURI__) {
   }, 30000);
   window.addEventListener('tandem-ready', () => {
     clearTimeout(fallback);
-    // Let the dot land on a fast launch. Never wait for another loop on a slow one.
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const fromSetup = document.referrer.endsWith('/onboarding/index.html');
-    setTimeout(() => {
-      splash.classList.add('leaving');
-      setTimeout(() => splash.remove(), reduced ? 0 : 210);
-    }, reduced || fromSetup ? 0 : Math.max(0, 2150 - (performance.now() - start)));
+    splash.classList.add('leaving');
+    setTimeout(() => splash.remove(), reduced ? 0 : 210);
   }, { once: true });
   window.addEventListener('tandem-start-error', () => {
     clearTimeout(fallback);

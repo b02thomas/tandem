@@ -49,6 +49,9 @@ export const langLine = (code) => {
   }
   let name = code;
   try { name = new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || code; } catch {}
+  if (String(code).toLowerCase().startsWith('de')) {
+    return `\nSTRIKTE SPRACHSPERRE (DEUTSCH): The user set their language to ${name}. Antworte ab jetzt AUSNAHMSLOS auf Deutsch — auch bei kurzen Zwischensätzen („Einen Moment…“, „Ich schau kurz nach…“), Tool-Ergebnissen, Fehlermeldungen und Bildschirm-Zusammenfassungen. Wechsle NIEMALS ins Englische, nur weil Tool-Antworten oder UI-Labels auf Englisch sind. Nur auf ausdrückliche Bitte wechseln.`;
+  }
   return `\nSTRICT LANGUAGE LOCK: The user set their language to ${name}. Always speak and reply ONLY in ${name} — including short filler beats before tools and all computer-use / screen tool summaries. NEVER switch to English because a tool response or UI label is in English.`;
 };
 

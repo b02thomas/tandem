@@ -190,7 +190,9 @@ def _metadata_v2(
         if (harness.get("adapter") or harness["id"]) == "deepagents":
             raise CommandError("bad_args", "A deepagents agent needs a model")
     elif not isinstance(model, str) or not any(item.get("id") == model for item in models or ()):
-        raise CommandError("model_unavailable", f"{model} is not a model {harness.get('name', harness_id)} can use")
+        usable = ", ".join(str(item.get("id")) for item in models or ()) or "none right now"
+        optional = "" if (harness.get("adapter") or harness["id"]) == "deepagents" else ". Leave model out to use its default"
+        raise CommandError("model_unavailable", f"{model} is not a model {harness.get('name', harness_id)} can use. Available: {usable}{optional}")
     metadata: dict[str, Any] = {"name": name.strip(), "description": role.strip(), "harness": harness_id}
     if model:
         metadata["model"] = model

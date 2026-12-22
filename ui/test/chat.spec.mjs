@@ -14,9 +14,87 @@ test('chat streams an adapter reply and routes an @mention to a lane', async ({ 
 
   await input.fill('@Fitness Coach plan my long run on Saturday');
   await input.press('Enter');
-  const handoff = page.locator('#msgs .subcard').filter({ hasText: 'Fitness Coach' });
+  const handoff = page.locator('#msgs .subcard.xpl').filter({ hasText: 'Fitness Coach' });
   await expect(handoff).toBeVisible({ timeout: 5000 });
-  await expect(handoff.locator('.pill')).toContainText('Done', { timeout: 10000 });
+  await expect(handoff.locator('.pill')).toContainText(/Done|Fertig/, { timeout: 10000 });
+  expect(errors).toEqual([]);
+});
+
+test('chat shows F2 Fokuszeile with Fund-Tag, folds steps on reply, and renders inline .acard approval cards', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?page=chat');
+  await expect(page.locator('#page-h h1')).toHaveText('Tandem');
+  const input = page.locator('#ask-in');
+  await input.fill('Was steht heute an?');
+  await input.press('Enter');
+  await expect(page.locator('#msgs')).toContainText('Heute noch', { timeout: 5000 });
+  await expect(page.locator('.msg.live')).toHaveCount(0, { timeout: 3000 });
+
+  // Completed reply folds steps behind a quiet toggle instead of noisy chips
+  const fold = page.locator('#msgs .xsum[data-act="chat-fold-steps"]').last();
+  await expect(fold).toBeVisible({ timeout: 5000 });
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+
+  // Inline approval message uses the existing .acard design from ready.js
+  await page.evaluate(async () => {
+    const { apply, read } = await import('/brain.js');
+    const { J } = await import('/core.js');
+    const firstCard = read('card').find((c) => c.status === 'open');
+    await apply({
+      entity: 'message', op: 'insert',
+      data: { id: 'inline-acard-1', agent: 'main', who: 'main', t: '09:58', text: 'Soll ich diese Antwort senden?', card: { kind: 'approval', cardId: firstCard.id } },
+    });
+    J.renderStage(true);
+  });
+  await expect(page.locator('#msgs .chat-acard-wrap .acard')).toBeVisible();
+  const editBtn = page.locator('#msgs .chat-acard-wrap .acard [data-act="ac-edit"]');
+  await expect(editBtn).toBeVisible();
+  await editBtn.click();
+  await expect(page.locator('#msgs .chat-acard-wrap .acard textarea.ac-ta')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('chat header has one unified + Neuer Chat button and handles 10+ threads cleanly in popover', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?page=chat');
+  await expect(page.locator('#page-h h1')).toHaveText('Tandem');
+
+  // No duplicate "+ Thread" or legacy new-chat-ctx button
+  await expect(page.locator('#page-h [data-act="new-chat-ctx"]')).toHaveCount(0);
+  await expect(page.locator('#page-h [data-act="chat-thread-new"]')).toHaveCount(1);
+
+  // Create 9 additional threads (total 10 active)
+  await page.evaluate(async () => {
+    const { request } = await import('/brain.js');
+    for (let i = 1; i <= 9; i++) {
+      await request('chat.thread_create', { agent: 'main', title: `Thema ${i}`, switch: i === 9 });
+    }
+  });
+
+  const popBtn = page.locator('#page-h [data-act="chat-threads-pop"]');
+  await expect(popBtn).toBeVisible({ timeout: 5000 });
+  await expect(popBtn).toContainText('10');
+  await popBtn.click();
+
+  // Search filter appears (>5 threads) and newest thread is at top
+  const filterInp = page.locator('#pop [data-in="chat-thread-filter"]');
+  await expect(filterInp).toBeVisible();
+  await expect(page.locator('#pop .tpop-row').first()).toContainText('Thema 9');
+
+  await filterInp.fill('Thema 3');
+  await expect(page.locator('#pop .tpop-row')).toHaveCount(1);
+  await expect(page.locator('#pop .tpop-row').first()).toContainText('Thema 3');
+
+  // Clear filter and archive older threads (>8 threads shows prune action)
+  await filterInp.fill('');
+  const pruneBtn = page.locator('#pop [data-act="chat-threads-prune"]');
+  await expect(pruneBtn).toBeVisible();
+  await pruneBtn.click();
+
+  // Should keep newest 5 threads (including active Thema 9)
+  await expect(popBtn).toContainText('5');
   expect(errors).toEqual([]);
 });
 
