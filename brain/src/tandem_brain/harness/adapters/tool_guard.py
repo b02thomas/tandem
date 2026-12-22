@@ -97,7 +97,7 @@ class ToolGuard(AgentMiddleware):
         offered = OFFERED.get()
         approval = offered if (name in self._approved or spawn_gated) and offered is not None and offered.take(name) else None
         try:
-            with running(approval):
+            with running(approval, pauses=(GraphBubbleUp,)):
                 result = await handler(request)
             if approval is not None and isinstance(result, ToolMessage):
                 note = approval.settle(str(result.content), failed=_failed(result))

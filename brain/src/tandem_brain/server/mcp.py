@@ -49,7 +49,7 @@ class CliApprovalHub:
             **{k: v for k, v in extra.items() if k != "fields"},
         }
         card_spec["fields"] = {**(extra.get("fields") or {}), "mcp_approval": True, "args": args}
-        card_id = self.cards.prepare(card_spec)
+        card_id = self._left_open(run_id, tool, args) or self.cards.prepare(card_spec)
         event = asyncio.Event()
         box: dict[str, Any] = {"approved": False, "card_id": card_id}
         self._waiters[card_id] = (event, box)
@@ -57,7 +57,7 @@ class CliApprovalHub:
             await asyncio.wait_for(event.wait(), timeout=self.timeout)
         except asyncio.TimeoutError:
             if not box["approved"]:
-                return {"approved": False, "reason": "Approval timed out"}
+                return {"approved": False, "reason": "Nobody has decided yet. The Approval-Card is still open and the owner can approve it there. Do not call this again."}
         except asyncio.CancelledError as error:  # the CLI went away, maybe just as the owner approved
             if box.get("call"):
                 box["call"].settle(error=error)
@@ -65,6 +65,14 @@ class CliApprovalHub:
         finally:
             self._waiters.pop(card_id, None)
         return box
+
+    def _left_open(self, run_id: str, tool: str, args: dict[str, Any]) -> str | None:
+        """The card of the same call that the CLI stopped waiting for, so the owner never sees one action twice."""
+        for card in self.cards.list({"status": "open", "run": run_id, "tool": tool}):
+            fields = card.get("fields") or {}
+            if card["id"] not in self._waiters and fields.get("mcp_approval") and fields.get("args") == args and not fields.get("outcome"):
+                return card["id"]
+        return None
 
     def approve(self, card: dict[str, Any]) -> Awaitable[str] | None:
         """Release the waiting call; the result is that call's outcome. None when no CLI waits for this card."""

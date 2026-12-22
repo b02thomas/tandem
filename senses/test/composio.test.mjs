@@ -52,6 +52,12 @@ const lost = [
   async () => new Response('<html>bad gateway</html>', { status: 502 }),
   async () => new Response('cut off', { status: 200 }),
   async () => Response.json({ successful: false, error: 'Upstream request timed out' }),
+  async () => Response.json({ successful: false, error: 'Request timed out (request id 74291)' }),
+  async () => Response.json({ successful: false, error: '502 Bad Gateway' }),
+  async () => Response.json({ successful: false, error: 'read ECONNRESET' }),
+  async () => Response.json({ successful: false, error: 'socket hang up' }),
+  // The network went away while the connection was already open.
+  async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENETUNREACH', syscall: 'read' } }); },
 ];
 for (const upstream of lost) {
   await assert.rejects(attempt('GMAIL_SEND_EMAIL', upstream), e => e.code === 'outcome_unknown');
@@ -59,7 +65,10 @@ for (const upstream of lost) {
 // Nothing left this Mac, or the provider said no: that is a plain failure and may be repeated.
 for (const upstream of [
   async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); },
+  async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED', syscall: 'connect' } }); },
+  async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED', errors: [{ syscall: 'connect' }, { syscall: 'connect' }] } }); },
   async () => Response.json({ successful: false, error: 'Invalid recipient' }),
+  async () => Response.json({ successful: false, error: '429 Too Many Requests' }),
   async () => Response.json({ error: { message: 'Bad arguments' } }, { status: 400 }),
 ]) {
   await assert.rejects(attempt('GMAIL_SEND_EMAIL', upstream), e => e.code && e.code !== 'outcome_unknown');
@@ -67,7 +76,11 @@ for (const upstream of [
 // A read changes nothing, so its lost answer is no open question.
 const slowRead = composioRoutes({ get: async () => 'fixture-only' }, lost[0]);
 await assert.rejects(slowRead['POST /composio/execute'](null, { body: request }), e => e.code !== 'outcome_unknown');
-// A missing calendar event is no mail in the trash.
+// A missing calendar event is no mail in the trash, and only an event that was looked for can be missing.
 const gone = async () => Response.json({ successful: false, error: 'Requested entity was not found.' });
-await assert.rejects(attempt('GOOGLECALENDAR_CREATE_EVENT', gone), e => e.code === 'event_not_found' && !/trash/i.test(e.message));
+const looked = (upstream) => composioRoutes({ get: async () => 'fixture-only' }, upstream)['POST /composio/execute'](null, { body: { ...request, slug: 'OUTLOOK_LIST_EVENTS' } });
+await assert.rejects(looked(gone), e => e.code === 'event_not_found' && !/trash/i.test(e.message));
+await assert.rejects(attempt('GOOGLECALENDAR_CREATE_EVENT', gone), e => e.code !== 'event_not_found' && !/trash/i.test(e.message));
+const noAccount = async () => Response.json({ successful: false, error: 'Connected account not found' });
+await assert.rejects(looked(noAccount), e => e.code !== 'event_not_found');
 await assert.rejects(attempt('GMAIL_SEND_EMAIL', gone), e => e.code === 'already_trashed');

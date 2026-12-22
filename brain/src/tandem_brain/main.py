@@ -1,5 +1,6 @@
 """Starts the brain: the only module that wires the others together (CONTRACTS §5)."""
 
+import inspect
 import json
 import logging
 import os
@@ -129,25 +130,34 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
             fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
             tid = card.get("thread") or fields.get("thread")
             folder = fields.get("folder", "Finance")
-            if "connectors.file_mail" in card_commands:
-                return card_commands["connectors.file_mail"]({"id": tid, "folder": folder})
             from tandem_brain.connectors.composio import file_mail
-            return file_mail(config.home, store, {"id": tid, "folder": folder})
+            filing = card_commands.get("connectors.file_mail") or (lambda args: file_mail(config.home, store, args))
+
+            async def file_it() -> Any:
+                filed = filing({"id": tid, "folder": folder})
+                filed = await filed if inspect.isawaitable(filed) else filed
+                if isinstance(filed, dict) and filed.get("moveError"):
+                    raise CommandError(filed.get("moveErrorCode") or "mail_fetch_failed", filed["moveError"])
+                return filed
+
+            return file_it()
         if not card.get("run") and card.get("kind") in {"email", "reply"} and senses is not None:
             from tandem_brain.connectors.composio import Gmail, Outlook, SensesComposioClient
             client = SensesComposioClient(store, senses)
-            approved = {**card, "approved": True}
-            if card.get("src") == "outlook":
+            # A card saved before accounts were kept on it still names its account in the thread, `gmail:<account>:<id>`.
+            account = card.get("account") or (str(card.get("thread") or "").split(":") + ["", ""])[1]
+            approved = {**card, "account": account, "approved": True}
+            if card.get("app") == "outlook":
                 return Outlook(store, client).send(approved)
-            if card.get("src") == "gmail":
+            if card.get("app") == "gmail":
                 return Gmail(store, client).send(approved)
         if not card.get("run") and card.get("kind") == "post" and senses is not None:
             from tandem_brain.connectors.composio import LinkedInConnector, SensesComposioClient, XConnector
             client = SensesComposioClient(store, senses)
             approved = {**card, "approved": True}
-            if card.get("src") == "linkedin":
+            if card.get("app") == "linkedin":
                 return LinkedInConnector(store, client).post(approved)
-            if card.get("src") == "x":
+            if card.get("app") == "x":
                 return XConnector(store, client).post(approved)
 
         if not card.get("run") and card.get("tool") == "screen.act":  # no run waits for it: the brain carries it out itself
@@ -691,8 +701,8 @@ def main() -> None:
         log.info("approvals.md: added mail write tools %s", ", ".join(added))
         hub.publish("notify", {"kind": "ok", "title": "Mail actions now ask first", "body": "Added to config/approvals.md: " + ", ".join(added)})
     if senses:
-        commands.update(connector_commands(store, senses, cards=modules.cards, home=config.home, draft_fn=_mail_drafter(config)))
-        modules.card_commands["connectors.file_mail"] = commands["connectors.file_mail"]
+        modules.card_commands.update(connector_commands(store, senses, cards=modules.cards, home=config.home, draft_fn=_mail_drafter(config)))
+        commands.update(modules.card_commands)
         from datetime import datetime, timedelta
         from tandem_brain.connectors.composio import MailMonitor
         monitor = MailMonitor(store, commands["connectors.sync"], notify=hub.publish)

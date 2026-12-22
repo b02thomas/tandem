@@ -2,6 +2,7 @@
 when it failed, and "unclear" when nobody can say. The same for Tandem's own agents and for CLI agents over /mcp."""
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -381,7 +382,7 @@ async def test_a_restart_during_sending_leaves_an_unclear_card_the_owner_can_set
     box = world.build(Senses())
     sent = []
     box.cards.resume_run = lambda card: sent.append(card["id"]) or "ok"
-    ids = [box.cards.prepare({"kind": "email", "title": f"x{n}", "tool": "mail_send"}) for n in (1, 2)]
+    ids = [box.cards.prepare({"kind": "email", "title": f"x{n}", "tool": "mail_send", "draft": "Bis morgen."}) for n in (1, 2)]
     for card_id in ids:
         box.cards.decide(card_id, "send")
         ActionJournal(box.root).begin(f"card:{card_id}", tool="mail_send")
@@ -392,3 +393,172 @@ async def test_a_restart_during_sending_leaves_an_unclear_card_the_owner_can_set
     await approve(box, ids[1])  # looked it up: it did not go out
     assert sent == [ids[1]]
     assert box.cards.list({"id": ids[1]})[0]["status"] == "done"
+
+
+# --- the owner keeps writing, Tandem restarts, the answer is odd -----------------------------------------------------
+
+
+async def test_one_question_keeps_one_card_when_the_chat_goes_on(world):
+    box = world.build(Senses(), models([send(1)], [send(2)], None, None, None))
+    async with box.harness:
+        first = await box.harness.start("main", "one", thread_id="chat_1")
+        await until(first, "ask")
+        second = await box.harness.start("main", "two", thread_id="chat_1")
+        await until(second, "ask")
+        assert first.state == "cancelled", "its place in the conversation is gone"
+        by_title = {c["title"]: c["id"] for c in box.cards.list("open")}
+        assert len(by_title) == 2
+        for card_id in by_title.values():
+            await approve(box, card_id)
+        await until(second, "result")
+        assert len(box.cards.list()) == 2 and {c["status"] for c in box.cards.list()} == {"done"}
+        assert sorted(subjects(box.senses)) == ["Mail 1", "Mail 2"]
+
+
+async def test_a_question_from_before_a_restart_is_closed_too(world):
+    script = models([send(1)], [send(2)], None, None)
+    box = world.build(Senses(), script)
+    async with box.harness:
+        first = await box.harness.start("main", "one", thread_id="chat_1")
+        await until(first, "ask")
+    old = box.harness
+    box.harness = Harness(box.root, models=script, tools=old.tools, on_event=old.on_event)
+    async with box.harness:
+        second = await box.harness.start("main", "two", thread_id="chat_1")
+        await until(second, "ask")
+        assert json.loads((first.folder / "run.json").read_text())["state"] == "cancelled"
+        for card in box.cards.list("open"):
+            await approve(box, card["id"])
+        assert sorted(subjects(box.senses)) == ["Mail 1", "Mail 2"]
+
+
+async def test_a_restore_that_fails_once_does_not_lose_the_waiting_run(world):
+    script = models([send(1)], None)
+    box = world.build(Senses(), script)
+    async with box.harness:
+        run = await box.harness.start("main", "Send it")
+        await until(run, "ask")
+    [card] = box.cards.list({"run": run.id})
+    old, down = box.harness, [CommandError("senses_unavailable", "Senses did not answer")]
+
+    async def list_models():
+        if down:
+            raise down.pop()
+        return [{"id": "test:model"}]
+
+    script.list_models = list_models
+    box.harness = Harness(box.root, models=script, tools=old.tools, on_event=old.on_event)
+    await approve(box, card["id"])  # the harness is not even open yet
+    async with box.harness:
+        down.append(CommandError("senses_unavailable", "Senses did not answer"))
+        await approve(box, card["id"])
+        assert outcome(box.cards.list({"id": card["id"]})[0])["reason"] == "Senses did not answer"
+        await approve(box, card["id"])
+        run = box.harness.runs[run.id]
+        await until(run, "result")
+        assert run.state == "done" and subjects(box.senses) == ["Mail 1"]
+        assert box.cards.list({"id": card["id"]})[0]["status"] == "done"
+
+
+async def test_the_second_try_is_as_honest_as_the_first(world):
+    late = ValueError("boom")
+    late.late = True
+    box = world.build(FlakySenses(CommandError("rate_limited", "Slow down"), late), models([send(1)], None))
+    async with box.harness:
+        run = await box.harness.start("main", "Send it")
+        await until(run, "ask")
+        [card] = box.cards.list({"run": run.id})
+        await approve(box, card["id"])
+        await until(run, "result")
+        await approve(box, card["id"])
+    assert len(box.senses.calls) == 1 and outcome(box.cards.list({"id": card["id"]})[0])["state"] == "unclear"
+
+
+async def test_an_agent_prepared_card_with_a_list_of_fields_can_fail_and_recover(world):
+    from tandem_brain.action_journal import ActionJournal
+
+    box = world.build(Senses())
+
+    def fails(_card):
+        raise RuntimeError("no")
+
+    box.cards.resume_run = fails
+    rows = [["Amount", "10 EUR"]]
+    failing, stuck, after = (box.cards.prepare({"id": ident, "kind": "file", "title": ident, "tool": "x", "fields": rows}) for ident in ("a", "b", "c"))
+    await approve(box, failing)
+    [card] = box.cards.list({"id": failing})
+    assert card["status"] == "open" and outcome(card)["reason"] == "no" and card["fields"]["Amount"] == "10 EUR"
+    for ident in (stuck, after):
+        box.cards.decide(ident, "send")
+    ActionJournal(box.root).begin(f"card:{stuck}", tool="x")
+    box.cards.recover_pending()
+    assert {c["id"]: c["status"] for c in box.cards.list()} == {"a": "open", "b": "open", "c": "open"}
+
+
+async def test_a_cli_agent_that_asks_again_after_a_timeout_gets_the_same_card(world):
+    box = world.build(Senses())
+    box.hub.timeout = 0.05
+    start = cli(box)
+    with pytest.raises(Exception, match="still open"):
+        await start(send(1)["args"])
+    box.hub.timeout = 60
+    again = start(send(1)["args"])
+    await asyncio.sleep(0.05)
+    [card] = box.cards.list("open")
+    await approve(box, card["id"])
+    await again
+    assert subjects(box.senses) == ["Mail 1"]
+
+
+async def test_an_approved_helper_that_has_its_own_question_is_no_failure(world):
+    (world.root / "_config" / "approvals.md").write_text("- `mail_send`\n- `task`\n")
+    helper = {"name": "task", "id": "t1", "type": "tool_call", "args": {"description": "send it", "subagent_type": "general-purpose"}}
+    box = world.build(Senses(), models([helper], [send(1)], None, None))
+    async with box.harness:
+        run = await box.harness.start("main", "delegate")
+        await until(run, "ask")
+        await approve(box, box.cards.list("open")[0]["id"])
+        await until(run, "ask")
+        assert [c["status"] for c in box.cards.list() if c["tool"] == "task"] == ["done"]
+        await approve(box, box.cards.list("open")[0]["id"])
+        await until(run, "result")
+    assert subjects(box.senses) == ["Mail 1"]
+
+
+@pytest.fixture
+def app(tmp_path):
+    """The cards as main.py wires them."""
+    from tandem_brain.config import Config
+    from tandem_brain.events import Hub
+    from tandem_brain.main import compose_modules
+
+    store, senses, clock = Store(":memory:"), Senses(), FakeClock()
+    modules = compose_modules(Config(token="ab" * 32, home=tmp_path, brain_port=4110, senses_port=0), store, Hub(), senses=senses)
+    modules.cards.clock = clock
+    yield SimpleNamespace(cards=modules.cards, senses=senses, clock=clock, store=store, modules=modules)
+    store.close()
+
+
+@pytest.mark.parametrize("source, slug", [("gmail", "GMAIL_REPLY_TO_THREAD"), ("outlook", "OUTLOOK_REPLY_EMAIL")])
+async def test_a_reply_tandem_prepared_by_itself_can_be_sent(app, source, slug):
+    """The shape the inbox sync prepares: no agent waits for it."""
+    card_id = app.cards.prepare({"kind": "email", "app": source, "src": source, "acct": "ca_1", "title": "Re: Angebot", "tool": "mail_reply",
+                                 "thread": f"{source}:ca_1:t9", "to": "a@example.com", "draft": "Gern", "fields": {"provider_message_id": "m9"}})
+    await approve(app, card_id)
+    assert [(c["slug"], c["account"]) for c in app.senses.calls] == [(slug, "ca_1")]
+    assert app.cards.list({"id": card_id})[0]["status"] == "done"
+
+
+async def test_a_filing_card_says_when_the_mail_did_not_move(app):
+    asked = []
+
+    async def file_and_move(args):
+        asked.append(args)
+        return {"moved": False, "moveError": "No clear answer arrived.", "moveErrorCode": "outcome_unknown"}
+
+    app.modules.card_commands["connectors.file_mail"] = file_and_move
+    card_id = app.cards.prepare({"kind": "file", "title": "Rechnung", "tool": "connectors.file_mail", "thread": "gmail:ca_1:t9"})
+    await approve(app, card_id)
+    [card] = app.cards.list({"id": card_id})
+    assert (card["status"], outcome(card)["state"]) == ("open", "unclear")
+    assert asked == [{"id": "gmail:ca_1:t9", "folder": "Finance"}]

@@ -49,8 +49,13 @@ function sanitizeArgs(slug, args) {
   return a;
 }
 
-// The connection never came up, so the provider cannot have done anything.
-const NEVER_SENT = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+// The connection never came up, so the provider cannot have done anything. The network codes only prove that while
+// connecting: they also end a request that was already on its way.
+const NEVER_SENT = new Set(['ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
+const NOT_CONNECTED = new Set(['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH']);
+const connecting = (cause) => cause.syscall === 'connect' || (cause.errors?.length > 0 && cause.errors.every((one) => one?.syscall === 'connect'));
+const neverSent = (cause) => NEVER_SENT.has(cause?.code) || (NOT_CONNECTED.has(cause?.code) && connecting(cause));
+const LOST_ANSWER = /timed?.?out|deadline exceeded|bad gateway|gateway time|service unavailable|\b50[234]\b|econnreset|socket hang up|connection (?:was )?(?:reset|closed|aborted)/i;
 const CALENDAR_SLUG = /CALENDAR|_EVENTS?$/;
 
 export function composioRoutes(secrets, request = fetch) {
@@ -268,7 +273,7 @@ export function composioRoutes(secrets, request = fetch) {
           arguments: sanitizeArgs(slug, args),
         }),
       }).catch((error) => {
-        if (NEVER_SENT.has(error?.cause?.code)) throw new HttpError(503, 'provider_unreachable', 'The provider could not be reached. Nothing was sent.');
+        if (neverSent(error?.cause)) throw new HttpError(503, 'provider_unreachable', 'The provider could not be reached. Nothing was sent.');
         throw write ? unknown() : error;
       });
       const result = await response.json().catch(() => null);
@@ -278,11 +283,13 @@ export function composioRoutes(secrets, request = fetch) {
         const msg = String(detail).slice(0, 240);
         console.error(`[composio] ${slug} failed:`, msg);
         const safeMsg = msg.replace(/(?:sk|ck|pk|Bearer)[_-]?[A-Za-z0-9_-]{12,}/gi, '[redacted]');
-        if (response.status === 429 || /429|rate.?limit/i.test(safeMsg)) {
+        if (write && response.status !== 429 && LOST_ANSWER.test(safeMsg)) throw unknown();
+        if (response.status === 429 || /\b429\b|rate.?limit/i.test(safeMsg)) {
           throw new HttpError(429, 'rate_limited', 'Provider rate limit reached. Please wait a moment and retry.');
         }
-        if (write && /timed?.?out|deadline exceeded/i.test(safeMsg)) throw unknown();
-        if (CALENDAR_SLUG.test(slug) && /erroritemnotfound|not found/i.test(safeMsg)) {
+        const missing = /erroritemnotfound|requested entity was not found/i.test(safeMsg);
+        if (CALENDAR_SLUG.test(slug) && missing) {
+          if (slug.includes('CREATE')) throw new HttpError(502, 'mail_fetch_failed', 'Composio could not execute this connector action');
           throw new HttpError(404, 'event_not_found', 'This event no longer exists in the calendar.');
         }
         if (/already in trash|already trashed|erroritemnotfound|requested entity was not found/i.test(safeMsg)) {

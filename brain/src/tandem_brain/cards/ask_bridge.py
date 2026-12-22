@@ -86,17 +86,19 @@ def _decision(card: dict[str, Any]) -> str | dict[str, Any]:
 async def _asking(harness: Any, card: dict[str, Any]) -> Any:
     """The run, while it still waits for the answer to this very card."""
     fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
-    if fields.get("outcome") or fields.get("mcp_approval"):  # answered before, or asked by a CLI agent over /mcp
+    if fields.get("mcp_approval"):  # asked by a CLI agent over /mcp
         return None
     try:
-        run = await _parked(harness, card)
+        run = harness.runs.get(card["run"]) or await harness.restore(card["run"])
     except CommandError as error:
         if error.code in {"not_found", "run_not_waiting"}:
             return None
-        raise
-    except RuntimeError:
+        raise  # it may still wait: the card has to say why this try failed
+    if not run.ask:
         return None
-    return run if fields.get("ask_id") in (None, run.ask.get("askId")) else None
+    if fields.get("ask_id") is None:
+        return None if fields.get("outcome") else run
+    return run if fields["ask_id"] == run.ask.get("askId") else None
 
 
 async def resume_from_card(harness: Any, card: dict[str, Any], *, retry: Mapping[str, Callable[..., Any]] | None = None) -> str:
@@ -113,9 +115,12 @@ async def resume_from_card(harness: Any, card: dict[str, Any], *, retry: Mapping
     args = approved_args(card)
     if tool is None or args is None:
         raise CallFailed("failed", "Der Agent wartet nicht mehr auf diese Freigabe.", repeatable=False)
-    with running(call):
-        result = tool(**args)
-        call.settle(str(await result if inspect.isawaitable(result) else result))
+    try:
+        with running(call):
+            result = tool(**args)
+            call.settle(str(await result if inspect.isawaitable(result) else result))
+    except Exception:
+        pass  # running() has recorded it; wait() tells it the way a first try does
     return await call.wait()
 
 

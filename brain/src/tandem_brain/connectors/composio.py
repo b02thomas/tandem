@@ -1917,7 +1917,8 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
             if _is_already_trashed(exc, src):
                 already_moved = True
             else:
-                return {**saved, "moved": False, "removedFromInbox": False, "folderName": folder_name, "moveError": str(exc)}
+                return {**saved, "moved": False, "removedFromInbox": False, "folderName": folder_name, "moveError": str(exc),
+                        "moveErrorCode": exc.code if isinstance(exc, CommandError) else "outcome_unknown"}
 
         _delete_thread_local(tid)
         return {**saved, "moved": True, "removedFromInbox": True, "folderName": folder_name, "alreadyMoved": already_moved}

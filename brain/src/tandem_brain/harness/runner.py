@@ -132,7 +132,7 @@ class Run:
         self.ask = None
         self.launch({"ask_id": ask_id, "decision": dict(decision)}, approval)
 
-    async def cancel(self) -> None:
+    async def cancel(self, *, superseded: bool = False) -> None:
         if self._task and not self._task.done():
             self._task.cancel()
             try:
@@ -146,7 +146,8 @@ class Run:
             await self._queue.put({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}})
             await self._queue.put(None)
             # A run that was still going reports its own cancellation from _drive; only a waiting one is reported here.
-            await self.manager._write_event({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": {"status": "cancelled"}})
+            data = {"status": "cancelled", **({"superseded": True} if superseded else {})}
+            await self.manager._write_event({"runId": self.id, "agent": self.agent["id"], "kind": "result", "data": data})
         self.manager._revoke_token(self.id)
 
 
@@ -168,6 +169,7 @@ class Harness:
         self.checkpointer: AsyncSqliteSaver | None = None
         self._saver_context = None
         self.runs: dict[str, Run] = {}
+        self._threads_seen: set[str] = set()
         self._run_tokens: dict[str, str] = {}
         # Called with an agent id whenever one of its runs changes state (§18: agents.list status, `changed` agent).
         self.on_state: Callable[[str], Any] | None = None
@@ -501,6 +503,8 @@ class Harness:
             if target.exists():
                 raise CommandError("bad_args", f"Duplicate input name {name}")
             target.write_text(value, encoding="utf-8")
+        if overrides.get("thread_id"):
+            await self._close_waiting(entry["id"], overrides["thread_id"])
         adapter = self._adapter(entry, harness_entry, run_id, run_dir, effective_sb, checkpoint_thread_id=overrides.get("thread_id"))
         run = Run(self, run_id, run_dir, entry, task.strip(), adapter, max_steps=max_steps or self.max_steps)
         run.overrides = overrides
@@ -508,6 +512,24 @@ class Harness:
         self.runs[run_id] = run
         run.launch()
         return run
+
+    async def _close_waiting(self, agent_id: str, thread_id: str) -> None:
+        """The conversation goes on, so a run of it that still waits for an approval has lost its place there: resuming
+        it would answer the new run's question. Its card stays and can still be approved on its own."""
+        for run in list(self.runs.values()):
+            if run.state == "waiting" and run.overrides.get("thread_id") == thread_id:
+                await run.cancel(superseded=True)
+        if thread_id in self._threads_seen:
+            return
+        self._threads_seen.add(thread_id)
+        for descriptor in self.root.glob(f"Agents/{agent_id}/runs/run_*/run.json"):  # left by an earlier start of Tandem
+            try:
+                saved = json.loads(descriptor.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if saved.get("state") == "waiting" and saved.get("id") not in self.runs and (saved.get("overrides") or {}).get("thread_id") == thread_id:
+                descriptor.write_text(json.dumps({**saved, "state": "cancelled", "ask": None}, ensure_ascii=False), encoding="utf-8")
+                await self._write_event({"runId": saved["id"], "agent": agent_id, "kind": "result", "data": {"status": "cancelled", "superseded": True}})
 
     async def restore(self, run_id: str) -> Run:
         if not re.fullmatch(r"run_[a-f0-9]{32}", run_id):

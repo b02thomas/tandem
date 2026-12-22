@@ -341,7 +341,7 @@ class Chat:
             reply_text = ""
             chat_tid = self._run_threads.pop(run_id, None)
             if source:
-                text = data.get("text") or (f"Run {terminal}: {data['error']}" if data.get("error") else "Run cancelled" if terminal == "cancelled" else "")
+                text = data.get("text") or (f"Run {terminal}: {data['error']}" if data.get("error") else "Run cancelled" if terminal == "cancelled" and not data.get("superseded") else "")
                 pending_docs = list(self._pending_doc_cards)
                 self._pending_doc_cards.clear()
                 if isinstance(text, str) and text:

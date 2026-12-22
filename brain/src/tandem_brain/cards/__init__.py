@@ -88,6 +88,8 @@ class Cards:
             raise CommandError("bad_card", "card must be an object")
         data = {key: _plain(value) for key, value in card.items() if key in CARD_FIELDS}
         data.setdefault("id", "c_" + uuid.uuid4().hex[:12])
+        if card.get("acct"):  # the Store's name for it, which the connectors use
+            data.setdefault("account", card["acct"])
         if not isinstance(data["id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", data["id"]):
             raise CommandError("bad_card", "card id must use letters, numbers, underscores or hyphens")
         data.setdefault("kind", "action")
@@ -423,7 +425,10 @@ class Cards:
             data = yaml.safe_load(match.group(1))
             if not isinstance(data, dict):
                 raise ValueError("card frontmatter must be a mapping")
-            return {key: _plain(value) for key, value in data.items()}, match.group(2).lstrip("\n")
+            card = {key: _plain(value) for key, value in data.items()}
+            if card.get("fields") is not None:
+                card["fields"] = _named(card["fields"])
+            return card, match.group(2).lstrip("\n")
         except (OSError, UnicodeError, yaml.YAMLError, ValueError) as error:
             raise CommandError("bad_card_file", f"Cannot read {path.name}: {error}") from None
 
@@ -492,6 +497,16 @@ def _outcome(card: dict[str, Any]) -> dict[str, Any]:
     fields = card.get("fields")
     found = fields.get("outcome") if isinstance(fields, dict) else None
     return found if isinstance(found, dict) else {}
+
+
+def _named(fields: Any) -> dict[str, Any]:
+    """Agents also write fields as `[[name, value], …]`; an outcome needs names to be stored under."""
+    if isinstance(fields, dict):
+        return fields
+    pairs = fields if isinstance(fields, list) else [fields]
+    if all(isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str) for pair in pairs):
+        return dict(pairs)
+    return {str(number): value for number, value in enumerate(pairs, 1)}
 
 
 def _plain(value: Any) -> Any:

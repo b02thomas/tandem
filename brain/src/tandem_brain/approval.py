@@ -92,12 +92,15 @@ class ApprovedCall:
 
 
 @contextmanager
-def running(call: ApprovedCall | None) -> Iterator[None]:
+def running(call: ApprovedCall | None, *, pauses: tuple[type[BaseException], ...] = ()) -> Iterator[None]:
+    """`pauses`: what a call raises to ask something itself; it goes on later, so it has not ended."""
     token = _RUNNING.set(call)
     try:
         yield
     except BaseException as error:
-        if call is not None:
+        if call is not None and isinstance(error, pauses):
+            call.taken = False
+        elif call is not None:
             call.settle(error=error)
         raise
     finally:
