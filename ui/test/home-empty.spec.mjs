@@ -7,13 +7,13 @@ test('Mission Control uses empty Store states without sample totals', async ({ p
   await expect(page.locator('#stage')).not.toBeEmpty();
   await page.evaluate(async () => {
     const { apply, read } = await import('/brain.js');
-    const entities = ['event', 'health', 'health_daily', 'workout', 'fitness_goals', 'fitness_profile', 'meal_item', 'invoice', 'subscription', 'thread', 'card', 'run', 'automation_suggestion', 'recent_file'];
+    const entities = ['event', 'health', 'health_daily', 'workout', 'fitness_goals', 'fitness_profile', 'meal_item', 'invoice', 'subscription', 'thread', 'card', 'run', 'automation_suggestion', 'recent_file', 'task'];
     for (const entity of entities) for (const row of [...read(entity)]) await apply({ entity, op: 'delete', id: row.id });
     const { J } = await import('/core.js');
     J.go('home');
   });
-  await expect(page.getByText(/No sleep or recovery data yet/)).toBeVisible();
-  await expect(page.getByText('No workouts planned for this week yet.')).toBeVisible();
+  await expect(page.getByText(/Noch keine Schlaf- und Erholungsdaten|No sleep or recovery data yet/)).toBeVisible();
+  await expect(page.getByText(/Für diese Woche ist noch kein Training geplant|No workouts planned for this week yet/)).toBeVisible();
   await expect(page.getByText('No invoice or subscription records stored.')).toBeVisible();
   await expect(page.getByText('Your Tandem workspace is ready.')).toBeVisible();
   await expect(page.locator('[data-dlg="event"]')).toBeVisible();

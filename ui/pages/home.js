@@ -2,7 +2,7 @@
 import { J } from '../core.js';
 import { request } from '../brain.js';
 import { currentWeek } from './week.js';
-import { fitnessCard, readinessCard } from './home-cards.js';
+import { fitnessCard, readinessCard, suggestionsCard } from './home-cards.js';
 
 const { ic, esc } = J;
 
@@ -33,7 +33,6 @@ J.page('home', {
     const healthBanner = healthIssues.length ? `<div class="card" style="margin-bottom:14px;border-left:3px solid var(--warn);display:flex;align-items:center;gap:12px"><div class="sp"><b style="font-size:13px">System check · ${healthIssues.length} item${healthIssues.length === 1 ? '' : 's'} need attention</b><div class="small sub" style="margin-top:2px">${healthIssues.map((i) => esc(i.message || i)).join(' · ')}</div></div><button class="btn xs" data-go="settings" data-tab="models">Settings</button><button class="ib sm" data-act="dismiss-health" title="Dismiss">${ic('x', 13)}</button></div>` : '';
     const reviewInvoices = (J.fin?.invoices || []).filter((i) => i.status === 'review');
     const subs = J.fin ? J.fin.subsSoon() : [];
-    const sug = J.auto ? J.auto.sugg.filter((s) => !s.gone) : [];
     const top = J.topUpdates ? J.topUpdates() : []; // §22: the three most important unread updates
     return `
     ${healthBanner}
@@ -56,8 +55,7 @@ J.page('home', {
       ${fitnessCard()}
       <div class="card"><div class="card-h"><h3>${ic('wallet', 15)}Finance & Admin</h3><button class="btn xs" data-go="finance">Open ${ic('arrow', 11)}</button></div>
         <div class="col small" style="gap:7px">${reviewInvoices.length ? `<div class="row"><span class="dot y"></span><span class="sp">${reviewInvoices.length} invoices need review</span><b>${J.eur(reviewInvoices.reduce((sum, i) => sum + (i.amt || 0), 0))}</b></div>` : ''}${subs.map((s) => `<div class="row"><span class="dot r"></span><span class="sp">${esc(s.name)} renews in ${s.days} days</span><b>${J.eur(s.price)}</b></div>`).join('') || (!reviewInvoices.length ? '<div class="empty">No invoice or subscription records stored.</div>' : '')}</div></div>
-      <div class="card span2"><div class="card-h"><h3>${ic('sparkles', 15)}${J.lang() === 'de' ? 'Tandem schlägt vor' : 'Tandem suggests'}</h3><button class="btn xs" data-go="automations">${J.lang() === 'de' ? 'Alle Vorschläge' : 'All suggestions'} ${ic('arrow', 11)}</button></div>
-        <div class="grid g2">${sug.slice(0, 2).map((raw) => { const s = J.suggText(raw); const de = J.lang() === 'de'; return `<div class="sugg"><b style="font-size:12.5px">${esc(s.title)}</b><span class="small sub">${esc(s.why)}</span><div class="row"><button class="btn xs p" data-act="sugg-ok" data-s="${s.id}">${de ? 'Übernehmen' : 'Accept'}</button><button class="btn xs" data-act="sugg-no" data-s="${s.id}">${de ? 'Verwerfen' : 'Dismiss'}</button></div></div>`; }).join('') || `<div class="empty">${J.lang() === 'de' ? 'Keine offenen Vorschläge.' : 'No open suggestions.'}</div>`}</div></div>
+      ${suggestionsCard()}
       <div class="card"><div class="card-h"><h3>${ic('folder', 15)}Recently changed</h3></div>
         <div class="col small" style="gap:2px">${J.recent.map((r) => `<button class="recent" data-go="projects" data-p="${esc(r.p)}" data-file="${esc(r.file)}" data-line="${esc(r.line)}" title="Open at the changed line"><div class="row"><span class="mono tiny" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.label)}</span><span class="tiny muted">${esc(r.t)}</span></div><div class="tiny muted">${esc(r.why)} · line ${r.line + 1}</div></button>`).join('')}</div></div>
     </div>`;

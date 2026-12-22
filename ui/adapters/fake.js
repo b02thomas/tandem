@@ -7,6 +7,7 @@ import { automationHandlers } from './fake-automations.js';
 import { wearablesHandlers } from './fake-wearables.js';
 import { fitnessHandlers } from './fake-fitness.js';
 import { updatesHandlers } from './fake-updates.js';
+import { tasksHandlers } from './fake-tasks.js';
 
 const SETTINGS_KEY = 'tandem_fake_settings';
 const clone = (v) => (v === undefined ? v : structuredClone(v));
@@ -115,7 +116,10 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     'newsletter.get': () => {
       const defCfg = {
         title: 'Die Morgenausgabe',
+        morningEnabled: true,
         time: '08:00',
+        eveningEnabled: true,
+        eveningTime: '20:00',
         days: [1, 1, 1, 1, 1, 1, 0],
         schedule: 'every day 08:00',
         catchUp: true,
@@ -156,13 +160,19 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       }
       return { ok: true, error: null, source: src || { url, status: 'ok', storyCount: 7, lastChecked: now() }, config: cfg };
     },
-    'newsletter.run_now': () => {
+    'newsletter.run_now': ({ editionType = 'morning' } = {}) => {
       const cfg = handlers['newsletter.get']().config;
       const enabled = (cfg.sections || []).filter((s) => s.enabled !== false);
       const edNum = (saved['newsletter.editions'] || []).length + 1;
-      const pages = enabled.map((sec, idx) => {
+      const isEvening = editionType === 'evening';
+      const pages = (isEvening
+        ? [{ id: 'recap', name: 'Tagesrückblick', kicker: 'ABENDAUSGABE' }, { id: 'projects', name: 'Projekte & Code', kicker: 'PROJEKTE' }, ...enabled]
+        : enabled
+      ).map((sec, idx) => {
         const srcs = (cfg.sources || []).filter((s) => s.section === sec.id && s.status !== 'error');
-        const empty = srcs.length === 0;
+        const empty = !isEvening && srcs.length === 0;
+        const srcLabel = srcs[0]?.label || 'Tandem Workspace';
+        const srcUrl = srcs[0]?.url || '#';
         const page = {
           id: sec.id,
           num: `S. ${idx + 1}`,
@@ -171,16 +181,16 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
           empty,
           lead: empty ? null : {
             kicker: sec.kicker || sec.name.toUpperCase(),
-            headline: `Aktuelle Meldung aus ${sec.name}`,
-            byline: `Kuratiert aus ${srcs[0].label} · ${now()}`,
-            paragraphs: [`Zusammenfassung der wichtigsten Entwicklung im Ressort ${sec.name} aus deinen konfigurierten Quellen.`],
+            headline: isEvening ? `Abend-Update: ${sec.name}` : `Aktuelle Meldung aus ${sec.name}`,
+            byline: `Kuratiert aus ${srcLabel} · ${now()}`,
+            paragraphs: [`Zusammenfassung der wichtigsten Entwicklung im Ressort ${sec.name}.`],
             takeaway: 'Gespeichert in deiner Tagesausgabe — per Chat oder Vorlesen abrufbar.',
-            sourceLabel: srcs[0].label,
-            url: srcs[0].url,
+            sourceLabel: srcLabel,
+            url: srcUrl,
             imageUrl: '',
           },
           items: empty ? [] : [
-            { headline: `Weitere Meldung in ${sec.name}`, text: 'Kurzüberblick aus dem abonnierten Feed.', sourceLabel: srcs[0].label, url: srcs[0].url },
+            { headline: `Weitere Meldung in ${sec.name}`, text: 'Kurzüberblick aus deinen Quellen.', sourceLabel: srcLabel, url: srcUrl },
           ],
           sourceCount: srcs.length,
           unreachableSources: (cfg.sources || []).filter((s) => s.section === sec.id && s.status === 'error').map((s) => ({ label: s.label, url: s.url, error: s.error || 'Nicht erreichbar' })),
@@ -192,15 +202,16 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
         return page;
       });
       const ed = {
-        id: 'ed_' + uid(),
+        id: (isEvening ? 'ed_eve_' : 'ed_') + uid(),
         kind: 'newsletter',
-        label: 'Newsletter',
-        editionNo: `Ausgabe #${edNum}`,
+        editionType,
+        label: isEvening ? 'Abendausgabe' : 'Newsletter',
+        editionNo: isEvening ? `Abendausgabe #${edNum}` : `Ausgabe #${edNum}`,
         issueNumber: edNum,
         date: '2026-12-22',
         dateLabel: 'Di, 22.12.2026',
         time: now(),
-        title: cfg.title || 'Die Morgenausgabe',
+        title: isEvening ? 'Die Abendausgabe' : (cfg.title || 'Die Morgenausgabe'),
         body: `${(cfg.sources || []).length} Quellen in ${pages.length} Ressorts ausgewertet.`,
         empty: pages.every((p) => p.empty),
         bullets: pages.filter((p) => p.lead).slice(0, 3).map((p) => ({ headline: p.lead.headline, sourceLabel: p.lead.sourceLabel })),
@@ -604,6 +615,18 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     ...wearablesHandlers({ table, insert, changed, fail, uid }),
     ...fitness.handlers,
     ...updatesHandlers({ table, insert: (...a) => insert(...a), changed, fail }),
+    ...tasksHandlers({
+      table,
+      insert: (...a) => insert(...a),
+      changed,
+      fail,
+      uid,
+      getSetting: (k) => (k in saved ? saved[k] : SETTINGS[k]),
+      setSetting: (values) => handlers['settings.set']({ values }),
+      chatSend: (args) => handlers['chat.send'](args),
+      acceptAutomation: (args) => handlers['automation_suggestion.accept'](args),
+      dismissAutomation: (args) => handlers['automation_suggestion.dismiss'](args),
+    }),
   };
 
   const pending = new Map(); // card id -> undo timer

@@ -108,14 +108,25 @@ test('the dialog creates an automation with category, folder and model', async (
   expect(errors).toEqual([]);
 });
 
-test('accepting a suggestion on Mission Control removes it there and creates the automation', async ({ page }) => {
+test('accepting an automation suggestion on Mission Control removes it there and creates the automation', async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto('/?page=home');
-  const card = page.locator('.sugg', { has: page.locator('[data-act="sugg-ok"][data-s="s1"]') });
+  await expect(page.locator('#stage')).not.toBeEmpty();
+  await page.evaluate(async () => {
+    const { apply, load, read } = await import('/brain.js');
+    const entities = ['task', 'thread', 'invoice', 'subscription', 'event', 'workout', 'fitness_goals'];
+    await load([...entities, 'automation_suggestion']);
+    for (const entity of entities) {
+      for (const row of [...read(entity)]) await apply({ entity, op: 'delete', id: row.id });
+    }
+    const { J } = await import('/core.js');
+    J.go('home');
+  });
+  const card = page.locator('[data-sug-id="auto:s1"]');
   await expect(card).toHaveCount(1);
   const title = (await card.locator('b').first().textContent()).trim();
-  await card.locator('[data-act="sugg-ok"]').click();
-  await expect(page.locator('[data-act="sugg-ok"][data-s="s1"]')).toHaveCount(0);
+  await card.locator('[data-act="mc-sugg-ok"]').click();
+  await expect(page.locator('[data-sug-id="auto:s1"]')).toHaveCount(0);
   const made = await page.evaluate(async (n) => { const { read } = await import('/brain.js'); return read('automation').filter((a) => a.n === n).length; }, title);
   expect(made).toBe(1);
   expect(errors).toEqual([]);

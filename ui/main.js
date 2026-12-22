@@ -5,6 +5,7 @@ import { load, on, reloadAll, useAdapter, watch } from './brain.js';
 import './pages/home.js';
 import './pages/chat.js';
 import './pages/inbox.js';
+import './pages/tasks.js';
 import './pages/calendar.js';
 import './pages/fitness.js';
 import './pages/health.js';
@@ -20,7 +21,7 @@ import './motion/index.js';
 import { initAppUpdates } from './app-update.js';
 
 // Critical entities needed for the initial Home view; the rest load right after first render.
-const INITIAL_ENTITIES = ['agent', 'run', 'notification', 'thread', 'event', 'project', 'recent_file', 'card'];
+const INITIAL_ENTITIES = ['agent', 'run', 'notification', 'thread', 'event', 'project', 'recent_file', 'card', 'task'];
 const DEFERRED_ENTITIES = [
   'triage_rule', 'message',
   'workout', 'fitness_goals', 'fitness_profile', 'meal_item', 'workout_template', 'food', 'health', 'supplement', 'guardrail',

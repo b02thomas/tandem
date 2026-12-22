@@ -1,5 +1,6 @@
-// The Readiness and Fitness cards on Mission Control: today's recovery and this week's workouts at a glance.
+// Mission Control cards: Readiness, Fitness, and Tandem's live suggestions (suggestions.*).
 import { J } from '../core.js';
+import { read, refresh, request, watch } from '../brain.js';
 
 const { ic, esc } = J;
 const L = (de, en) => (J.lang() === 'de' ? de : en);
@@ -61,3 +62,135 @@ export function fitnessCard() {
       : `<span class="sp small sub">${L('Diese Woche ist nichts mehr geplant.', 'Nothing else planned this week.')}</span><button class="btn xs" data-go="fitness">${L('Planen', 'Plan')}</button>`;
   return `<div class="card hc">${head('dumbbell', `Fitness <span class="sub" style="font-weight:400">${done} ${L('von', 'of')} ${goal || all.length}</span>`, 'fitness')}<ul class="fw" aria-label="${L('Trainings dieser Woche', 'Workouts this week')}">${days}</ul><div class="fw-next">${foot}</div></div>`;
 }
+
+// --- Live suggestions card (`suggestions.list` / `suggestions.accept` / `suggestions.dismiss`), silent refill ---
+
+const SUG_ENTITIES = new Set(['task', 'thread', 'invoice', 'subscription', 'event', 'workout', 'fitness_goals', 'automation_suggestion', 'setting']);
+let SUG_ITEMS = [];
+let SUG_LOADED = false;
+let SUG_ALL = false;
+let SUG_SIG = '';
+let SUG_INFLIGHT = '';
+let SUG_SEQ = 0;
+const SUG_BUSY = new Set();
+
+function suggestionsSignature() {
+  return [
+    J.lang(),
+    ...['task', 'thread', 'invoice', 'subscription', 'event', 'workout', 'fitness_goals', 'automation_suggestion'].map((entity) => {
+      const rows = read(entity);
+      return `${entity}:${rows.length}:${rows.map((r) => `${r.id}/${r.status || ''}/${r.due || ''}/${r.waiting || ''}/${r.done || ''}/${r.gone || ''}/${r.run || ''}`).join(',')}`;
+    }),
+  ].join('|');
+}
+
+function patchSuggestionsDom() {
+  const el = document.querySelector('[data-mc-suggestions]');
+  if (el) el.innerHTML = suggestionsInner();
+}
+
+async function loadSuggestions(force = false) {
+  const sig = suggestionsSignature();
+  if (!force && (sig === SUG_SIG || sig === SUG_INFLIGHT)) return;
+  SUG_INFLIGHT = sig;
+  const seq = ++SUG_SEQ;
+  try {
+    const res = await request('suggestions.list', {});
+    if (seq !== SUG_SEQ) return;
+    SUG_ITEMS = Array.isArray(res?.items) ? res.items : [];
+    SUG_LOADED = true;
+    SUG_SIG = sig;
+    if (J.S.page === 'home') patchSuggestionsDom();
+  } catch {
+    if (seq === SUG_SEQ) {
+      SUG_LOADED = true;
+      SUG_SIG = sig;
+      if (J.S.page === 'home') patchSuggestionsDom();
+    }
+  } finally {
+    if (SUG_INFLIGHT === sig) SUG_INFLIGHT = '';
+  }
+}
+
+watch((entity) => {
+  if (!SUG_ENTITIES.has(entity)) return;
+  SUG_SIG = '';
+  if (J.S.page === 'home') loadSuggestions(true);
+});
+
+function suggestionsInner() {
+  const shown = SUG_ALL ? SUG_ITEMS : SUG_ITEMS.slice(0, 3);
+  const moreBtn = SUG_ITEMS.length > 3
+    ? `<button type="button" class="btn xs" data-act="mc-sugg-more">${SUG_ALL ? L('Weniger', 'Show less') : L(`Alle ${SUG_ITEMS.length}`, `All ${SUG_ITEMS.length}`)}</button>`
+    : '';
+  const body = !SUG_LOADED
+    ? `<div class="empty">${L('Vorschläge werden geprüft…', 'Checking suggestions…')}</div>`
+    : shown.length
+      ? `<div class="sug-grid">${shown.map((s) => {
+        const busy = SUG_BUSY.has(s.id);
+        return `<div class="sug-card" data-sug-id="${esc(s.id)}">
+          <div class="sug-card-h">${ic(s.icon || 'sparkles', 14)}<b>${esc(s.title)}</b></div>
+          <div class="sug-why">${esc(s.why)}</div>
+          <div class="sug-act">
+            <button type="button" class="btn xs p" data-act="mc-sugg-ok" data-id="${esc(s.id)}" ${busy ? 'disabled' : ''}>${esc(s.cta || L('Übernehmen', 'Accept'))}</button>
+            <button type="button" class="btn xs ghost" data-act="mc-sugg-no" data-id="${esc(s.id)}" ${busy ? 'disabled' : ''}>${L('Verwerfen', 'Dismiss')}</button>
+          </div>
+        </div>`;
+      }).join('')}</div>`
+      : `<div class="empty">${L('Keine offenen Vorschläge.', 'No open suggestions.')}</div>`;
+  return `<div class="card-h"><h3>${ic('sparkles', 15)}${L('Tandem schlägt vor', 'Tandem suggests')}</h3>${moreBtn}</div>${body}`;
+}
+
+export function suggestionsCard() {
+  const sig = suggestionsSignature();
+  if (sig !== SUG_SIG && sig !== SUG_INFLIGHT) loadSuggestions(false);
+  return `<div class="card span2" data-mc-suggestions>${suggestionsInner()}</div>`;
+}
+
+J.act['mc-sugg-more'] = () => { SUG_ALL = !SUG_ALL; patchSuggestionsDom(); };
+
+J.act['mc-sugg-ok'] = async (el) => {
+  const id = el.dataset.id;
+  if (!id || SUG_BUSY.has(id)) return;
+  SUG_BUSY.add(id);
+  patchSuggestionsDom();
+  try {
+    const res = await request('suggestions.accept', { id });
+    if (res?.done === 'task' || res?.done === 'moved') await refresh('task');
+    else if (res?.done === 'run') await refresh('task', 'run');
+    else if (res?.done === 'automation') await refresh('automation', 'automation_suggestion');
+    SUG_ITEMS = SUG_ITEMS.filter((x) => x.id !== id);
+    SUG_SIG = '';
+    if (res?.done === 'go' && res.go) {
+      J.go(res.go);
+      loadSuggestions(true);
+    } else {
+      await loadSuggestions(true);
+      J.refresh();
+    }
+  } catch (err) {
+    J.toast({ kind: 'warn', title: L('Vorschlag fehlgeschlagen', 'Could not apply suggestion'), body: err?.message || String(err) });
+  } finally {
+    SUG_BUSY.delete(id);
+    if (J.S.page === 'home') patchSuggestionsDom();
+  }
+};
+
+J.act['mc-sugg-no'] = async (el) => {
+  const id = el.dataset.id;
+  if (!id || SUG_BUSY.has(id)) return;
+  SUG_BUSY.add(id);
+  patchSuggestionsDom();
+  try {
+    await request('suggestions.dismiss', { id });
+    if (id.startsWith('auto:')) await refresh('automation_suggestion');
+    SUG_ITEMS = SUG_ITEMS.filter((x) => x.id !== id);
+    SUG_SIG = '';
+    await loadSuggestions(true);
+  } catch (err) {
+    J.toast({ kind: 'warn', title: L('Konnte nicht verworfen werden', 'Could not dismiss suggestion'), body: err?.message || String(err) });
+  } finally {
+    SUG_BUSY.delete(id);
+    if (J.S.page === 'home') patchSuggestionsDom();
+  }
+};

@@ -4,6 +4,8 @@ import { apply, read, refresh, request } from '../brain.js';
 import { renderDocumentBlock, splitDocumentBlocks } from '../markdown.js';
 
 const { ic, esc } = J;
+const L = (de, en) => (J.lang() === 'de' ? de : en);
+const projectsRoot = () => (J.profile?.projectsRoot || J.profile?.secondBrainRoot || '~/Tandem/Projekte').replace(/\/?$/, '');
 
 const COLORS = [['#0F766E', '#14B8A6'], ['#4338CA', '#818CF8'], ['#9D174D', '#F472B6'], ['#B45309', '#FBBF24'], ['#15803D', '#4ADE80'], ['#1D4ED8', '#60A5FA'], ['#7C2D12', '#FB923C'], ['#6D28D9', '#C4B5FD']];
 const PS = { proj: 'verein', file: 'AGENTS.md', view: 'file', docMode: 'read', docPrintA4: false, xlsxSheet: 0, zoom: 1, open: { 'context/': true, 'research/': true, 'deliverables/': true, 'assets/': true, 'skills/': true, 'skills/antwort-mitglied/': true, 'code/': true, 'sources/': false }, edit: -1 };
@@ -252,15 +254,25 @@ J.page('projects', {
     if (!proj()) {
       return `<div style="flex:1;display:flex;align-items:center;justify-content:center;padding:32px"><div class="card" style="max-width:380px;width:100%;text-align:center;padding:28px 24px;display:flex;flex-direction:column;align-items:center;gap:12px"><div style="width:42px;height:42px;border-radius:12px;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center">${ic('folder', 20)}</div><h3 style="margin:0;font-size:15px">No projects yet</h3><p class="small sub" style="margin:0;line-height:1.5">Create a project folder with <span class="mono">context/</span>, <span class="mono">research/</span>, <span class="mono">sources/</span> and <span class="mono">AGENTS.md</span>.</p><button class="btn p" style="margin-top:4px" data-dlg="project">${ic('plus', 13)}New project</button></div></div>`;
     }
+    const p = proj();
     const items = tree();
     if (!find(items, PS.file)) PS.file = firstFile(items);
-    const f = find(items, PS.file), parts = (PS.file || '').split('/').filter(Boolean), i = PL().findIndex((p) => p.id === PS.proj);
+    const f = find(items, PS.file), parts = (PS.file || '').split('/').filter(Boolean), i = PL().findIndex((x) => x.id === PS.proj);
     const isEditableMd = !!(f && (f.k === 'md' || f.k === 'skill') && !f.lock);
     const isOfficeDoc = !!(f && DOC_FILE_KINDS.has(f.k));
     const isPrintToggle = !!(f && (f.k === 'pdf' || f.k === 'docx'));
-    J.setCtx({ activeView: 'projects', selection: { type: 'file', project: proj().name, path: PS.file, label: PS.file } });
-    return `<div class="ptree"><div class="ptree-h"><span class="row" style="gap:9px;min-width:0">${J.projects.mono(proj(), i, 22)}<b style="font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(proj().name)}</b></span><span class="row" style="gap:2px;flex-shrink:0"><button class="ib sm" data-dlg="rename-project" title="Rename project" aria-label="Rename project">${ic('pencil', 13)}</button><button class="ib sm" data-dlg="folder" title="New folder">${ic('folder', 14)}</button><button class="ib sm" data-dlg="note" title="New note, skill or code file">${ic('plus', 14)}</button></span></div><div class="ptree-b" data-keep="pt">${treeHtml(tree(), '')}</div></div>
-      <div class="pdoc"><div class="pdoc-h"><div class="crumb"><span>${esc(proj().name)}</span>${parts.map((x, k) => `<span class="muted">/</span>${k === parts.length - 1 ? `<b>${esc(x)}</b>` : `<span>${esc(x)}</span>`}`).join('')}</div><span class="row" style="gap:6px">${isEditableMd ? `<div class="seg p-mode"><button class="${PS.docMode === 'read' ? 'on' : ''}" data-act="p-docmode" data-v="read">Read</button><button class="${PS.docMode === 'split' ? 'on' : ''}" data-act="p-docmode" data-v="split">Split</button></div>` : ''}${isPrintToggle ? `<div class="seg p-mode"><button class="${!PS.docPrintA4 ? 'on' : ''}" data-act="p-docprint" data-v="dark">Tandem Dark</button><button class="${PS.docPrintA4 ? 'on' : ''}" data-act="p-docprint" data-v="a4">Druck-A4</button></div>` : ''}${isOfficeDoc ? `<button class="btn xs" data-act="p-open-mac">Auf Mac öffnen ↗</button>` : ''}${f && f.k === 'md' && !f.lock ? `<button class="btn xs" data-act="p-ctx" title="Pin this file as the context a project agent reads first in every run">${ic('pin', 11)}Use as agent context</button>` : ''}<span class="pill ${f?.lock ? 'y' : 'g'}">${f?.lock ? `${ic('lock', 10)}Read-only` : `<span class="dot g"></span>Synced to disk`}</span></span></div>
+    const statusPill = p.missing
+      ? `<span class="pill y" data-missing-pill>${ic('folder', 10)}${L('Ordner fehlt', 'Folder missing')}</span>`
+      : f?.lock
+        ? `<span class="pill y">${ic('lock', 10)}Read-only</span>`
+        : `<span class="pill g"><span class="dot g"></span>Synced to disk</span>`;
+    const missingBanner = p.missing
+      ? `<div class="pmiss-banner" role="status">${ic('folder', 16)}<div class="sp"><b>${L('Ordner fehlt', 'Folder missing')}</b><p>${L(`Der Ordner „${esc(p.folder || p.name)}“ wurde unter <span class="mono">${esc(projectsRoot())}</span> nicht gefunden. Das Projekt bleibt mit seinen Daten erhalten.`, `The folder “${esc(p.folder || p.name)}” was not found under <span class="mono">${esc(projectsRoot())}</span>. Your project and its data are kept.`)}</p></div><button type="button" class="btn xs" data-act="p-resync">${ic('refresh', 11)}${L('Erneut prüfen', 'Check again')}</button></div>`
+      : '';
+    J.setCtx({ activeView: 'projects', selection: { type: 'file', project: p.name, path: PS.file, label: PS.file } });
+    return `<div class="ptree"><div class="ptree-h"><span class="row" style="gap:9px;min-width:0">${J.projects.mono(p, i, 22)}<b style="font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</b></span><span class="row" style="gap:2px;flex-shrink:0"><button class="ib sm" data-dlg="rename-project" title="Rename project" aria-label="Rename project">${ic('pencil', 13)}</button><button class="ib sm" data-dlg="folder" title="New folder">${ic('folder', 14)}</button><button class="ib sm" data-dlg="note" title="New note, skill or code file">${ic('plus', 14)}</button></span></div><div class="ptree-b" data-keep="pt">${treeHtml(tree(), '')}</div></div>
+      <div class="pdoc"><div class="pdoc-h"><div class="crumb"><span>${esc(p.name)}</span>${parts.map((x, k) => `<span class="muted">/</span>${k === parts.length - 1 ? `<b>${esc(x)}</b>` : `<span>${esc(x)}</span>`}`).join('')}</div><span class="row" style="gap:6px">${isEditableMd ? `<div class="seg p-mode"><button class="${PS.docMode === 'read' ? 'on' : ''}" data-act="p-docmode" data-v="read">Read</button><button class="${PS.docMode === 'split' ? 'on' : ''}" data-act="p-docmode" data-v="split">Split</button></div>` : ''}${isPrintToggle ? `<div class="seg p-mode"><button class="${!PS.docPrintA4 ? 'on' : ''}" data-act="p-docprint" data-v="dark">Tandem Dark</button><button class="${PS.docPrintA4 ? 'on' : ''}" data-act="p-docprint" data-v="a4">Druck-A4</button></div>` : ''}${isOfficeDoc ? `<button class="btn xs" data-act="p-open-mac">Auf Mac öffnen ↗</button>` : ''}${f && f.k === 'md' && !f.lock ? `<button class="btn xs" data-act="p-ctx" title="Pin this file as the context a project agent reads first in every run">${ic('pin', 11)}Use as agent context</button>` : ''}${statusPill}</span></div>
+      ${missingBanner}
       <div class="pane" data-keep="pp">${docPane(f)}</div></div>`;
   },
   after(st) {
@@ -310,7 +322,7 @@ J.page('projects', {
     });
     ta.addEventListener('blur', () => { if (PS.edit === +ta.dataset.i) { commit(); PS.edit = -1; save().then(() => J.renderStage(true)); } });
   },
-  context: () => { const p = proj(); if (!p) return ''; return `<div class="card"><div class="card-h" style="margin-bottom:6px"><span class="lbl">Triage keywords</span><button class="btn xs" data-dlg="kw">${ic('plus', 10)}Add</button></div><div class="chips">${p.kw.map((k) => `<span class="chip">${esc(k)}</span>`).join('')}</div><div class="tiny muted" style="margin-top:7px;line-height:1.5">Scanned by code before any AI. A match routes the message here and drafts use this folder only.</div></div>
+  context: () => { const p = proj(); if (!p) return ''; return `${p.missing ? `<div class="card" style="border-left:3px solid var(--amber)"><div class="row amb" style="margin-bottom:4px">${ic('folder', 13)}<b style="font-size:12.5px">${L('Ordner fehlt', 'Folder missing')}</b></div><div class="tiny sub" style="line-height:1.5">${L(`Erwartet unter <span class="mono">${esc(projectsRoot())}/${esc(p.folder || p.name)}</span>. Daten werden nicht gelöscht.`, `Expected at <span class="mono">${esc(projectsRoot())}/${esc(p.folder || p.name)}</span>. Your data is never deleted.`)}</div><button type="button" class="btn xs" style="margin-top:8px" data-act="p-resync">${ic('refresh', 11)}${L('Erneut prüfen', 'Check again')}</button></div>` : ''}<div class="card"><div class="card-h" style="margin-bottom:6px"><span class="lbl">Triage keywords</span><button class="btn xs" data-dlg="kw">${ic('plus', 10)}Add</button></div><div class="chips">${p.kw.map((k) => `<span class="chip">${esc(k)}</span>`).join('')}</div><div class="tiny muted" style="margin-top:7px;line-height:1.5">Scanned by code before any AI. A match routes the message here and drafts use this folder only.</div></div>
     <div class="card"><div class="lbl" style="margin-bottom:6px">Project agent</div>${projectAgent(p) ? `<div class="row">${J.avatar(projectAgent(p), 22)}<b style="font-size:12.5px" class="sp">${esc(projectAgent(p).name)}</b><span class="pill g">sandboxed</span></div><div class="tiny muted" style="margin-top:6px;line-height:1.5">Reads this folder, writes only to <span class="mono">research/</span>. Network: default deny.</div>` : `<button class="btn sm a" data-dlg="agent" data-project="${esc(p.id)}" style="width:100%">${ic('bot', 13)}Spawn project agent</button>`}</div>
     ${p.id === 'verein' ? `<div class="card"><div class="lbl" style="margin-bottom:6px">Recent inbox matches</div><button class="row" style="width:100%" data-go="inbox" data-thread="t1"><span class="sp small">Beitrag 2027 · Markus</span><span class="score hi">82</span></button><div class="tiny muted" style="margin-top:3px">Draft ready · waiting for your approval</div></div>` : ''}
     <div class="card"><div class="lbl" style="margin-bottom:6px">Folder rules</div><div class="col tiny sub" style="gap:4px"><span><b>context/</b> summarized knowledge, agents read first</span><span><b>research/</b> agent output lands here</span><span><b>sources/</b> evidence, read-only for everyone</span><span><b>skills/</b> SKILL.md how-tos, loaded on demand</span><span><b>code/</b> scripts or a linked repo</span></div></div>`; },
@@ -354,7 +366,41 @@ J.act['p-task'] = (el) => {
   apply({ entity: 'project_file', op: 'update', id: f.id, data: { t: f.t } }).then(() => J.renderStage(true));
 };
 J.act['p-edit'] = (el) => { PS.edit = +el.dataset.i; J.renderStage(true); };
-J.dlg('project', { page: 'projects', title: 'New project', sub: 'Creates a real folder with context, research, sources, skills, code and AGENTS.md.', tool: 'create_project(name, path, keywords[])', ok_label: 'Create', fields: () => [{ k: 'n', label: 'Name', ph: 'e.g. Hausbau' }, { k: 'path', label: 'Folder on disk', val: (J.profile?.projectsRoot || J.profile?.secondBrainRoot || '~/Tandem/Projekte').replace(/\/?$/, '/') }, { k: 'kw', label: 'Triage keywords', ph: 'comma separated' }], async ok(v) { if (!v.n) return false; const { id } = await apply({ entity: 'project', op: 'insert', data: { name: v.n, mono: v.n.slice(0, 2).toUpperCase(), kw: v.kw ? v.kw.split(',').map((x) => x.trim()) : [v.n], agent: null } }); await Promise.all(scaffold(id, v.n)); J.go('projects', { p: id }); J.toast({ kind: 'ok', title: 'Project created', body: `${v.n} · folder structure ready` }); } });
+J.act['p-resync'] = async () => {
+  try {
+    await request('projects.sync', {});
+    await refresh('project', 'project_file');
+    J.refresh();
+  } catch (err) {
+    J.toast({ kind: 'warn', title: L('Abgleich fehlgeschlagen', 'Sync failed'), body: err?.message || String(err) });
+  }
+};
+J.dlg('project', {
+  page: 'projects',
+  title: () => L('Neues Projekt', 'New project'),
+  sub: () => L(`Legt einen echten Ordner unter <span class="mono">${esc(projectsRoot())}/</span> mit <span class="mono">context/</span>, <span class="mono">research/</span>, <span class="mono">sources/</span>, <span class="mono">skills/</span>, <span class="mono">code/</span> und <span class="mono">AGENTS.md</span> an.`, `Creates a real folder under <span class="mono">${esc(projectsRoot())}/</span> with <span class="mono">context/</span>, <span class="mono">research/</span>, <span class="mono">sources/</span>, <span class="mono">skills/</span>, <span class="mono">code/</span> and <span class="mono">AGENTS.md</span>.`),
+  tool: 'projects.create(name, keywords[])',
+  ok_label: 'Create',
+  fields: () => [
+    { k: 'n', label: L('Name', 'Name'), ph: L('z. B. Hausbau', 'e.g. Hausbau') },
+    { k: 'kw', label: L('Schlagwörter für Posteingang (optional)', 'Triage keywords (optional)'), ph: L('kommagetrennt', 'comma separated') },
+  ],
+  async ok(v) {
+    const name = String(v.n || '').replace(/\s+/g, ' ').trim();
+    if (!name) return false;
+    const keywords = String(v.kw || '').split(',').map((x) => x.trim()).filter(Boolean);
+    let res;
+    try {
+      res = await request('projects.create', { name, keywords });
+    } catch (err) {
+      J.toast({ kind: 'warn', title: L('Projekt konnte nicht angelegt werden', 'Could not create project'), body: err?.message || String(err) });
+      return false;
+    }
+    await refresh('project', 'project_file');
+    J.go('projects', { p: res.id });
+    J.toast({ kind: 'ok', title: L('Projekt angelegt', 'Project created'), body: `${name} · ${L('Ordner auf der Festplatte erstellt', 'folder created on disk')}` });
+  },
+});
 J.dlg('rename-project', { page: 'projects', title: 'Rename project', sub: 'Updates the display name and monogram for this project. Its files and triage keywords stay attached.', tool: 'rename_project(id, name)', ok_label: 'Save name', fields: () => [{ k: 'n', label: 'Project name', val: proj()?.name || '' }], async ok(v) { const name = (v.n || '').trim(); if (!name || !proj()) return false; const p = proj(); await apply({ entity: 'project', op: 'update', id: p.id, data: { name, mono: name.slice(0, 2).toUpperCase() } }); J.refresh(); J.toast({ kind: 'ok', title: 'Project renamed', body: `${p.name} → ${name}` }); } });
 J.dlg('folder', { page: 'projects', title: 'New folder', tool: 'create_folder(project, path, kind)', fields: [{ k: 'n', label: 'Name', ph: 'e.g. vorlagen' }, { k: 'in', label: 'Inside', type: 'select', opts: ['(root)', 'context/', 'research/', 'skills/', 'code/'] }, { k: 'kind', label: 'Holds', type: 'seg', opts: ['Markdown', 'Skills', 'Code'], val: 'Markdown' }], async ok(v) { if (!v.n) return false; const inside = v.in !== '(root)' && tree().some((x) => x.d === v.in) ? v.in : ''; await addFile(PS.proj, inside + v.n.replace(/\/?$/, '/'), { k: 'dir' }); J.refresh(); J.toast({ kind: 'ok', title: 'Folder created', body: `${proj().name}/${v.in === '(root)' ? '' : v.in}${v.n}/` }); } });
 J.dlg('note', { page: 'projects', title: 'New note, skill or code file', tool: 'create_file(project, path, type, content?)', fields: [{ k: 'type', label: 'Type', type: 'seg', opts: [['md', 'Markdown note'], ['skill', 'Skill'], ['code', 'Code']], val: 'md' }, { k: 'n', label: 'File name', ph: 'e.g. antwort-austritt.md' }, { k: 'in', label: 'Folder', type: 'select', opts: ['context/', 'research/', 'skills/', 'code/', '(root)'] }], async ok(v) {

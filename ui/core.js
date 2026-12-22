@@ -6,8 +6,15 @@ export const J = {};
 const $ = J.$ = (s, r = document) => r.querySelector(s);
 J.$$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = J.esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-J.eur = (n) => n.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
-J.num = (n, d = 0) => n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+J.lang = () => {
+  const v = setting('ui.lang');
+  return v === 'en' ? 'en' : 'de';
+};
+J.replyLang = () => setting('ui.replyLang') || 'auto';
+J.t = (de, en) => (J.lang() === 'en' ? en : de);
+J.loc = () => (J.lang() === 'en' ? 'en-GB' : 'de-DE');
+J.eur = (n) => n.toLocaleString(J.loc(), { style: 'currency', currency: 'EUR' });
+J.num = (n, d = 0) => n.toLocaleString(J.loc(), { minimumFractionDigits: d, maximumFractionDigits: d });
 J.mins = (m) => { m = Math.round(m); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
 J.hhmm = (h) => { const H = Math.floor(h + 1e-6), M = Math.round((h - H) * 60); return `${String(H).padStart(2, '0')}:${String(M).padStart(2, '0')}`; };
 J.uid = () => Math.random().toString(36).slice(2, 8);
@@ -87,6 +94,8 @@ const P = {
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   filter: '<path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/>',
   share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98"/>',
+  checkSq: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m9 12 2 2 4-4"/>',
+  star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
 };
 J.icons = P;
 J.APPNAME = 'Tandem';
@@ -163,7 +172,13 @@ const override = {};
 PREFS.forEach((k) => Object.defineProperty(J.S, k, { enumerable: true, get: () => (k in override ? override[k] : setting(k)) }));
 J.override = (values) => Object.assign(override, values);
 J.set = async (values) => { Object.keys(values).forEach((k) => delete override[k]); await setSettings(values); J.applyPrefs(); };
-J.applyPrefs = () => { const d = document.documentElement.dataset; d.theme = J.S.theme; d.accent = J.S.accent; };
+J.applyPrefs = () => {
+  const d = document.documentElement.dataset;
+  d.theme = J.S.theme;
+  d.accent = J.S.accent;
+  d.density = J.S.density || 'comfortable';
+  document.documentElement.lang = J.lang();
+};
 
 /* workspace_context — what the agent sees about the app (pushed to the sidecar on every change) */
 J.ctx = { activeView: 'home', selection: null };
@@ -261,13 +276,21 @@ J.watchRuns = () => {
     if (entity !== 'run') { J.refresh(); return; }
     // Progress ticks move the bars in place; the pane is redrawn only when a run starts or ends.
     const now = J.lanes.map((l) => l.id + l.status).join();
-    if (now !== shown) { shown = now; renderRight(); if (J.S.page === 'chat') J.renderStage(true); return; }
+    if (now !== shown) { shown = now; renderRight(); if (['chat', 'tasks'].includes(J.S.page)) J.renderStage(true); return; }
     J.lanes.forEach((l) => { const el = document.getElementById('lane-' + l.id); if (el) el.querySelector('.bar i').style.width = l.pct + '%'; });
   });
 };
 
 /* ---------- navigation ---------- */
-const NAV_CATS = [['calendar', 'Calendar', 'calendar'], ['fitness', 'Fitness', 'dumbbell'], ['health', 'Health & Sleep', 'heart'], ['finance', 'Finance & Admin', 'wallet'], ['projects', 'Projekte', 'folder'], ['automations', 'Automations', 'zap']];
+const NAV_CATS = () => [
+  ['tasks', J.t('Aufgaben', 'Tasks'), 'checkSq'],
+  ['calendar', J.t('Kalender', 'Calendar'), 'calendar'],
+  ['fitness', 'Fitness', 'dumbbell'],
+  ['health', J.t('Gesundheit', 'Health & Sleep'), 'heart'],
+  ['finance', J.t('Finanzen', 'Finance & Admin'), 'wallet'],
+  ['projects', J.t('Projekte', 'Projects'), 'folder'],
+  ['automations', J.t('Automationen', 'Automations'), 'zap'],
+];
 J.go = (page, opts = {}) => {
   if (!J.pages[page]) return;
   J.S.page = page;
@@ -278,7 +301,7 @@ J.go = (page, opts = {}) => {
 };
 J.renderAsk = () => renderAsk();
 J.render = (anim) => { renderTop(); renderRail(); renderSide(); renderHead(); J.renderStage(false, anim); renderRight(); renderAsk(); };
-J.refresh = () => { renderRail(); renderSide(); renderHead(); J.renderStage(true); renderRight(); };
+J.refresh = () => { renderTop(); renderRail(); renderSide(); renderHead(); J.renderStage(true); renderRight(); renderAsk(); };
 
 function renderTop() {
   const unread = J.notifs.filter((n) => !n.read).length;
@@ -292,48 +315,58 @@ function renderTop() {
       window.__TAURI__?.core?.invoke?.('drag_window')?.catch?.(() => {});
     });
   }
+  const sideLabel = J.t('Navigation ein- oder ausklappen', 'Collapse or expand navigation');
+  const rightLabel = J.t('Seitenleiste mit Kontext', 'Context panel');
   top.innerHTML = `
-    <div class="lights"><button class="r" data-act="close-win" data-g="×" title="Close window (orb stays on your desktop)"></button><button class="y" data-act="close-win" data-g="–" title="Minimize"></button><button class="g" data-act="toggle-full" data-g="+" title="Zoom"></button></div>
-    <div class="top-title" data-tauri-drag-region><b>Tandem</b> · Workspace</div>
-    <button class="search" data-act="palette">${J.ic('search', 14)}<span class="sp">Search, jump or run a command…</span><span class="kbd">⌘K</span></button>
-    <button class="ib" data-act="notif" title="Notifications">${J.ic('bell', 16)}${unread ? `<span class="pip">${unread}</span>` : ''}</button>
-    <button class="ib ${J.S.rightOff ? '' : 'on'}" data-act="toggle-right" title="Toggle Parallel Subagent pane">${J.ic('pright', 16)}</button>`;
+    <div class="lights"><button class="r" data-act="close-win" data-g="×" title="${J.t('Fenster schließen (Orb bleibt aktiv)', 'Close window (orb stays on your desktop)')}"></button><button class="y" data-act="close-win" data-g="–" title="${J.t('Minimieren', 'Minimize')}"></button><button class="g" data-act="toggle-full" data-g="+" title="Zoom"></button></div>
+    <div class="top-title" data-tauri-drag-region><b>Tandem</b></div>
+    <button class="ib ${J.S.sideOff ? '' : 'on'}" data-act="toggle-side" aria-pressed="${!J.S.sideOff}" aria-label="${sideLabel}" title="${sideLabel}">${J.ic('pleft', 16)}</button>
+    <button class="search" data-act="palette">${J.ic('search', 14)}<span class="sp">${J.t('Suchen, springen oder Befehl ausführen', 'Search, jump or run a command…')}</span><span class="kbd">⌘K</span></button>
+    <button class="ib" data-act="notif" title="${J.t('Benachrichtigungen', 'Notifications')}" aria-label="${J.t('Benachrichtigungen', 'Notifications')}">${J.ic('bell', 16)}${unread ? `<span class="pip">${unread}</span>` : ''}</button>
+    <button class="ib ${J.S.rightOff ? '' : 'on'}" data-act="toggle-right" aria-pressed="${!J.S.rightOff}" aria-label="${rightLabel}" title="${rightLabel}">${J.ic('pright', 16)}</button>`;
 }
 function renderRail() {
-  const q = [['home', 'Mission Control', 'home'], ['chat', 'Agent Chat', 'chat'], ['inbox', 'Inbox', 'inbox'], ['calendar', 'Calendar', 'calendar'], ['fitness', 'Fitness', 'dumbbell'], ['projects', 'Projects', 'folder']];
-  $('#rail').innerHTML = `<button class="rail-logo" data-act="toggle-side" title="Toggle sidebar">${J.orbSvg(26)}</button>
-    ${q.map(([id, t, i]) => `<button class="ib ${J.S.page === id ? 'on' : ''}" data-go="${id}" data-tip="${t}">${J.ic(i, 18)}</button>`).join('')}
-    <div class="rail-foot"><button class="ib only-off" data-go="settings" data-tip="Settings">${J.ic('gear', 18)}</button><button class="only-off" data-go="settings" data-tab="profile" title="Profile"><span class="av on">${esc(J.profile.initials || 'TA')}</span></button></div>`;
+  const q = [
+    ['home', 'Mission Control', 'home'],
+    ['chat', J.t('Agenten', 'Agent Chat'), 'chat'],
+    ['inbox', J.t('Posteingang', 'Inbox'), 'inbox'],
+    ['tasks', J.t('Aufgaben', 'Tasks'), 'checkSq'],
+    ['calendar', J.t('Kalender', 'Calendar'), 'calendar'],
+    ['fitness', 'Fitness', 'dumbbell'],
+    ['projects', J.t('Projekte', 'Projects'), 'folder'],
+  ];
+  const rail = $('#rail');
+  rail.hidden = !J.S.sideOff;
+  rail.innerHTML = `<button class="rail-logo" data-act="toggle-side" title="${J.t('Navigation einblenden', 'Expand sidebar')}">${J.orbSvg(26)}</button>
+    ${q.map(([id, t, i]) => `<button class="ib ${J.S.page === id ? 'on' : ''}" data-go="${id}" data-tip="${t}" aria-label="${t}">${J.ic(i, 18)}</button>`).join('')}
+    <div class="rail-foot"><button class="ib only-off" data-go="settings" data-tip="${J.t('Einstellungen', 'Settings')}" aria-label="${J.t('Einstellungen', 'Settings')}">${J.ic('gear', 18)}</button><button class="only-off" data-go="settings" data-tab="profile" title="${J.t('Profil', 'Profile')}"><span class="av on">${esc(J.profile.initials || 'TA')}</span></button></div>`;
 }
 function renderSide() {
   const prevScroll = $('#side .side-b')?.scrollTop || 0;
   const S = J.S, pg = S.page, prof = J.profile;
   const it = (id, label, icon, extra = '', attrs = '') => `<button class="si ${pg === id && !attrs ? 'on' : ''}" data-go="${id}" ${attrs}>${J.ic(icon, 16)}<span class="nm">${label}</span>${extra}</button>`;
   const badge = (id) => { const b = J.pages[id]?.badge?.(); return b ? `<span class="cnt ${b.hot ? 'hot' : ''}">${b.v}</span>` : ''; };
-  let h = `<div class="side-h"><button class="ws" data-act="ws-menu" title="Workspace menu"><span class="ws-t">${esc(prof.workspaceInitial || 'T')}</span>${esc(prof.workspaceTitle || 'Tandem')} ${J.ic('chevd', 13)}</button><button class="ib sm" data-act="palette" title="Search (⌘K)">${J.ic('search', 14)}</button></div><div class="side-b">`;
+  let h = `<div class="side-h"><button class="ws" data-act="ws-menu" title="${J.t('Arbeitsbereich-Menü', 'Workspace menu')}"><span class="ws-t">${esc(prof.workspaceInitial || 'T')}</span>${esc(prof.workspaceTitle || 'Tandem')} ${J.ic('chevd', 13)}</button><button class="ib sm" data-act="palette" title="${J.t('Suchen (⌘K)', 'Search (⌘K)')}">${J.ic('search', 14)}</button></div><div class="side-b">`;
   h += it('home', 'Mission Control', 'home', badge('home'));
-  h += it('ready', 'Prepared for you', 'sparkles', badge('ready'));
+  h += it('ready', J.t('Vorbereitet', 'Prepared for you'), 'sparkles', badge('ready'));
   h += it('updates', 'Updates', 'bell', badge('updates')); // §22: part of the work list, so not in NAV_CATS
-  h += `<div class="sec"><span class="lbl">Agents</span><button class="ib sm" data-dlg="agent" ${J.canCreateAgents ? '' : 'disabled'} title="${J.canCreateAgents ? 'New agent' : 'Agent files are managed under Agents/ until M8'}">${J.ic('plus', 14)}</button></div>`;
+  h += `<div class="sec"><span class="lbl">${J.t('Agenten', 'Agents')}</span><button class="ib sm" data-dlg="agent" ${J.canCreateAgents ? '' : 'disabled'} title="${J.canCreateAgents ? J.t('Neuer Agent', 'New agent') : 'Agent files are managed under Agents/'}">${J.ic('plus', 14)}</button></div>`;
   const order = (a) => (a.pinned ? 0 : a.status === 'running' ? 1 : 2);
   h += [...J.agents].sort((a, b) => order(a) - order(b) || (a.pinned || b.pinned ? 0 : a.name.localeCompare(b.name))).map((a) => J.agentRow(a, pg === 'chat' && S.agent === a.id)).join('');
   const archived = J.allAgents.filter((a) => a.archived);
-  if (archived.length) h += `<button class="si sub" data-act="arch-toggle" aria-expanded="${!!S.archOpen}">${J.ic('archive', 14)}<span class="nm">Archived</span><span class="cnt">${archived.length}</span></button>` + (S.archOpen ? archived.map((a) => J.agentRow(a, pg === 'chat' && S.agent === a.id)).join('') : '');
+  if (archived.length) h += `<button class="si sub" data-act="arch-toggle" aria-expanded="${!!S.archOpen}">${J.ic('archive', 14)}<span class="nm">${J.t('Archiviert', 'Archived')}</span><span class="cnt">${archived.length}</span></button>` + (S.archOpen ? archived.map((a) => J.agentRow(a, pg === 'chat' && S.agent === a.id)).join('') : '');
   const ib = J.inbox ? J.inbox.threads.filter((t) => t.unread && S.sources.includes(t.src)) : [];
-  h += `<div class="sec"><span class="lbl">Inbox</span><button class="ib sm" data-dlg="compose" title="Compose">${J.ic('pencil', 13)}</button></div>`;
-  h += `<button class="si ${pg === 'inbox' && (!J.inboxSrc || J.inboxSrc === 'all') ? 'on' : ''}" data-go="inbox" data-src="all">${J.ic('inbox', 16)}<span class="nm">Unified Inbox</span>${ib.length ? `<span class="cnt hot">${ib.length}</span>` : ''}</button>`;
-  h += S.sources.map((s) => { const n = ib.filter((t) => t.src === s).length; return `<button class="si sub ${pg === 'inbox' && J.inboxSrc === s ? 'on' : ''}" data-go="inbox" data-src="${s}">${J.tile(s, 15)}<span class="nm">${J.APPS[s].name}</span>${n ? `<span class="cnt">${n}</span>` : ''}</button>`; }).join('');
-  h += `<button class="si sub addl" data-go="settings" data-tab="sources">${J.ic('plus', 13)}<span class="nm">Add or remove sources</span></button>`;
-  h += `<div class="sec"><span class="lbl">Categories</span></div>`;
-  h += NAV_CATS.map(([id, l, i]) => {
-    if (id === 'projects') { const open = pg === 'projects' && S.projTree !== false; let x = `<button class="si ${pg === 'projects' ? 'on' : ''}" data-act="proj-nav" data-nav="projects" title="${pg === 'projects' ? (open ? 'Collapse folders' : 'Show folders') : 'Open Projects'}">${J.ic('folder', 16)}<span class="nm">${l}</span>${badge(id)}<span class="chv ${open ? 'open' : ''}" style="display:inline-flex">${J.ic('chev', 12, 2)}</span></button>`;
-      if (open && J.projects) x += J.projects.list.map((p, k) => `<button class="si sub ${J.projects.S.proj === p.id ? 'on' : ''}" data-act="proj" data-p="${p.id}">${J.projects.mono(p, k, 16)}<span class="nm">${esc(p.name)}</span></button>`).join('') + `<button class="si sub addl" data-dlg="project">${J.ic('plus', 13)}<span class="nm">New project</span></button>`;
+  h += `<div class="sec"><span class="lbl">${J.t('Bereiche', 'Areas')}</span><button class="ib sm" data-dlg="compose" title="${J.t('Nachricht schreiben', 'Compose')}">${J.ic('pencil', 13)}</button></div>`;
+  h += `<button class="si ${pg === 'inbox' ? 'on' : ''}" data-go="inbox" data-src="all">${J.ic('inbox', 16)}<span class="nm">${J.t('Posteingang', 'Inbox')}</span>${ib.length ? `<span class="cnt hot">${ib.length}</span>` : ''}</button>`;
+  h += NAV_CATS().map(([id, l, i]) => {
+    if (id === 'projects') { const open = pg === 'projects' && S.projTree !== false; let x = `<button class="si ${pg === 'projects' ? 'on' : ''}" data-act="proj-nav" data-nav="projects" title="${pg === 'projects' ? (open ? J.t('Ordner einklappen', 'Collapse folders') : J.t('Ordner anzeigen', 'Show folders')) : J.t('Projekte öffnen', 'Open Projects')}">${J.ic('folder', 16)}<span class="nm">${l}</span>${badge(id)}<span class="chv ${open ? 'open' : ''}" style="display:inline-flex">${J.ic('chev', 12, 2)}</span></button>`;
+      if (open && J.projects) x += J.projects.list.map((p, k) => `<button class="si sub ${J.projects.S.proj === p.id ? 'on' : ''}${p.missing ? ' is-missing' : ''}" data-act="proj" data-p="${p.id}"${p.missing ? ` title="${J.t('Ordner fehlt auf der Festplatte', 'Folder missing on disk')}"` : ''}>${J.projects.mono(p, k, 16)}<span class="nm">${esc(p.name)}</span>${p.missing ? `<span class="miss-tag">${J.t('Ordner fehlt', 'Missing')}</span>` : ''}</button>`).join('') + `<button class="si sub addl" data-dlg="project">${J.ic('plus', 13)}<span class="nm">${J.t('Neues Projekt', 'New project')}</span></button>`;
       return x; }
     return it(id, l, i, badge(id));
   }).join('');
-  h += `<div class="sec"><span class="lbl">Workspace</span></div>`;
-  h += it('apps', 'Connected Apps', 'plug', badge('apps')) + it('settings', 'Settings', 'gear');
-  h += `</div><div class="side-f"><button class="me" data-act="me-menu" title="Status and devices"><span class="av on">${esc(prof.initials || 'TA')}<i class="pres ${PRES[S.presence][1]}"></i></span><span style="min-width:0"><b style="font-size:12.5px;display:block">${esc(prof.name || 'Tandem')}</b><small>${S.paused ? 'Tandem paused · 1 h' : PRES[S.presence][0] + ' · Mac'}</small></span></button><button class="ib" data-go="settings" title="Settings">${J.ic('gear', 16)}</button></div>`;
+  h += `<div class="sec"><span class="lbl">${J.t('Verwaltung', 'Workspace')}</span></div>`;
+  h += it('apps', J.t('Verbundene Apps', 'Connected Apps'), 'plug', badge('apps')) + it('settings', J.t('Einstellungen', 'Settings'), 'gear');
+  h += `</div><div class="side-f"><button class="me" data-act="me-menu" title="${J.t('Status und Geräte', 'Status and devices')}"><span class="av on">${esc(prof.initials || 'TA')}<i class="pres ${PRES[S.presence][1]}"></i></span><span style="min-width:0"><b style="font-size:12.5px;display:block">${esc(prof.name || 'Tandem')}</b><small>${S.paused ? J.t('Tandem pausiert · 1 Std.', 'Tandem paused · 1 h') : PRES[S.presence][0] + ' · Mac'}</small></span></button><button class="ib" data-go="settings" title="${J.t('Einstellungen', 'Settings')}">${J.ic('gear', 16)}</button></div>`;
   $('#side').innerHTML = h;
   const sideBody = $('#side .side-b');
   if (sideBody && prevScroll) sideBody.scrollTop = prevScroll;
@@ -342,16 +375,16 @@ let lastHeader;
 function renderHead() {
   const p = J.pages[J.S.page]; const t = typeof p.title === 'function' ? p.title() : p.title;
   const head = $('#page-h');
-  head.classList.toggle('chat-h', !!p.header);
-  if (p.header) {
-    const markup = p.header();
-    if (markup !== lastHeader) head.innerHTML = markup;
-    lastHeader = markup;
+  const customHeader = typeof p.header === 'function' ? p.header() : null;
+  head.classList.toggle('chat-h', !!customHeader);
+  if (customHeader) {
+    if (customHeader !== lastHeader) head.innerHTML = customHeader;
+    lastHeader = customHeader;
     return;
   }
   lastHeader = undefined;
   const sub = typeof p.sub === 'function' ? p.sub() : p.sub;
-  $('#page-h').innerHTML = `<div class="pt"><span class="pic">${J.ic(p.icon, 17)}</span><div style="min-width:0"><h1>${t}</h1><p>${sub || ''}</p></div></div>
+  $('#page-h').innerHTML = `<div class="pt"><span class="pic">${J.ic(p.icon, 17)}</span><div style="min-width:0"><h1>${t}</h1>${sub ? `<p>${sub}</p>` : ''}</div></div>
     <div class="pa">${p.actions ? p.actions() : ''}</div>`;
 }
 J.renderStage = (keepScroll, anim) => {
@@ -359,22 +392,25 @@ J.renderStage = (keepScroll, anim) => {
   // Streaming and Stop update the stage independently of the rest of the shell.
   if (p.header) renderHead();
   const scroller = keepScroll ? J.$$('#stage, #stage [data-keep]').map((e) => [e.dataset.keep || 'stage', e.scrollTop]) : [];
-  st.className = 'stage' + (p.flush ? ' flush' : '') + (anim ? ' enter' : '');
+  const flush = typeof p.flush === 'function' ? p.flush() : p.flush;
+  st.className = 'stage' + (flush ? ' flush' : '') + (anim ? ' enter' : '');
   st.innerHTML = p.render();
   if (p.after) p.after(st);
   scroller.forEach(([k, y]) => { const e = k === 'stage' ? st : st.querySelector(`[data-keep="${k}"]`); if (e) e.scrollTop = y; });
   if (anim) setTimeout(() => st.classList.remove('enter'), 260);
 };
+let doneRunsOpen = false;
+J.act['toggle-done-runs'] = () => { doneRunsOpen = !doneRunsOpen; renderRight(); };
 function renderRight() {
   const p = J.pages[J.S.page];
   const statusMeta = (st) => {
-    if (st === 'running') return { dot: 'a', pill: 'a', lbl: 'Running' };
-    if (st === 'done') return { dot: 'g', pill: 'g', lbl: 'Done' };
-    if (st === 'waiting') return { dot: 'y', pill: 'y', lbl: 'Waiting' };
-    if (st === 'failed') return { dot: 'r', pill: 'r', lbl: 'Failed' };
-    if (st === 'blocked') return { dot: 'r', pill: 'r', lbl: 'Blocked' };
-    if (st === 'cancelled') return { dot: 'm', pill: '', lbl: 'Cancelled' };
-    return { dot: 'm', pill: '', lbl: 'Queued' };
+    if (st === 'running') return { dot: 'a', pill: 'a', lbl: J.t('Läuft', 'Running') };
+    if (st === 'done') return { dot: 'g', pill: 'g', lbl: J.t('Fertig', 'Done') };
+    if (st === 'waiting') return { dot: 'y', pill: 'y', lbl: J.t('Wartet', 'Waiting') };
+    if (st === 'failed') return { dot: 'r', pill: 'r', lbl: J.t('Fehler', 'Failed') };
+    if (st === 'blocked') return { dot: 'r', pill: 'r', lbl: J.t('Blockiert', 'Blocked') };
+    if (st === 'cancelled') return { dot: 'm', pill: '', lbl: J.t('Gestoppt', 'Cancelled') };
+    return { dot: 'm', pill: '', lbl: J.t('Warteschlange', 'Queued') };
   };
   const lane = (l) => {
     const m = statusMeta(l.status);
@@ -382,14 +418,18 @@ function renderRight() {
     const hasWt = /worktree/i.test(String(l.sandbox || '')) || /worktree/i.test(String(l.note || ''));
     return `<div class="lane" id="lane-${l.id}"><div class="row"><span class="dot ${m.dot}"></span><b style="font-size:12.5px" class="sp">${esc(l.name)}</b><span class="pill ${m.pill}">${m.lbl}</span></div>
     <div class="small sub">${esc(l.note)}</div><div class="bar ${l.status === 'done' ? 'g' : failed ? 'r' : ''}"><i style="width:${l.pct}%"></i></div>
-    <div class="row tiny muted">${J.ic('shield', 11)}<span class="sp">${esc(l.agent)} · ${esc(l.sandbox)}</span>${hasWt && l.status === 'done' ? `<button class="btn xs" data-act="run-diff" data-id="${esc(l.id)}">Diff</button>` : ''}${failed ? `<button class="btn xs" data-act="retry-run" data-agent="${esc(l.agent)}" data-task="${esc(l.name)}">Retry</button>` : ''}</div></div>`;
+    <div class="row tiny muted">${J.ic('shield', 11)}<span class="sp">${esc(l.agent)} · ${esc(l.sandbox)}</span>${hasWt && l.status === 'done' ? `<button class="btn xs" data-act="run-diff" data-id="${esc(l.id)}">Diff</button>` : ''}${failed ? `<button class="btn xs" data-act="retry-run" data-agent="${esc(l.agent)}" data-task="${esc(l.name)}">${J.t('Erneut', 'Retry')}</button>` : ''}</div></div>`;
   };
-  $('#right').innerHTML = `<div class="right-h"><span class="semi" style="font-size:13px">Context & Parallel Subagent</span><button class="ib sm" data-act="toggle-right" title="Hide pane">${J.ic('x', 14)}</button></div>
+  const activeRuns = J.lanes.filter((l) => ['running', 'waiting', 'queued'].includes(l.status));
+  const pastRuns = J.lanes.filter((l) => !['running', 'waiting', 'queued'].includes(l.status));
+  const ctxHtml = p.context ? p.context() : `<p class="n-hint">${J.t('Tandem sieht diese Seite, wenn du unten fragst.', 'Tandem sees this page when you ask below.')}</p>`;
+  $('#right').innerHTML = `<div class="right-h"><span class="semi" style="font-size:13px">${J.t('Kontext', 'Context')}</span><button class="ib sm" data-act="toggle-right" title="${J.t('Seitenleiste schließen', 'Hide pane')}" aria-label="${J.t('Seitenleiste schließen', 'Hide pane')}">${J.ic('x', 14)}</button></div>
     <div class="right-b">
-      ${p.context ? p.context() : ''}
-      <div class="row" style="justify-content:space-between;margin-top:2px"><span class="lbl">Parallel Subagent · ${J.lanes.filter((l) => l.status === 'running').length} active</span><button class="btn xs" data-act="run-sub">${J.ic('play', 11)}Run</button></div>
-      ${J.lanes.slice(0, 6).map(lane).join('')}
-      <details class="ctxjson"><summary><span class="lbl">Live in-app context → agent</span>${J.ic('chevd', 13)}</summary><pre id="ctxpre">${esc(JSON.stringify(J.ctx, null, 2))}</pre></details>
+      ${ctxHtml}
+      <div class="row" style="justify-content:space-between;margin-top:4px"><span class="lbl">${J.t('Läuft gerade', 'Running now')}${activeRuns.length ? ` · ${activeRuns.length}` : ''}</span><button class="btn xs" data-act="run-sub">${J.ic('play', 11)}${J.t('Starten', 'Run')}</button></div>
+      ${activeRuns.length ? activeRuns.slice(0, 6).map(lane).join('') : `<p class="n-hint tiny">${J.t('Gerade läuft kein Hintergrund-Agent.', 'No background agent running right now.')}</p>`}
+      ${pastRuns.length ? `<button class="n-fold" data-act="toggle-done-runs" aria-expanded="${doneRunsOpen}">${J.ic('check', 13, 2.4)}<span>${J.t(`${pastRuns.length} ${pastRuns.length === 1 ? 'Lauf' : 'Läufe'} abgeschlossen`, `${pastRuns.length} ${pastRuns.length === 1 ? 'run' : 'runs'} finished`)}</span>${J.ic('chevd', 13)}</button>${doneRunsOpen ? `<div class="col" style="gap:8px">${pastRuns.slice(0, 6).map(lane).join('')}</div>` : ''}` : ''}
+      <details class="ctxjson"><summary><span class="lbl">${J.t('Seitenkontext → Agent', 'Live in-app context → agent')}</span>${J.ic('chevd', 13)}</summary><pre id="ctxpre">${esc(JSON.stringify(J.ctx, null, 2))}</pre></details>
     </div>`;
 }
 J.act['run-diff'] = async (el) => {
@@ -457,19 +497,25 @@ function formatTalkChord(chord) {
 function renderAsk() {
   const p = J.pages[J.S.page];
   const chatAgent = J.S.page === 'chat' ? J.allAgents.find((a) => a.id === J.S.agent) : null;
-  const ph = chatAgent?.archived ? `${chatAgent.name} is archived · restore it to write` : J.S.page === 'chat' ? `Message ${(J.agents.find((a) => a.id === J.S.agent) || {}).name || 'Tandem'} · type @ to hand off to another agent` : (p.askPh || 'Ask Tandem about this page…');
+  const ph = chatAgent?.archived
+    ? J.t(`${chatAgent.name} ist archiviert · zum Schreiben wiederherstellen`, `${chatAgent.name} is archived · restore it to write`)
+    : J.S.page === 'chat'
+      ? J.t(`Nachricht an ${(J.agents.find((a) => a.id === J.S.agent) || {}).name || 'Tandem'} · @ für Übergabe`, `Message ${(J.agents.find((a) => a.id === J.S.agent) || {}).name || 'Tandem'} · type @ to hand off to another agent`)
+      : (typeof p.askPh === 'function' ? p.askPh() : p.askPh) || J.t('Frag Tandem zu dieser Seite…', 'Ask Tandem about this page…');
   $('#ask-in').placeholder = ph;
   $('#ask-in').disabled = !!chatAgent?.archived;
+  const askSend = $('#ask button[type="submit"]');
+  if (askSend) askSend.textContent = J.t('Senden', 'Send');
   // T19.7: the agent's pinned context file sits in the input as a chip; × unpins it (agents.set_context null).
   const ctx = chatAgent && !chatAgent.archived ? (chatAgent.context || [])[0] : '';
   let chip = $('#ask-ctx');
   if (!ctx) chip?.remove();
   else {
     if (!chip) { chip = document.createElement('span'); chip.id = 'ask-ctx'; chip.className = 'ctx-chip'; $('#ask-in').before(chip); }
-    chip.innerHTML = `${J.ic('pin', 11)}<span title="Read first in every run">${esc(ctx)}</span><button type="button" data-act="ctx-clear" data-agent="${esc(chatAgent.id)}" title="Unpin context" aria-label="Unpin context">${J.ic('x', 11)}</button>`;
+    chip.innerHTML = `${J.ic('pin', 11)}<span title="${J.t('Wird bei jedem Lauf zuerst gelesen', 'Read first in every run')}">${esc(ctx)}</span><button type="button" data-act="ctx-clear" data-agent="${esc(chatAgent.id)}" title="${J.t('Kontext lösen', 'Unpin context')}" aria-label="${J.t('Kontext lösen', 'Unpin context')}">${J.ic('x', 11)}</button>`;
   }
   const kbd = $('#ask-talk-kbd');
-  if (kbd) kbd.textContent = `${formatTalkChord(J.S.hotkeys?.talk)} talk`;
+  if (kbd) kbd.textContent = `${formatTalkChord(J.S.hotkeys?.talk)} ${J.t('Sprechen', 'talk')}`;
 }
 const hideReply = () => $('#reply').classList.remove('show');
 J.reply = (html, steps = []) => {
@@ -572,10 +618,6 @@ J.dlgVals = () => {
 function updateLive() { if (curDlg?.d.live) { const el = $('#dlg-live'); if (el) el.innerHTML = curDlg.d.live({ ...curDlg.data, ...J.dlgVals() }); } }
 J.closeDlg = () => { $('#modal').classList.remove('open'); curDlg = null; };
 J.act['dlg-x'] = J.closeDlg;
-J.lang = () => {
-  const v = setting('ui.lang');
-  return v === 'de' ? 'de' : 'en';
-};
 const SUGG_DE = {
   'sug-nl-cleanup': {
     title: 'Newsletter aufräumen',
@@ -726,7 +768,7 @@ J.act['prd'] = () => {
   const p = J.pages[J.S.page], r = p.prd || {};
   const dl = Object.entries(J.DLG).filter(([k, d]) => d.page === J.S.page);
   const sec = (t, arr) => arr && arr.length ? `<div><div class="lbl" style="margin-bottom:6px">${t}</div><ul>${arr.map((x) => `<li>${x}</li>`).join('')}</ul></div>` : '';
-  $('#prd').innerHTML = `<div class="dh"><div class="row">${J.ic('doc', 16)}<b style="font-size:14px">PRD · ${typeof p.title === 'function' ? 'Agent Chat' : p.title}</b></div><button class="ib" data-act="prd-x">${J.ic('x', 15)}</button></div>
+  $('#prd').innerHTML = `<div class="dh"><div class="row">${J.ic('doc', 16)}<b style="font-size:14px">PRD · ${J.S.page === 'chat' ? 'Agent Chat' : (typeof p.title === 'function' ? p.title() : p.title)}</b></div><button class="ib" data-act="prd-x">${J.ic('x', 15)}</button></div>
     <div class="db">
       <div class="card" style="font-size:13px;line-height:1.55"><div class="lbl" style="margin-bottom:5px">Goal</div>${r.goal || ''}</div>
       ${sec('Functions', r.functions)}
@@ -750,7 +792,7 @@ J.act['palette'] = () => {
   palFilter(''); setTimeout(() => $('#pal-in').focus(), 20);
 };
 function palAll() {
-  const a = Object.entries(J.pages).map(([id, p]) => ({ t: typeof p.title === 'function' ? 'Agent Chat' : p.title, ic: p.icon, k: 'Go to', run: () => J.go(id) }));
+  const a = Object.entries(J.pages).map(([id, p]) => ({ t: id === 'chat' ? 'Agent Chat' : (typeof p.title === 'function' ? p.title() : p.title), ic: p.icon, k: 'Go to', run: () => J.go(id) }));
   Object.entries(J.DLG).filter(([k, d]) => d.page && !k.startsWith('__')).forEach(([k, d]) => a.push({ t: typeof d.title === 'function' ? d.title({}) : d.title, ic: 'plus', k: 'Action', run: () => J.dialog(k) }));
   a.push({ t: 'Toggle V1 Dark / V2 Light', ic: 'palette', k: 'Appearance', run: () => J.set({ theme: J.S.theme === 'dark' ? 'light' : 'dark' }) });
   a.push({ t: 'Close window (orb follows the cursor)', ic: 'x', k: 'Window', run: () => J.act['close-win']() });
@@ -794,7 +836,7 @@ J.act['open-win'] = () => {
   $('#win').classList.remove('closed'); O.mode = 'docked'; $('#orb').classList.remove('free'); J.drawOrb();
 };
 J.act['toggle-full'] = () => J.toast({ kind: 'ok', title: 'Zoom', body: 'The real window is resizable and remembers its size per display.' });
-J.act['toggle-side'] = async () => { await J.set({ sideOff: !J.S.sideOff }); $('#app').classList.toggle('side-off', J.S.sideOff); if (J.S.page === 'settings') J.renderStage(true); };
+J.act['toggle-side'] = async () => { await J.set({ sideOff: !J.S.sideOff }); $('#app').classList.toggle('side-off', J.S.sideOff); renderTop(); renderRail(); if (J.S.page === 'settings') J.renderStage(true); };
 J.act['toggle-right'] = async () => { await J.set({ rightOff: !J.S.rightOff }); $('#app').classList.toggle('right-off', J.S.rightOff); renderTop(); if (J.S.page === 'settings') J.renderStage(true); };
 function applyVoiceState(state) {
   const st = String(state || 'idle').toLowerCase();

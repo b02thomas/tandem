@@ -305,6 +305,13 @@ export const DATA = {
   wearable_source: [
     { id: 'strava:ca_strava_demo', kind: 'strava', label: 'Strava', interval_min: 60, last_sync: `${AGO(0)}T06:55:00+01:00`, watermark: `${MON(1)}T07:12:00+01:00`, on: true },
   ],
+  task: [
+    { id: 'tk1', title: 'Mitgliederzahlen für Jahresbericht abstimmen', status: 'open', project: 'verein', due: AGO(0), important: true, waiting: 'Rückmeldung vom Vorstand', waiting_since: AGO(4), notes: 'Entwurf liegt im Ordner context/.', created_at: `${AGO(5)}T09:00:00+01:00` },
+    { id: 'tk2', title: 'Hetzner- und Kanzlei-Rechnungen prüfen', status: 'open', project: 'fin', due: AGO(0), important: true, notes: 'Belege nach sources/2026-12/ ablegen.', src: 'outlook', src_label: 'Steuerkanzlei Huber · Rechnung Q4', thread: 't2', created_at: `${AGO(3)}T10:15:00+01:00` },
+    { id: 'tk3', title: 'Prüfungsanmeldung IoT abschicken', status: 'open', project: 'studium', due: AGO(1), notes: 'Neuer Termin: 19.02.2027.', created_at: `${AGO(4)}T14:20:00+01:00` },
+    { id: 'tk4', title: 'Zelt und Musik für Vereinsfest anfragen', status: 'open', project: 'verein', due: AGO(-5), notes: 'Budget max. 1.500 €.', created_at: `${AGO(2)}T16:00:00+01:00` },
+    { id: 'tk5', title: 'Satzung §4 aktualisieren', status: 'done', project: 'verein', due: AGO(2), created_at: `${AGO(7)}T11:00:00+01:00`, done_at: `${AGO(2)}T18:30:00+01:00` },
+  ],
 };
 
 // Prepared cards (CONTRACTS §9), each one a parked agent run. A reply card carries its thread's draft; thread,
