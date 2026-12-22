@@ -271,7 +271,6 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
         { id: 'openai', name: 'OpenAI TTS (gpt-4o-mini-tts)', count: 11, hasKey: true, local: false, voices: [{ id: 'coral', name: 'Coral', style: 'Clear · Friendly', lang: 'multi' }, { id: 'sage', name: 'Sage', style: 'Calm · Thoughtful', lang: 'multi' }] },
         { id: 'fish', name: 'Fish Audio', count: 4, hasKey: false, local: false, customId: true, voices: [{ id: 'e13fa398a7f445a68e1f4dbaa79272f1', name: 'JARVIS', style: 'Calm · Butler', lang: 'multi' }] },
         { id: 'elevenlabs', name: 'ElevenLabs', count: 6, hasKey: false, local: false, customId: true, voices: [{ id: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel', style: 'Calm · Multilingual', lang: 'multi' }] },
-        { id: 'kokoro', name: 'Kokoro-82M (Lokal)', count: 7, hasKey: true, local: true, voices: [{ id: 'af_heart', name: 'Heart (Kokoro)', style: 'Local ONNX · Clearest', lang: 'en' }] },
       ],
       config: { ...fakeVoiceCfg },
       beats: { de: ['Einen Moment.', 'Ich schau kurz nach.', 'Alles klar, Sekunde.', 'Bin dran.'], en: ['One sec.', 'Checking.', 'On it.'] },
