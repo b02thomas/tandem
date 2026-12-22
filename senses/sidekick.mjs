@@ -49,7 +49,7 @@ import { describeMarks } from './marks.mjs';
 import { faviconFor } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
 import { SpeechText, CueFilter, VOICE_CUES, LISTEN_SECS, listenWait, listensAfter } from './speech.mjs';
-import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
+import { createSpeaker, PROVIDERS, voiceProblemText, voiceWhy } from './speaker.mjs';
 import { buildVoiceCatalog, playMacPreview } from './voice-providers.mjs';
 import { announceVoice, wakeMicInfo } from './companion.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
@@ -207,7 +207,8 @@ const DEFAULTS = {
   liveModel: DEFAULT_LIVE_MODEL, // the Gemini Live model
   replies: 'text', // 'voice': spoken (with Fish Audio or Gemini) as well as shown
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
-  tts: 'fish', // which one speaks: 'fish' (Fish Audio), 'gemini' or 'voicestudio' (the VoiceStudio app on this computer)
+  tts: 'fish', // which one speaks: 'fish' (Fish Audio), 'gemini', 'openai', 'elevenlabs' or 'voicestudio' (the VoiceStudio app on this computer)
+  ttsVoices: {}, // the voice picked for OpenAI and for ElevenLabs (none: the service's default)
   studioSpeak: 'short', // how much VoiceStudio says out loud: 'short', 'medium' or 'full' (it renders slower than real time)
   studioVoices: {}, // look → its VoiceStudio voice (a saved profile id; none: the selected engine's default voice)
   fishModel: FISH_CHOICES[0].id, // Drama 3 (most expressive) or S2.1 Pro (natural pace, cheaper)
@@ -239,6 +240,8 @@ const LOOKS = [
 const lookVoice = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[2];
 // The look's voice with Gemini and with VoiceStudio: the user's pick for it, else its own default.
 const geminiVoice = () => config.geminiVoices?.[config.look] ?? GEMINI_LOOK_VOICES[config.look] ?? GEMINI_DEFAULT_VOICE;
+// OpenAI's and ElevenLabs' don't follow the look.
+const pickedVoice = (id) => config.ttsVoices?.[id] ?? PROVIDERS[id].defaultVoice;
 const studioVoice = () => config.studioVoices?.[config.look] ?? null;
 // Its name is its look's: JARVIS, GlayOS, Ultren, Sarah, Adrian or Rita X. Jarvis is the app.
 const lookName = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[1];
@@ -314,30 +317,34 @@ let turnWords = ''; // what they said this turn, verbatim: attached to every han
 const saveConfig = () => writeJson(CONFIG_PATH, routed && defaultPick ? { ...config, provider: defaultPick.provider, model: defaultPick.model } : config, { backup: true });
 if (brainMigrated) saveConfig();
 
-// ---------- spoken replies (Fish Audio, Gemini or VoiceStudio) ----------
+// ---------- spoken replies ----------
 // The key is the user's own: in the Keychain (macOS), DPAPI-encrypted (Windows) or the desktop's keyring (Linux),
 // never in the config or logs.
-// Each service has its own: secret is its name in that store, site is where a key comes from.
+// Each service has its own: secret is its name in that store, site is where a key comes from. shared: speaks with the
+// AI's API key from the Model page while it has none of its own.
 const TTS = {
   fish: { id: 'fish', name: 'Fish Audio', secret: 'fish-audio', site: 'fish.audio' },
-  gemini: { id: 'gemini', name: 'Gemini', secret: 'gemini-tts', site: 'aistudio.google.com' },
+  gemini: { id: 'gemini', name: 'Gemini', secret: 'gemini-tts', site: 'aistudio.google.com', shared: true },
+  openai: { id: 'openai', name: 'OpenAI', secret: 'openai-tts', site: 'platform.openai.com', shared: true },
+  elevenlabs: { id: 'elevenlabs', name: 'ElevenLabs', secret: 'elevenlabs', site: 'elevenlabs.io' },
   // On this computer: no key, never falls back to a paid service when it isn't running.
   voicestudio: { id: 'voicestudio', name: 'VoiceStudio', local: true },
 };
 const tts = () => TTS[config.tts] ?? TTS.fish;
-// Which have a key to speak with: 'own' (saved for the voice), 'shared' (Gemini only: the AI's Gemini key, from the
-// Model page, when no key was saved just for the voice) or false. For the one in use, speech.on says.
-const ttsKeys = { fish: false, gemini: false };
+const OWN_VOICE = new Set(['openai', 'elevenlabs']); // their voice is picked for the service, not for the look (pickedVoice)
+// Which have a key to speak with: 'own' (saved for the voice), 'shared' (the AI's, from the Model page) or false. For
+// the one in use, speech.on says.
+const ttsKeys = {};
 const hasVoiceKey = (id) => (id === tts().id ? speech.on : !!ttsKeys[id]);
-// The key the AI uses for Gemini, if it's an API key (the same Google AI Studio key speaks too).
-const brainGeminiKey = () => auth.resolveApiKey('gemini').then((c) => c?.accessToken || null).catch(() => null);
+// The key the AI uses for a provider, if it's an API key (the same key speaks too).
+const brainKey = (id) => auth.resolveApiKey(id).then((c) => c?.accessToken || null).catch(() => null);
 // A service's key and which kind it is. Throws while the secret store can't be read.
 async function voiceKey(id) {
   // Linux: reading the keyring can pop up an "unlock your keyring" dialog (an auto-login desktop leaves it locked),
-  // so it's only read once a key has been saved there (fishKeySaved, geminiKeySaved).
+  // so it's only read once a key has been saved there (fishKeySaved and so on).
   const own = LINUX && !config[`${id}KeySaved`] ? null : await secrets.get(TTS[id].secret);
   if (own) return [own, 'own'];
-  const shared = id === 'gemini' ? await brainGeminiKey() : null;
+  const shared = TTS[id].shared ? await brainKey(id) : null;
   return shared ? [shared, 'shared'] : [null, false];
 }
 const keyStore = createSecrets({ hands: appEnv('HANDS') || '', dataDir: DATA_DIR });
@@ -371,12 +378,11 @@ const speech = createSpeaker({
     say(voiceProblemText(what, tts().name), 'concerned');
   },
 });
-// The Gemini voice speaks with the AI's Gemini key unless it has one of its own: after that key is added, changed or
-// removed on the Model page, the voice follows.
-async function syncGeminiVoiceKey() {
-  if (ttsKeys.gemini === 'own') return;
-  if (tts().id === 'gemini') await useTts('gemini');
-  else ttsKeys.gemini = (await voiceKey('gemini').catch(() => [null, false]))[1];
+// A voice that shares the AI's key follows it: after that key is added, changed or removed on the Model page.
+async function syncVoiceKey(id) {
+  if (!TTS[id]?.shared || ttsKeys[id] === 'own') return;
+  if (tts().id === id) await useTts(id);
+  else ttsKeys[id] = (await voiceKey(id).catch(() => [null, false]))[1];
 }
 // Point the speaker at a service, with its voice and model. Its key is set after (a change of service clears it).
 function aimSpeaker(id) {
@@ -384,7 +390,8 @@ function aimSpeaker(id) {
   speech.setStudioSpeak?.(config.studioSpeak); // how much VoiceStudio says out loud
   if (TTS[id]?.local) speech.setLocalVoice(studioVoice());
   else if (id === 'gemini') { speech.setVoice(geminiVoice()); speech.setModel(config.geminiModel); }
-  else { speech.setVoice(lookVoice()); speech.setModel(config.fishModel); }
+  else if (id === 'fish') { speech.setVoice(lookVoice()); speech.setModel(config.fishModel); }
+  else speech.setVoice(pickedVoice(id));
 }
 // The same, with its key: the one given, else the saved one.
 async function useTts(id, key) {
@@ -1954,8 +1961,8 @@ async function apiKeyLogin(id, given) {
   await auth.setCredentials(variant?.key ?? provider, { accessToken: key.trim(), refreshToken: '', expiresAt: Date.now() + 100 * 365 * 864e5, ...(baseUrl ? { baseUrl } : {}) });
   await refreshAuth(); ensureModel(); agent = null;
   if (CATALOG_PROVIDERS.includes(provider)) refreshCatalogs(provider);
-  // A Gemini key for the AI speaks too, unless the voice has a key of its own.
-  if (provider === 'gemini') await syncGeminiVoiceKey();
+  // A Gemini or OpenAI key for the AI speaks too, unless the voice has a key of its own.
+  await syncVoiceKey(provider);
   menu();
   if (onboarding) { ob({ kind: 'login', provider: id, phase: 'done' }); obState(); }
   else say(`Got it. ${PROVIDER_LABELS[provider]} is connected.`, 'happy');
@@ -1982,7 +1989,7 @@ async function signOut(provider) {
     say(text, 'concerned'); return panelNote(text, true);
   }
   await refreshAuth();
-  if (provider === 'gemini') await syncGeminiVoiceKey();
+  await syncVoiceKey(provider);
   if (config.provider === provider || !signedIn.get(config.provider)) { config.provider = null; config.model = null; ensureModel(); saveConfig(); }
   agent = null; menu();
   say(`${label} is removed.`, 'happy'); panelNote(`${label} is removed.`);
@@ -2004,7 +2011,7 @@ function setLook(l) {
   // Each look has its own voice with every service.
   if (tts().id === 'fish') speech.setVoice(lookVoice());
   else if (tts().id === 'gemini') speech.setVoice(geminiVoice());
-  else speech.setLocalVoice(studioVoice());
+  else if (tts().local) speech.setLocalVoice(studioVoice());
   ui({ kind: 'look', look: l }); menu();
   // Spoken only: the picker shows the words. Not over a reply, and a quick run of picks only says the last one.
   if (changed && VOICE_ON() && !busy) {
@@ -2036,7 +2043,7 @@ function speakLine(text, mood = 'happy') {
   if (v) { v.say(text); v.end(); }
 }
 
-// Fish Audio or Gemini. One without a key yet speaks once it has one (the panel and the guide ask for it).
+// One without a key yet speaks once it has one (the panel and the guide ask for it).
 async function setTts(id) {
   if (!TTS[id] || id === tts().id) return;
   await voiceKeysLoaded;
@@ -2096,10 +2103,10 @@ async function removeVoiceKey(id = tts().id) {
   else ttsKeys[id] = (await voiceKey(id).catch(() => [null, false]))[1];
   if (used && !speech.on && config.replies === 'voice') { config.replies = 'text'; saveConfig(); agentStale = true; }
   menu();
-  say(`${t.name} key removed.${ttsKeys[id] === 'shared' ? " I'll use the Gemini key from the Model page." : used ? ' Replies are text only.' : ''}`, 'happy');
+  say(`${t.name} key removed.${ttsKeys[id] === 'shared' ? ` I'll use the ${t.name} key from the Model page.` : used ? ' Replies are text only.' : ''}`, 'happy');
 }
 
-// A key for Fish Audio or Gemini: checked, saved, and that service is then the one that speaks.
+// A key for a voice service: checked, saved, and that service is then the one that speaks.
 // note(text, bad, problem): typed into the panel or the setup guide, so how it went shows there too, next to the field.
 const KEY_STORE = MAC ? 'Keychain' : LINUX ? 'keyring' : '';
 async function voiceKeyLogin({ provider = tts().id, thenVoice = false, given = null, note = null } = {}) {
@@ -2108,7 +2115,7 @@ async function voiceKeyLogin({ provider = tts().id, thenVoice = false, given = n
   const say = note ? (text, mood, p) => { sayOut(text, mood); note(text, mood === 'concerned', p); } : sayOut;
   const key = (given ?? (await ask({ prompt: `Paste your ${t.name} API key`, placeholder: `${t.name} API key`, mask: true })))?.trim();
   if (!key) return note?.(`Paste your ${t.name} key first.`, true);
-  if (!/^[\x21-\x7e]{8,512}$/.test(key)) return say(`That doesn't look like a ${t.name} key. Copy it again from ${t.site}.`, 'concerned');
+  if (!/^[\x21-\x7e]{8,512}$/.test(key)) return say(`That doesn't look like ${/^[AEIOU]/.test(t.name) ? 'an' : 'a'} ${t.name} key. Copy it again from ${t.site}.`, 'concerned');
   const was = tts().id;
   await useTts(t.id, key);
   const a = await speech.check();
@@ -2527,8 +2534,8 @@ function panelState() {
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
     look: config.look ?? DEFAULT_LOOK, looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
     size: sizeNow(), sizes: SIZES,
-    voiceMode: voiceModeOf(config), replies: VOICE_ON() ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
-    fishModel: config.fishModel, fishModels: FISH_CHOICES, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
+    voiceMode: voiceModeOf(config), replies: VOICE_ON() ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'), openaiKey: hasVoiceKey('openai'), elevenlabsKey: hasVoiceKey('elevenlabs'),
+    openaiShared: ttsKeys.openai === 'shared', fishModel: config.fishModel, fishModels: FISH_CHOICES, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
     geminiModel: config.geminiModel, geminiModels: GEMINI_CHOICES,
     studio: tts().local ? studioState() : null,
@@ -2805,10 +2812,8 @@ async function onMenu(id, via) {
   else if (id.startsWith('fishmodel:') && FISH_CHOICES.some((c) => c.id === id.slice(10))) {
     config.fishModel = id.slice(10); saveConfig(); speech.setModel(config.fishModel); menu();
   }
-  else if (id === 'fishkey') voiceKeyLogin({ provider: 'fish' });
-  else if (id === 'fishkey_remove') removeVoiceKey('fish');
-  else if (id === 'geminikey') voiceKeyLogin({ provider: 'gemini' });
-  else if (id === 'geminikey_remove') removeVoiceKey('gemini');
+  else if (TTS[/^(\w+)key$/.exec(id)?.[1]]?.secret) voiceKeyLogin({ provider: id.slice(0, -3) });
+  else if (TTS[/^(\w+)key_remove$/.exec(id)?.[1]]?.secret) removeVoiceKey(id.slice(0, -10));
   else if (id.startsWith('tts:')) setTts(id.slice(4));
   else if (id.startsWith('geminivoice:')) setGeminiVoice(id.slice(12));
   else if (id.startsWith('studiovoice:')) setStudioVoice(id.slice(12));
@@ -2984,7 +2989,7 @@ async function runBrainVoiceTurn(text) {
       turnVoice = voice;
       const spoken = new SpeechText((t) => voice.say(t), speech.localOpts?.());
       spoken.push(answer);
-      spoken.end();
+      spoken.flush();
       voice.end();
       if (turnVoice === voice) turnVoice = null;
     } else {
@@ -3267,7 +3272,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       .catch((e) => { const p = problem('key', e, { store: KEY_STORE }); panelNote(p.text, true, p); });
   } else if (m.type === 'panel_local_add' && typeof m.label === 'string' && typeof m.baseUrl === 'string') {
     addServer({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', images: m.images === true }).catch((e) => console.error('add server', e));
-  } else if ((m.type === 'panel_fishkey' || m.type === 'panel_geminikey') && typeof m.key === 'string') voiceKeyLogin({ provider: m.type === 'panel_geminikey' ? 'gemini' : 'fish', given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
+  } else if (TTS[/^panel_(\w+)key$/.exec(m.type)?.[1]]?.secret && typeof m.key === 'string') voiceKeyLogin({ provider: m.type.slice(6, -3), given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
   else if (m.type === 'answer') { pending.get(m.id)?.(m.via === 'brain' ? null : (m.text ?? null)); pending.delete(m.id); }
   else if (m.type === 'ui_ready') {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
@@ -3541,8 +3546,8 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
         if (VOICE_OK && !mics.list.length) send({ type: 'voice_mics' });
         const gKey = (await voiceKey('gemini').catch(() => [null]))[0];
         const fKey = (await voiceKey('fish').catch(() => [null]))[0];
-        const oKey = await auth.resolveApiKey('openai').then((c) => c?.accessToken || null).catch(() => null);
-        const eKey = await secrets.get('elevenlabs').catch(() => null);
+        const oKey = (await voiceKey('openai').catch(() => [null]))[0];
+        const eKey = (await voiceKey('elevenlabs').catch(() => [null]))[0];
         return buildVoiceCatalog({
           config,
           keys: { gemini: !!gKey, fish: !!fKey, openai: !!oKey, elevenlabs: !!eKey },
@@ -3553,36 +3558,28 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
       'POST /voice/configure': async (_req, { body }) => {
         if (!body || typeof body !== 'object') throw new HttpError(400, 'voice', 'Body must be an object');
         if (body.voiceMode === 'classic' || body.voiceMode === 'live') switchVoiceMode(body.voiceMode);
-        if (typeof body.tts === 'string' && ['gemini', 'openai', 'fish', 'elevenlabs', 'kokoro', 'voicestudio'].includes(body.tts)) {
-          config.tts = body.tts;
-          if (['gemini', 'openai', 'fish', 'elevenlabs', 'voicestudio'].includes(body.tts)) {
-            speech.setProvider(body.tts);
-            if (body.tts === 'openai') {
-              const k = await auth.resolveApiKey('openai').then((c) => c?.accessToken || null).catch(() => null);
-              if (k) speech.setKey(k);
-            } else if (body.tts === 'elevenlabs') {
-              const k = await secrets.get('elevenlabs').catch(() => null);
-              if (k) speech.setKey(k);
-            } else if (body.tts === 'gemini' || body.tts === 'fish') {
-              const [k] = await voiceKey(body.tts).catch(() => [null]);
-              if (k) speech.setKey(k);
-            }
-          }
+        const picked = typeof body.voice === 'string' ? body.voice.trim() : '';
+        const service = Object.hasOwn(TTS, body.tts ?? '') ? body.tts : null;
+        if (service) config.tts = service;
+        if (picked) config.activeVoice = picked;
+        if (picked && config.tts === 'gemini') {
+          config.geminiVoices = { ...config.geminiVoices, [config.look]: picked };
+          setLiveVoice(config, picked, GEMINI_VOICES);
         }
-        if (typeof body.voice === 'string' && body.voice.trim()) {
-          config.activeVoice = body.voice.trim();
-          if (config.tts === 'gemini') {
-            config.geminiVoices = { ...config.geminiVoices, [config.look]: config.activeVoice };
-            setLiveVoice(config, config.activeVoice, GEMINI_VOICES);
-          }
-          speech.setVoice(config.activeVoice);
+        if (OWN_VOICE.has(config.tts)) {
+          const custom = config.tts === 'elevenlabs' && typeof body.customVoiceId === 'string' ? body.customVoiceId.trim() : null;
+          const cleared = custom === '' && config.ttsVoices?.elevenlabs === config.customVoiceId; // back to the default voice
+          if (picked || custom || cleared) config.ttsVoices = { ...config.ttsVoices, [config.tts]: picked || custom || null };
+          config.activeVoice = pickedVoice(config.tts);
         }
+        if (service) await useTts(service);
+        if (picked || OWN_VOICE.has(config.tts)) speech.setVoice(config.activeVoice);
         if (typeof body.liveVoice === 'string' && body.liveVoice.trim()) {
           setLiveVoice(config, body.liveVoice.trim(), GEMINI_VOICES);
         }
         if (typeof body.customVoiceId === 'string') {
           config.customVoiceId = body.customVoiceId.trim();
-          if (config.customVoiceId && ['fish', 'elevenlabs'].includes(config.tts)) speech.setVoice(config.customVoiceId);
+          if (config.customVoiceId && config.tts === 'fish') speech.setVoice(config.customVoiceId);
         }
         if (typeof body.speechLang === 'string' && body.speechLang.trim()) {
           config.speechLang = body.speechLang.trim();
@@ -3609,17 +3606,7 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
         const sample = String(body?.text || (lang.toLowerCase().startsWith('de')
           ? `Hallo, ich bin ${voice}. Einen Moment, ich schaue kurz nach.`
           : `Hi, I am ${voice}. One sec, checking that for you.`)).trim();
-        if (provider === 'kokoro') {
-          throw new HttpError(400, 'voice_preview', 'Kokoro-82M lokal ist noch nicht heruntergeladen. Wähle Gemini TTS, OpenAI TTS, Fish Audio oder ElevenLabs zum Probehören.');
-        }
-        let key = null;
-        if (provider === 'gemini' || provider === 'fish') {
-          [key] = await voiceKey(provider).catch(() => [null]);
-        } else if (provider === 'openai') {
-          key = await auth.resolveApiKey('openai').then((c) => c?.accessToken || null).catch(() => null);
-        } else if (provider === 'elevenlabs') {
-          key = await secrets.get('elevenlabs').catch(() => null);
-        }
+        const key = TTS[provider]?.secret ? (await voiceKey(provider).catch(() => [null]))[0] : null;
         if (!key) {
           throw new HttpError(400, 'voice_key', `Kein API-Key für ${provider} hinterlegt. Bitte zuerst unter Settings → Models eintragen.`);
         }
@@ -3656,7 +3643,7 @@ if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
             await auth.clearCredentials(storeId);
             if (storeId !== id) await auth.clearCredentials(id);
             await refreshAuth(); ensureModel(); agent = null;
-            if (storageKeyProvider(id) === 'gemini') await syncGeminiVoiceKey();
+            await syncVoiceKey(storageKeyProvider(id));
             menu();
           },
           list: async () => { await refreshAuth(); return modelKeyRows(); },

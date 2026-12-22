@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 import asyncio
 import inspect
@@ -15,6 +15,7 @@ import uuid
 from tandem_brain.cards import TOOL_SCHEMA as CARDS_TOOL_SCHEMA
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import config_file
+from tandem_brain.harness.runner import approval_tools
 from tandem_brain.memory import TOOL_SCHEMAS as MEMORY_TOOL_SCHEMAS
 from tandem_brain.workspace.onboarding import load_profile
 
@@ -43,6 +44,17 @@ def _safe_alias(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", name)
 
 
+def _failure(result: Any) -> str:
+    """Why a tool that answered did nothing, or "" when it did its job."""
+    if not isinstance(result, dict):
+        return ""
+    if result.get("status") == "not_connected":
+        return "not connected"
+    if result.get("error") or result.get("ok") is False:
+        return str(result.get("error") or "it did not work")
+    return ""
+
+
 def _read_optional(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8").strip()
@@ -65,7 +77,10 @@ class VoiceBridge:
         tool_functions: Sequence[Callable[..., Any]] = (),
         publish_event: Callable[[str, dict[str, Any]], None] | None = None,
         on_owner: Callable[[], None] = lambda: None,
+        approval_gate: Callable[[str, str, str, dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
     ):
+        self.approval_gate = approval_gate
+        self._asked: set[asyncio.Task[None]] = set()  # calls waiting for the owner's yes
         self.on_owner = on_owner  # the owner said something (not a tool, not a schedule)
         self.home = Path(home).expanduser().resolve()
         self.store = store
@@ -83,6 +98,8 @@ class VoiceBridge:
             if isinstance(name, str) and name not in seen:
                 seen.add(name)
                 self._schemas.append(schema)
+
+        self._offered = {alias: name for name in seen for alias in (name, _safe_alias(name))}
 
         self._tools: dict[str, Callable[..., Any]] = {}
         for fn in tool_functions:
@@ -172,20 +189,61 @@ class VoiceBridge:
         if clean_name in {"tandem.delegate", "tandem_delegate"}:
             return await self._delegate(call_args)
 
-        fn = self._tools.get(clean_name) or self._tools.get(_safe_alias(clean_name))
+        canonical = self._offered.get(clean_name)  # only what context() offers the call
+        fn = self._tools.get(canonical) or self._tools.get(_safe_alias(canonical)) if canonical else None
         if fn is None:
             raise CommandError("unknown_tool", f"Unknown voice tool {clean_name}")
+        if {canonical, _safe_alias(canonical)} & approval_tools(self.home):
+            return await self._ask_owner(canonical, fn, call_args)
 
         self.set_state("executing", tool=clean_name, via="gemini-live")
         try:
-            # A screen action takes seconds: on the loop it would hold up the whole brain, Esc Esc included.
-            res = await asyncio.to_thread(fn, **call_args) if clean_name.startswith(("screen.", "screen_")) else fn(**call_args)
-            if inspect.isawaitable(res):
-                res = await res
+            res = await self._call(canonical, fn, call_args)
             text = res if isinstance(res, str) else json.dumps(res, ensure_ascii=False)
             return {"ok": True, "tool": clean_name, "result": res, "output": text}
         finally:
             self.set_state("thinking", via="gemini-live")
+
+    async def _call(self, name: str, fn: Callable[..., Any], args: dict[str, Any]) -> Any:
+        # A screen action takes seconds: on the loop it would hold up the whole brain, Esc Esc included.
+        res = await asyncio.to_thread(fn, **args) if name.startswith("screen.") else fn(**args)
+        return await res if inspect.isawaitable(res) else res
+
+    async def _ask_owner(self, name: str, fn: Callable[..., Any], args: dict[str, Any]) -> dict[str, Any]:
+        """Puts a tool of config/approvals.md on an Approval-Card. The call goes on talking meanwhile, so the tool runs
+        by itself once the owner says yes."""
+        gate = self.approval_gate
+        if gate is None:
+            raise CommandError("approval_required", f"{name} needs the owner's approval, which cannot be asked for right now")
+        try:
+            inspect.signature(fn).bind(**args)
+        except TypeError as error:  # the owner is never asked about a call that cannot run
+            raise CommandError("bad_args", f"{name}: {error}") from None
+
+        async def wait() -> None:
+            # Named: Cards only reports a dismissal for a card that belongs to a run.
+            verdict = await gate("voice", "main", name, args)
+            if not verdict.get("approved"):
+                return
+            try:
+                failed = _failure(await self._call(name, fn, args))
+            except Exception as error:
+                failed = str(error) or type(error).__name__
+            if failed:
+                self.publish_event("notify", {"kind": "warn", "title": f"{name} failed", "body": failed[:200]})
+            else:
+                self.publish_event("notify", {"kind": "ok", "title": "Done after your approval", "body": name})
+
+        task = asyncio.create_task(wait())
+        self._asked.add(task)
+        task.add_done_callback(self._asked.discard)
+        await asyncio.sleep(0)  # the card is made before anyone is told about it
+        if task.done():
+            task.result()
+        return {
+            "ok": True, "tool": name, "waitingApproval": True,
+            "output": f"Not done yet: {name} is on an Approval-Card in Tandem and runs once the owner approves it there. Tell them so.",
+        }
 
     async def _delegate(self, args: dict[str, Any]) -> dict[str, Any]:
         task = args.get("task")

@@ -48,3 +48,45 @@ def test_composed_app_starts_imports_and_stops_runtime_modules(tmp_path):
         assert note.status_code == 200
     assert not modules.scheduler._running
     store.close()
+
+
+def test_a_live_call_in_the_composed_app_adds_the_event_only_after_the_card_is_approved(tmp_path):
+    import asyncio
+
+    from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates
+
+    copy_missing_templates(TEMPLATE_ROOT, tmp_path)
+    (tmp_path / "Data").mkdir(exist_ok=True)
+    event = {"title": "Zahnarzt", "day": 2, "start": "10:00", "duration_min": 60, "category": "personal"}
+
+    async def scenario() -> None:
+        store = Store(tmp_path / "Data" / "tandem.db")
+        modules = compose_modules(Config(token="ab" * 32, home=tmp_path, brain_port=4110, senses_port=0), store, Hub())
+        modules.cards.bind_loop()
+        clock, later = modules.cards.clock, modules.cards.clock.call_later
+        clock.call_later = lambda seconds, callback: later(seconds / 100, callback)  # the 5 s to undo
+        titles = lambda: [row["title"] for row in store.read({"entity": "event"})]
+
+        async def ask() -> dict:
+            assert (await modules.voice.execute_tool("create_event", event))["waitingApproval"] is True
+            assert "Zahnarzt" not in titles()
+            [card] = modules.cards.list({"tool": "create_event", "status": "open"})
+            assert card["goal"] == "Agent main wants to run create_event"
+            assert card["fields"]["args"] == event
+            return card
+
+        async def answer(decision: str) -> None:
+            modules.cards.decide((await ask())["id"], decision)
+            for _ in range(200):
+                if not modules.voice._asked:
+                    return
+                await asyncio.sleep(0.02)
+            raise AssertionError(f"nothing happened after {decision}")
+
+        await answer("dismiss")
+        assert "Zahnarzt" not in titles()
+        await answer("send")
+        assert titles().count("Zahnarzt") == 1
+        store.close()
+
+    asyncio.run(scenario())
