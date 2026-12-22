@@ -1,18 +1,21 @@
 {
   "name": "log_sleep",
   "title": "Log sleep",
-  "description": "Log sleep. Prototype dialog: hsleep. log_sleep(bedtime, wake_time, quality_1_5)",
+  "description": "Save last night's sleep.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "bedtime": {
-        "type": "string"
+        "type": "string",
+        "description": "HH:MM, 24-hour"
       },
       "wake_time": {
-        "type": "string"
+        "type": "string",
+        "description": "HH:MM, 24-hour"
       },
       "quality_1_5": {
-        "type": "integer"
+        "type": "integer",
+        "description": "1 = very bad, 5 = very good"
       }
     },
     "required": [

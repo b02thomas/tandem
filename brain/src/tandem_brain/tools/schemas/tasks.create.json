@@ -1,16 +1,30 @@
 {
   "name": "tasks.create",
   "title": "Create task / to-do",
-  "description": "Create a persistent to-do task in the Tandem workspace with optional due date (YYYY-MM-DD), project ID, and notes.",
+  "description": "Create a to-do for the user. Needs no approval. Check tasks.list first if the same to-do may already exist.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "title": { "type": "string" },
-      "due": { "type": "string" },
-      "project": { "type": "string" },
-      "notes": { "type": "string" }
+      "title": {
+        "type": "string",
+        "description": "What there is to do, short"
+      },
+      "due": {
+        "type": "string",
+        "description": "Due date as YYYY-MM-DD"
+      },
+      "project": {
+        "type": "string",
+        "description": "Project id from workspace.list_projects"
+      },
+      "notes": {
+        "type": "string",
+        "description": "Details, or where it comes from"
+      }
     },
-    "required": ["title"],
+    "required": [
+      "title"
+    ],
     "additionalProperties": false
   }
 }

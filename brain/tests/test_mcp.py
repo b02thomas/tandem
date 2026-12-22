@@ -69,6 +69,13 @@ async def test_a_run_calls_calendar_read_through_mcp(served):
     assert not result.is_error
 
 
+async def test_null_for_an_optional_field_works_over_mcp(served):
+    url, tokens, _, _, _ = served
+    run = tokens.mint(["tasks.list"])
+    result = await session_call(url, run, lambda s: s.call_tool("tasks.list", {"status": "open", "project": None}))
+    assert not result.is_error, result.content
+
+
 async def test_a_tool_outside_the_runs_list_is_hidden_and_refused(served):
     url, tokens, _, _, _ = served
     run = tokens.mint([])

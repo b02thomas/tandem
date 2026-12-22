@@ -5,11 +5,23 @@
   "inputSchema": {
     "type": "object",
     "properties": {
-      "thread_id": { "type": "string" },
-      "body": { "type": "string" },
-      "subject": { "type": "string" }
+      "thread_id": {
+        "type": "string",
+        "description": "id of the synced mail thread, from mail.triage_batch"
+      },
+      "body": {
+        "type": "string",
+        "description": "The finished reply, never placeholder text"
+      },
+      "subject": {
+        "type": "string",
+        "description": "New subject; leave out to keep it"
+      }
     },
-    "required": ["thread_id", "body"],
+    "required": [
+      "thread_id",
+      "body"
+    ],
     "additionalProperties": false
   }
 }

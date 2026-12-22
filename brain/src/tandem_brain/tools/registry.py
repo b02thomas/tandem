@@ -11,7 +11,9 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from tandem_brain.calc.calendar import calendar_week
 from tandem_brain.automations import CATEGORIES, NO_FOLDER, default_category, folder_name
@@ -108,6 +110,8 @@ def _signature(schema: dict[str, Any]) -> inspect.Signature:
     for name in ordered:
         spec = schema["properties"][name]
         annotation = _annotation(spec)
+        if spec.get("description"):
+            annotation = Annotated[annotation, Field(description=spec["description"])]
         params.append(inspect.Parameter(name, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=annotation, default=inspect.Parameter.empty if name in required else None))
     return inspect.Signature(params, return_annotation=Any)
 
@@ -170,6 +174,7 @@ def _invoke(
     home: Path | None = None,
     publish_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> Any:
+    args = {key: value for key, value in args.items() if value is not None}  # left out, so the defaults below apply
     if name in CONNECTOR_TOOLS:
         return {"status": "not_connected", "tool": name}
     if name == "calendar.read":
