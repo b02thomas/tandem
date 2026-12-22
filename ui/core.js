@@ -357,7 +357,16 @@ function renderSide() {
   if (archived.length) h += `<button class="si sub" data-act="arch-toggle" aria-expanded="${!!S.archOpen}">${J.ic('archive', 14)}<span class="nm">${J.t('Archiviert', 'Archived')}</span><span class="cnt">${archived.length}</span></button>` + (S.archOpen ? archived.map((a) => J.agentRow(a, pg === 'chat' && S.agent === a.id)).join('') : '');
   const ib = J.inbox ? J.inbox.threads.filter((t) => t.unread && S.sources.includes(t.src)) : [];
   h += `<div class="sec"><span class="lbl">${J.t('Bereiche', 'Areas')}</span><button class="ib sm" data-dlg="compose" title="${J.t('Nachricht schreiben', 'Compose')}">${J.ic('pencil', 13)}</button></div>`;
-  h += `<button class="si ${pg === 'inbox' ? 'on' : ''}" data-go="inbox" data-src="all">${J.ic('inbox', 16)}<span class="nm">${J.t('Posteingang', 'Inbox')}</span>${ib.length ? `<span class="cnt hot">${ib.length}</span>` : ''}</button>`;
+  const ibOpen = pg === 'inbox' && S.inboxTree !== false;
+  h += `<button class="si ${pg === 'inbox' ? 'on' : ''}" data-act="inbox-nav" data-nav="inbox" title="${pg === 'inbox' ? (ibOpen ? J.t('Quellen einklappen', 'Collapse sources') : J.t('Quellen anzeigen', 'Show sources')) : J.t('Posteingang öffnen', 'Open Inbox')}">${J.ic('inbox', 16)}<span class="nm">${J.t('Posteingang', 'Inbox')}</span>${ib.length ? `<span class="cnt hot">${ib.length}</span>` : ''}<span class="chv ${ibOpen ? 'open' : ''}" style="display:inline-flex">${J.ic('chev', 12, 2)}</span></button>`;
+  if (ibOpen && S.sources.length) {
+    h += S.sources.map((s) => {
+      const cnt = ib.filter((t) => t.src === s).length;
+      const on = pg === 'inbox' && J.inboxSrc === s;
+      const name = J.APPS[s]?.name || s;
+      return `<button class="si sub ${on ? 'on' : ''}" data-go="inbox" data-src="${esc(s)}">${J.tile(s, 16)}<span class="nm">${esc(name)}</span>${cnt ? `<span class="cnt">${cnt}</span>` : ''}</button>`;
+    }).join('') + `<button class="si sub addl" data-go="apps">${J.ic('plus', 13)}<span class="nm">${J.t('Quelle verbinden', 'Connect source')}</span></button>`;
+  }
   h += NAV_CATS().map(([id, l, i]) => {
     if (id === 'projects') { const open = pg === 'projects' && S.projTree !== false; let x = `<button class="si ${pg === 'projects' ? 'on' : ''}" data-act="proj-nav" data-nav="projects" title="${pg === 'projects' ? (open ? J.t('Ordner einklappen', 'Collapse folders') : J.t('Ordner anzeigen', 'Show folders')) : J.t('Projekte öffnen', 'Open Projects')}">${J.ic('folder', 16)}<span class="nm">${l}</span>${badge(id)}<span class="chv ${open ? 'open' : ''}" style="display:inline-flex">${J.ic('chev', 12, 2)}</span></button>`;
       if (open && J.projects) x += J.projects.list.map((p, k) => `<button class="si sub ${J.projects.S.proj === p.id ? 'on' : ''}${p.missing ? ' is-missing' : ''}" data-act="proj" data-p="${p.id}"${p.missing ? ` title="${J.t('Ordner fehlt auf der Festplatte', 'Folder missing on disk')}"` : ''}>${J.projects.mono(p, k, 16)}<span class="nm">${esc(p.name)}</span>${p.missing ? `<span class="miss-tag">${J.t('Ordner fehlt', 'Missing')}</span>` : ''}</button>`).join('') + `<button class="si sub addl" data-dlg="project">${J.ic('plus', 13)}<span class="nm">${J.t('Neues Projekt', 'New project')}</span></button>`;
@@ -955,6 +964,15 @@ J.act['ws-finder'] = () => { J.popClose(); J.toast({ kind: 'ok', title: 'Opened 
 J.act['ws-sync'] = () => { J.popClose(); J.toast({ kind: 'ok', title: 'Synced', body: 'iPhone is up to date.' }); };
 J.act['ws-quit'] = () => { J.popClose(); J.confirm({ title: 'Quit Tandem?', body: 'The orb and voice stop. Scheduled jobs and automations do not run until you start Tandem again.', tool: 'quit_app()', ok_label: 'Quit', ok() { J.toast({ kind: 'warn', title: 'Prototype', body: 'In the app this quits; here nothing happens.' }); } }); };
 J.act['arch-toggle'] = () => { J.S.archOpen = !J.S.archOpen; renderSide(); };
+J.act['inbox-nav'] = () => {
+  if (J.S.page === 'inbox') {
+    if (J.inboxSrc && J.inboxSrc !== 'all') { J.inboxSrc = 'all'; J.S.inboxTree = true; J.go('inbox', { src: 'all' }); }
+    else { J.S.inboxTree = J.S.inboxTree === false; renderSide(); }
+  } else {
+    J.S.inboxTree = true;
+    J.go('inbox', { src: 'all' });
+  }
+};
 J.act['proj-nav'] = () => { if (J.S.page === 'projects') { J.S.projTree = J.S.projTree === false; renderSide(); } else { J.S.projTree = true; J.go('projects'); } };
 J.act['ws-keys'] = () => { J.popClose(); J.dialog('__keys'); };
 
