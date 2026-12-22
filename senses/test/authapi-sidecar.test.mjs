@@ -43,6 +43,7 @@ process.exit(1);
 `,
   { mode: 0o755 },
 );
+process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 const TOKEN = 'ef'.repeat(32);
 const port = await new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 const env = {
