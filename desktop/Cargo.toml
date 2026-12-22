@@ -1,6 +1,6 @@
 [package]
 name = "tandem"
-version = "0.2.15"
+version = "0.2.16"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Tandem: a personal agent workspace"
@@ -32,6 +32,7 @@ zbus = "=6.5.0"
 
 [profile.dev]
 debug = "line-tables-only"
+split-debuginfo = "unpacked"
 
 [profile.dev.package."*"]
 debug = false
@@ -40,3 +41,8 @@ debug = false
 lto = true
 codegen-units = 1
 strip = true
+
+[profile.release-fast]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
