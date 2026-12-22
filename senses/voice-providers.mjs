@@ -309,7 +309,7 @@ export function playMacPreview(voice, text, speed = 1.0) {
   return true;
 }
 
-export async function buildVoiceCatalog({ config, keys, elevenKey = null }) {
+export async function buildVoiceCatalog({ config, keys, elevenKey = null, wakeMic = null }) {
   const elevenVoices = await fetchElevenLabsVoices(elevenKey);
   return {
     providers: [
@@ -331,6 +331,7 @@ export async function buildVoiceCatalog({ config, keys, elevenKey = null }) {
       bargeInSensitivity: config.bargeInSensitivity || 'normal',
       replies: config.replies || 'text',
     },
+    ...(wakeMic ? { wakeMic } : {}),
     beats: {
       de: BEATS_DE,
       en: BEATS_EN,

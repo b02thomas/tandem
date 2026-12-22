@@ -1,12 +1,12 @@
 // Settings: saved preferences (CONTRACTS settings.*, §11 hotkeys), Remote & Tailscale (Phase 5), and Web-Client Settings.
 import { J } from '../core.js';
 import { request } from '../brain.js';
-import { formatHotkey, normalizeHotkeys } from '../preferences.js';
+import { formatHotkey, normalizeHotkeys, sameChord, swapTalkTypeHotkeys } from '../preferences.js';
 
 const { ic, esc } = J;
 
 const TALK_PRESETS = [['control,option', '⌃⌥'], ['option,command', '⌥⌘'], ['control,shift', '⌃⇧']];
-const TYPE_PRESETS = [['option,shift', '⌥⇧'], ['option,command', '⌥⌘'], ['control,shift', '⌃⇧']];
+const TYPE_PRESETS = [['option,shift', '⌥⇧'], ['option,command', '⌥⌘'], ['control,option', '⌃⌥'], ['control,shift', '⌃⇧']];
 const AREA_PRESETS = [['control,command', '⌃⌘ + Drag'], ['control,option', '⌃⌥ + Drag'], ['option,shift', '⌥⇧ + Drag']];
 const WS_PRESETS = [['Control+Alt+KeyJ', '⌃⌥J'], ['Control+Alt+KeyT', '⌃⌥T'], ['Alt+Command+KeyJ', '⌥⌘J']];
 
@@ -92,6 +92,10 @@ function voiceTabHtml() {
   const q = (ST.voiceFilter || '').trim().toLowerCase();
   const voices = (activeProv?.voices || []).filter((v) => !q || `${v.name} ${v.style} ${v.lang || ''}`.toLowerCase().includes(q));
   const beats = (cfg.speechLang || 'de-DE').toLowerCase().startsWith('en') ? (cat.beats?.en || []) : (cat.beats?.de || []);
+  const wm = cat.wakeMic || {};
+  const btNote = wm.bluetoothFallback
+    ? `<div class="card" data-wake-bt="active" style="margin-bottom:14px;border-color:rgba(245,158,11,.45)"><div class="row" style="gap:10px"><span class="pill a">Bluetooth-Hinweis</span><div class="sp small"><b>Weckwort nutzt das eingebaute Mikrofon${wm.autoName ? ` (${esc(wm.autoName)})` : ''}</b><div class="sub" style="margin-top:2px">Standard-Eingang ist „${esc(wm.defaultName || 'Bluetooth')}“. So bleiben deine Bluetooth-Kopfhörer in voller Klangqualität statt im Telefon-Modus.</div></div></div></div>`
+    : `<div class="setrow" data-wake-bt="info"><div class="sr-t"><b>Weckwort bei Bluetooth</b><span>Sind Bluetooth-Kopfhörer als Standard-Mikrofon gewählt, lauscht das Weckwort automatisch über das eingebaute Mac-Mikrofon, damit der Klang nicht abfällt.</span></div><span class="pill">Automatisch</span></div>`;
   return `
     <div class="card" style="margin-bottom:14px">
       <div class="row" style="gap:10px;flex-wrap:wrap">
@@ -105,6 +109,7 @@ function voiceTabHtml() {
         </div>
       </div>
     </div>
+    ${btNote}
     ${setRow('Antworten vorlesen (TTS)', 'Spricht Antworten automatisch in deiner gewählten Stimme aus', tog(cfg.replies === 'voice', 'voice-replies'))}
     ${setRow('Sprach-Sperre', 'Hält Sprache und Füllwörter stabil auf Deutsch oder Englisch', `<div class="seg sm">${[['de-DE', 'Deutsch'], ['en-US', 'English'], ['auto', 'Auto']].map(([v, l]) => `<button class="${(cfg.speechLang || 'de-DE') === v ? 'on' : ''}" data-act="voice-cfg" data-k="speechLang" data-v="${v}">${l}</button>`).join('')}</div>`)}
     ${setRow('Sprechtempo', `Aktuell ${Number(cfg.speechSpeed || 1).toFixed(2)}×`, `<div class="seg sm">${[['0.85', '0.85×'], ['1', '1.0×'], ['1.15', '1.15×'], ['1.3', '1.3×']].map(([v, l]) => `<button class="${Math.abs(Number(cfg.speechSpeed || 1) - Number(v)) < 0.06 ? 'on' : ''}" data-act="voice-speed" data-v="${v}">${l}</button>`).join('')}</div>`)}
@@ -276,6 +281,11 @@ function settingsBody() {
     ${ORB_LOOK.map(([k, title, sub, opts]) => setRow(title, sub, `<div class="seg sm" role="group" aria-label="${title}">${opts.map(([v, l]) => `<button class="${S[k] === v ? 'on' : ''}" aria-pressed="${S[k] === v}" data-act="set-orb-look" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</div>`)).join('')}
     ${setRow('Follow the cursor', 'When the window is closed, the orb trails your mouse', tog(S.orbFollow, 'set-follow'))}${setRow('Show orb in the window', 'Docked in the ask bar; turn off to show a plain mic', tog(S.orbShow, 'set-orbshow'))}${setRow('Active hotkeys', esc(summary), `<span class="kbd" data-hk-summary>${esc(formatHotkey(hk.workspace))}</span>`)}
     <div class="lbl" style="margin:18px 0 6px">Shortcuts · applied live</div>
+    ${(() => {
+      const talkIsOptCmd = sameChord(hk.talk, ['option', 'command']);
+      const nextLabel = talkIsOptCmd ? '⌃⌥ Sprechen · ⌥⌘ Tippen' : '⌥⌘ Sprechen · ⌃⌥ Tippen';
+      return setRow('Sprechen & Tippen tauschen', `Aktuell ${formatHotkey(hk.talk)} Sprechen · ${formatHotkey(hk.type)} Tippen`, `<button class="btn sm" data-act="hk-swap">${esc(nextLabel)}</button>`);
+    })()}
     ${setRow('Talk (push-to-talk)', 'Hold to speak, release to send', hkSel('talk', hk.talk.join(','), TALK_PRESETS))}
     ${setRow('Type (Ask Bar)', 'Open the desktop ask bar anywhere', hkSel('type', hk.type.join(','), TYPE_PRESETS))}
     ${setRow('Area select', 'Hold and drag to ask about a screen region', hkSel('area', hk.area.join(','), AREA_PRESETS))}
@@ -431,11 +441,24 @@ J.act['voice-preview'] = async (el) => {
 J.act['cal-preset'] = (el) => J.set({ calH0: +el.dataset.a, calH1: +el.dataset.b }).then(J.refresh);
 J.act['cal-len'] = (el) => J.set({ evLen: +el.dataset.v }).then(J.refresh);
 J.inp['cal-h'] = (el) => J.set({ [el.dataset.k]: +el.value }).then(J.refresh);
+J.act['hk-swap'] = async () => {
+  const hk = swapTalkTypeHotkeys(J.S.hotkeys);
+  await J.set({ hotkeys: hk });
+  if (globalThis.__TAURI__?.core?.invoke) {
+    await globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'set_keys', talk: hk.talk, write: hk.type, highlight: hk.area } }).catch(() => {});
+  }
+  J.refresh();
+};
 J.inp['set-hk'] = async (el) => {
   const slot = el.dataset.v;
   const hk = normalizeHotkeys(J.S.hotkeys);
   if (slot === 'workspace') hk.workspace = el.value;
-  else hk[slot] = el.value.split(',').map((x) => x.trim()).filter(Boolean);
+  else {
+    const picked = el.value.split(',').map((x) => x.trim()).filter(Boolean);
+    if (slot === 'talk' && sameChord(picked, hk.type)) hk.type = hk.talk;
+    else if (slot === 'type' && sameChord(picked, hk.talk)) hk.talk = hk.type;
+    hk[slot] = picked;
+  }
   await J.set({ hotkeys: hk });
   if (globalThis.__TAURI__?.core?.invoke) {
     const invoke = globalThis.__TAURI__.core.invoke;

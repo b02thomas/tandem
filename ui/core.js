@@ -159,7 +159,7 @@ const PRES = { active: ['Active', 'g', 'All notifications'], focus: ['Focus', 'y
 J.PRES = PRES;
 /* ---------- state ---------- */
 const SPHERE_PREFS = ['orbTheme', 'orbStyle', 'orbDensity', 'orbTempo', 'orbGlow', 'orbMotion'];
-const PREFS = ['theme', 'accent', 'chat', ...SPHERE_PREFS, 'orbFollow', 'orbShow', 'sources', 'sideOff', 'rightOff', 'jarvisAv', 'notifPrefs', 'density', 'presence', 'calH0', 'calH1', 'workH0', 'workH1', 'evLen'];
+const PREFS = ['theme', 'accent', 'chat', ...SPHERE_PREFS, 'orbFollow', 'orbShow', 'sources', 'sideOff', 'rightOff', 'jarvisAv', 'notifPrefs', 'density', 'presence', 'calH0', 'calH1', 'workH0', 'workH1', 'evLen', 'hotkeys'];
 // View state lives here; saved preferences are read-only views of the brain's settings, changed with J.set().
 // A URL parameter (?theme=light) overrides a preference for this window only, until J.set changes it.
 J.S = { page: 'home', paused: false, agent: '' };
