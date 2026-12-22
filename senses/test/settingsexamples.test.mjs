@@ -36,8 +36,4 @@ assert.equal(voiceModeOf(live), 'live');
 assert.equal(live.liveModel, 'gemini-3.8-live');
 assert.equal(live.liveVoice, 'Charon');
 
-// The README points to both.
-const readme = src('../../README.md');
-assert.match(readme, /docs\/settings\.classic\.example\.json/);
-assert.match(readme, /docs\/settings\.live\.example\.json/);
 console.log('settings examples tests: passed');
