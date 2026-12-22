@@ -104,14 +104,16 @@ svg { flex-shrink:0; }
 .page-h h1 { font-size:15px; letter-spacing:-.01em; white-space:nowrap; }
 .page-h p { font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .page-h .pa { display:flex; align-items:center; gap:8px; flex-shrink:0; }
-.stage { flex:1; min-height:0; overflow:auto; padding:20px 24px 28px; scroll-padding-bottom:24px; }
+.stage { flex:1; min-height:0; overflow:auto; padding:20px 24px 96px; scroll-padding-bottom:96px; }
 .stage.flush { padding:0; overflow:hidden; display:flex; }
 .stage.enter > * { animation:enter .22s cubic-bezier(.2,.8,.2,1); }
 @keyframes enter { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
 
-/* ask bar — dedicated space at bottom of main column so it never overlaps content */
-.askwrap { position:relative; flex-shrink:0; display:flex; flex-direction:column; align-items:center; gap:8px; padding:8px 0 14px; background:var(--surface); border-top:none; z-index:5; }
-.ask { pointer-events:auto; width:min(700px, calc(100% - 48px)); height:50px; display:flex; align-items:center; gap:10px; padding:0 8px 0 8px; border-radius:14px; background:var(--surface); box-shadow:0 0 0 1px var(--line2); transition:box-shadow .24s ease, transform .2s ease; }
+/* ask bar — floating overlay over page content with soft fade and no top border */
+.askwrap { position:absolute; left:0; right:0; bottom:0; pointer-events:none; display:flex; flex-direction:column; align-items:center; gap:8px; padding:28px 0 16px; background:linear-gradient(to bottom, rgba(10,10,10,0) 0%, rgba(10,10,10,.78) 55%, rgba(10,10,10,.96) 100%); border-top:none; z-index:5; }
+html[data-theme="light"] .askwrap { background:linear-gradient(to bottom, rgba(255,255,255,0) 0%, rgba(255,255,255,.78) 55%, rgba(255,255,255,.96) 100%); }
+.ask { pointer-events:auto; width:min(700px, calc(100% - 48px)); height:50px; display:flex; align-items:center; gap:10px; padding:0 8px 0 8px; border-radius:14px; background:rgba(17,17,17,.90); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px); box-shadow:0 0 0 1px var(--line2), 0 14px 40px rgba(0,0,0,.55); transition:box-shadow .24s ease, transform .2s ease; }
+html[data-theme="light"] .ask { background:rgba(255,255,255,.90); box-shadow:0 0 0 1px var(--line2), 0 10px 30px rgba(0,0,0,.12); }
 .ask:focus-within { box-shadow:0 0 0 1.5px var(--accent); }
 .ask[data-voice="listening"] { box-shadow:0 0 0 1.5px rgba(245,158,11,.85), 0 0 28px rgba(245,158,11,.22), 0 12px 40px rgba(0,0,0,.4); }
 .ask[data-voice="thinking"] { box-shadow:0 0 0 1.5px rgba(56,189,248,.7), 0 0 26px rgba(0,112,243,.22), 0 12px 40px rgba(0,0,0,.4); }
