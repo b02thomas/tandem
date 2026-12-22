@@ -797,7 +797,7 @@ def _list_workspace_tools(home: Path, tools: tuple[Any, ...]) -> dict[str, Any]:
         reach_kind = getattr(fn, "tandem_reach", "local") or "local"
         if name.startswith(("mail_", "mail.", "inbox.", "contacts_", "account_")):
             category = "Mail & Inbox"
-        elif name.startswith(("agent.", "spawn_agent")):
+        elif name.startswith("agent."):
             category = "Agents & Multi-Agent"
         elif name.startswith(("doc.",)):
             category = "Documents & Files"

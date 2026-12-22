@@ -846,7 +846,8 @@ J.dlg('agent', {
   async ok(v, data) {
     const name = (v.name || '').trim();
     if (!name) { J.toast({ kind: 'warn', title: 'Enter a name' }); return false; }
-    if (!installed(v.harness)) { J.toast({ kind: 'warn', title: 'Install the harness first', body: harnessRow(v.harness)?.inst || '' }); return false; }
+    // Still checking: the brain decides (its harness_missing brings the install command).
+    if (spawn.rows && !installed(v.harness)) { J.toast({ kind: 'warn', title: 'Install the harness first', body: harnessRow(v.harness)?.inst || '' }); return false; }
     if (harnessRow(v.harness)?.signedIn === false) {
       J.toast({ kind: 'warn', title: 'Sign in under Settings → Models first' }); return false;
     }
