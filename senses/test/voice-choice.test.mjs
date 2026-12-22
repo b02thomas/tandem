@@ -12,11 +12,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dataPaths } from '../datadir.mjs';
 import { createSecrets } from '../secrets.mjs';
+import { fakeKeyring } from './fakekeyring.mjs';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'tandem-voice-choice-')));
 const dataDir = path.join(home, 'data');
 process.env.TANDEM_DATA_DIR = dataDir;
+fakeKeyring(home, path.join(home, 'bin'));
+process.env.PATH = `${path.join(home, 'bin')}${path.delimiter}${process.env.PATH}`;
 const paths = dataPaths({ TANDEM_DATA_DIR: dataDir });
 const voiceLog = path.join(home, 'voices.jsonl');
 const spokenBy = () => (fs.existsSync(voiceLog) ? fs.readFileSync(voiceLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
