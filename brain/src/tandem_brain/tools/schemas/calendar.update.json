@@ -1,18 +1,38 @@
 {
   "name": "calendar.update",
   "title": "Update calendar event",
-  "description": "Update an existing calendar event by ID (title, day, start time HH:MM, duration_min, category).",
+  "description": "Change an existing calendar event. Give only the fields that change.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "event_id": { "type": "string" },
-      "title": { "type": "string" },
-      "day": { "type": "integer" },
-      "start": { "type": "string" },
-      "duration_min": { "type": "number" },
-      "category": { "type": "string" }
+      "event_id": {
+        "type": "string",
+        "description": "id from calendar.read"
+      },
+      "title": {
+        "type": "string",
+        "description": "New title"
+      },
+      "day": {
+        "type": "integer",
+        "description": "0 = Monday, 1 = Tuesday, 2 = Wednesday, 3 = Thursday, 4 = Friday, 5 = Saturday, 6 = Sunday. Always the current week; another week is not possible yet."
+      },
+      "start": {
+        "type": "string",
+        "description": "New start as HH:MM, 24-hour"
+      },
+      "duration_min": {
+        "type": "number",
+        "description": "New length in minutes"
+      },
+      "category": {
+        "type": "string",
+        "description": "work, fitness, verein, studium, finance, personal or focus"
+      }
     },
-    "required": ["event_id"],
+    "required": [
+      "event_id"
+    ],
     "additionalProperties": false
   }
 }

@@ -9,6 +9,7 @@ import re
 import subprocess
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,10 @@ from tandem_brain.harness.context import CURRENT_RUN
 from tandem_brain.harness.fs_tools import run_tool_names
 from tandem_brain import workspace
 from tandem_brain.server.run_tokens import RunTokens
+
+
+def _now() -> datetime:
+    return datetime.now().astimezone()
 
 
 class Run:
@@ -305,6 +310,8 @@ class Harness:
         body = agent.get("instructions")
         if isinstance(body, str) and body.strip():
             sections.append(f"## Agent instructions\n\n{body.strip()}")
+        # Last, so everything before it stays the same between runs and can be cached.
+        sections.append(f"## Now\n\n{_now():%A, %Y-%m-%d, %H:%M (%Z, UTC%:z)}")
         return "\n\n".join(sections)
 
     def _adapter(self, agent: dict[str, Any], harness: dict[str, Any], run_id: str, folder: Path, second_brain: dict[str, str] | None, *, checkpoint_thread_id: str | None = None) -> Any:

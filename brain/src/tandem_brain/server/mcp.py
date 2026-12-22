@@ -17,6 +17,7 @@ from mcp.shared.exceptions import MCPError
 from tandem_brain import __version__
 from tandem_brain.harness.context import CURRENT_RUN
 from tandem_brain.server.run_tokens import CURRENT_TOKEN, RunTokens
+from tandem_brain.tools.arguments import required_fields, without_nulls
 
 INVALID_PARAMS = -32602
 ApprovalGate = Callable[[str, str, str, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -81,8 +82,10 @@ def create_mcp(
     approval_gate: ApprovalGate | None = None,
 ) -> MCPServer:
     server = MCPServer(name="tandem", version=__version__)
+    required = {}
     for fn in tools:
         server.add_tool(fn)
+        required[fn.__name__] = required_fields(fn)
 
     async def scope_to_run(ctx, call_next):
         if ctx.request_id is None:  # notifications carry no tool
@@ -96,6 +99,8 @@ def create_mcp(
             name = params.get("name")
             if name not in allowed:
                 raise MCPError(INVALID_PARAMS, f"The tool {name} is not allowed in this run")
+            if params.get("arguments"):
+                params["arguments"] = without_nulls(params["arguments"], required.get(name, frozenset()))
             if approval_gate is not None and name in run_tokens.approvals_for(token):
                 meta = run_tokens.meta_for(token)
                 verdict = await approval_gate(

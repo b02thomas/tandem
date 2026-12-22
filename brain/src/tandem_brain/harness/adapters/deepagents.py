@@ -12,11 +12,12 @@ from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend
 from deepagents.backends.protocol import DeleteResult, EditResult, FileUploadResponse, WriteResult
 from deepagents.middleware.filesystem import FilesystemPermission
-from langchain.agents.middleware import HumanInTheLoopMiddleware
+from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
 from langchain_core.tools import BaseTool, tool
 from langgraph.types import Command
 
 from tandem_brain.folders import ReadOnly
+from tandem_brain.harness.adapters.tool_guard import tool_middleware
 
 
 class _GuardedBackend(FilesystemBackend):
@@ -80,14 +81,15 @@ class DeepAgentsAdapter:
         self._reverse_aliases = {external: internal for internal, external in aliases.items()}
         self.backend, permissions = _backend(self.run_dir, scope)
         self.permissions = tuple(permissions)
-        middleware = []
-        if approved_tools:
-            middleware.append(HumanInTheLoopMiddleware(interrupt_on={aliases.get(name, name): True for name in approved_tools}, interrupt_mode="per_call"))
+        approved = [aliases.get(name, name) for name in approved_tools]
         self.graph = create_deep_agent(
             model=model,
             tools=self.tools,
             system_prompt=_prompt(agent, scope),
-            middleware=middleware,
+            middleware=tool_middleware(approved),
+            # Deep Agents adds this helper by itself, with every tool but none of the middleware above. Naming it here
+            # is the only way its calls need the same approvals.
+            subagents=[{**GENERAL_PURPOSE_SUBAGENT, "middleware": tool_middleware(approved)}],
             backend=self.backend,
             permissions=permissions,
             checkpointer=checkpointer,
@@ -171,7 +173,8 @@ def _prompt(agent: dict[str, Any], scope: Any = None) -> str:
 
 def _backend(run_dir: Path, scope: Any) -> tuple[CompositeBackend, list[FilesystemPermission]]:
     routes = {}
-    read_paths: list[str] = ["/inputs/**", "/work/**", "/files/**"]
+    # "/work/**" covers what is in the folder, not the folder itself, so listing it needs its own entry.
+    read_paths: list[str] = ["/inputs", "/inputs/**", "/work", "/work/**", "/files", "/files/**"]
     write_paths: list[str] = ["/work/**", "/files/**"]
     if scope is not None:
         rule = getattr(scope, "read_only", None) or ReadOnly({"root": str(scope.second_brain)} if getattr(scope, "second_brain", None) else None)
@@ -179,7 +182,7 @@ def _backend(run_dir: Path, scope: Any) -> tuple[CompositeBackend, list[Filesyst
         for index, root in enumerate(_scope_folders(scope)):
             prefix = f"/scope/{index}/"
             routes[prefix] = _GuardedBackend(root_dir=str(root), virtual_mode=True, rule=rule)
-            read_paths.append(prefix + "**")
+            read_paths += [prefix.rstrip("/"), prefix, prefix + "**"]
             locked = rule.locks(root)
             if root in write_roots and not locked:
                 write_paths.append(prefix + "**")

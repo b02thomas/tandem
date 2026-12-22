@@ -1,13 +1,18 @@
 {
   "name": "tasks.complete",
   "title": "Complete task / to-do",
-  "description": "Mark a workspace to-do task as completed by its task_id.",
+  "description": "Mark a to-do as done.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "task_id": { "type": "string" }
+      "task_id": {
+        "type": "string",
+        "description": "id from tasks.list"
+      }
     },
-    "required": ["task_id"],
+    "required": [
+      "task_id"
+    ],
     "additionalProperties": false
   }
 }

@@ -1,30 +1,37 @@
 {
   "name": "add_invoice",
   "title": "Add invoice or receipt",
-  "description": "Add invoice or receipt. Prototype dialog: invoice. add_invoice(vendor, amount, date, due?, category, tax_deductible, file)",
+  "description": "Save an invoice or receipt in Finance. It only records it; nothing is paid.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "vendor": {
-        "type": "string"
+        "type": "string",
+        "description": "Who sent it"
       },
       "amount": {
-        "type": "number"
+        "type": "number",
+        "description": "Total in euros"
       },
       "date": {
-        "type": "string"
+        "type": "string",
+        "description": "Invoice date as YYYY-MM-DD"
       },
       "due": {
-        "type": "string"
+        "type": "string",
+        "description": "Due date as YYYY-MM-DD"
       },
       "category": {
-        "type": "string"
+        "type": "string",
+        "description": "Short category, for example Software or Telefon"
       },
       "tax_deductible": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "true if it counts for taxes"
       },
       "file": {
-        "type": "string"
+        "type": "string",
+        "description": "Path or source of the document"
       }
     },
     "required": [
