@@ -758,9 +758,9 @@ J.suggText = (s) => {
   if (J.lang() === 'de' && s?.id && SUGG_DE[s.id]) return { ...s, ...SUGG_DE[s.id] };
   return s;
 };
-J.fmtMailTime = (raw, { full = false } = {}) => {
+// A mail's time as a Date, or null: providers give ISO, RFC 822 or epoch seconds.
+J.mailDate = (raw) => {
   const str = String(raw ?? '').trim();
-  if (!str) return '';
   let d = null;
   if (/^\d{10,13}$/.test(str)) {
     const n = Number(str);
@@ -768,7 +768,12 @@ J.fmtMailTime = (raw, { full = false } = {}) => {
   } else if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(str) || /^[A-Za-z]{3},\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{4}\s+\d{2}:\d{2}/.test(str)) {
     d = new Date(str);
   }
-  if (!d || Number.isNaN(d.getTime())) return str;
+  return !d || Number.isNaN(d.getTime()) ? null : d;
+};
+J.newestFirst = (a, b) => (J.mailDate(b.time)?.getTime() || 0) - (J.mailDate(a.time)?.getTime() || 0);
+J.fmtMailTime = (raw, { full = false } = {}) => {
+  const d = J.mailDate(raw);
+  if (!d) return String(raw ?? '').trim();
   const de = J.lang() === 'de';
   const loc = de ? 'de-DE' : 'en-GB';
   const now = new Date();

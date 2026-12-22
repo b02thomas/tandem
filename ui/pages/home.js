@@ -25,7 +25,7 @@ J.page('home', {
   render() {
     const weekday = (new Date().getDay() + 6) % 7;
     const evs = (J.cal?.events || []).filter((e) => e.day === weekday && (e.rep || e.wk === currentWeek)).sort((a, b) => a.start - b.start);
-    const pri = J.inbox.threads.filter((t) => J.S.sources.includes(t.src) && J.bucket(t.score) !== 'noise' && t.unread).sort((a, b) => b.score - a.score).slice(0, 3);
+    const pri = J.inbox.threads.filter((t) => J.S.sources.includes(t.src) && J.bucket(t.score) !== 'noise' && t.unread).sort((a, b) => b.score - a.score || J.newestFirst(a, b)).slice(0, 3);
     const activeRuns = (J.lanes || []).filter((r) => ['running', 'waiting'].includes(r.status));
     const openCards = (J.cards || []).filter((c) => c.status === 'open');
     checkHealth();

@@ -60,6 +60,8 @@ function buildMailSrcdoc(body, theme) {
 }
 
 /* =================== INBOX =================== */
+// What a tab shows, in order. Range selection uses the row numbers, so it needs the very same list.
+const inTab = (all) => all.filter((t) => IB.tab === 'all' || J.bucket(t.score) === IB.tab).sort(J.newestFirst);
 const visible = () => J.inbox.threads.filter((t) => J.S.sources.includes(t.src) && (J.inboxSrc === 'all' || t.src === J.inboxSrc));
 J.page('inbox', {
   title: 'Inbox', icon: 'inbox', flush: true,
@@ -69,7 +71,7 @@ J.page('inbox', {
   actions: () => `<button class="btn sm ${IB.selectMode ? 'sel-active' : ''}" data-act="ib-select-mode">${ic('check', 13)}${IB.selectMode ? 'Fertig' : 'Auswählen'}</button><button class="btn sm" data-act="ib-sync">${ic('refresh', 13)}Sync Mail</button><button class="btn sm" data-act="ib-older" title="Lädt einen weiteren Batch älterer E-Mails (schonend ohne Rate-Limit)">${ic('clock', 13)}Ältere laden</button><button class="btn sm" data-dlg="rules">${ic('filter', 13)}Triage rules</button>`,
   askPh: 'Ask about the inbox… e.g. “summarize unread” or “why is this priority?”',
   render() {
-    const all = visible(); const list = all.filter((t) => IB.tab === 'all' || J.bucket(t.score) === IB.tab).sort((a, b) => b.score - a.score);
+    const all = visible(); const list = inTab(all);
     for (const id of [...IB.selected]) if (!J.inbox.threads.some((x) => x.id === id)) IB.selected.delete(id);
     if (!list.find((t) => t.id === IB.sel) && list[0]) IB.sel = list[0].id;
     const t = list.find((x) => x.id === IB.sel);
@@ -351,7 +353,7 @@ J.act['ib-src'] = (el) => { J.inboxSrc = el.dataset.v; J.refresh(); };
 J.act['ib-sel'] = async (el, ev) => {
   const id = el.dataset.t;
   if (IB.selectMode) {
-    const list = visible().filter((t) => IB.tab === 'all' || J.bucket(t.score) === IB.tab).sort((a, b) => b.score - a.score);
+    const list = inTab(visible());
     const idx = Number(el.dataset.idx);
     if (ev?.shiftKey && Number.isInteger(idx) && IB.lastIdx !== null) {
       for (let i = Math.min(IB.lastIdx, idx); i <= Math.max(IB.lastIdx, idx); i++) {
