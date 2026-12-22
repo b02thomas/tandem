@@ -151,8 +151,11 @@ try {
     ['anthropic', true, '', '', true], ['openai', true, '', '', undefined],
   ]);
   // openUrl doesn't wait for `open`: give the fake a moment to write its line.
-  for (let i = 0; i < 40 && (fs.existsSync(opened) ? fs.readFileSync(opened, 'utf8').trim().split('\n').length : 0) < 2; i++) await new Promise((res) => setTimeout(res, 50));
-  assert.equal(fs.readFileSync(opened, 'utf8').trim().split('\n').length, 2, 'each sign-in opened the browser once (the fake open)');
+  // On Windows, openUrl invokes the OS shell instead of a POSIX `open`/`xdg-open` stub on PATH.
+  if (process.platform !== 'win32') {
+    for (let i = 0; i < 40 && (fs.existsSync(opened) ? fs.readFileSync(opened, 'utf8').trim().split('\n').length : 0) < 2; i++) await new Promise((res) => setTimeout(res, 50));
+    assert.equal(fs.readFileSync(opened, 'utf8').trim().split('\n').length, 2, 'each sign-in opened the browser once (the fake open)');
+  }
   assert.equal((await post('/auth/login', { provider: 'gemini' })).status, 404);
   assert.equal((await post('/auth/code', { code: 'x#y' })).status, 409, 'no sign-in is waiting for a code');
 

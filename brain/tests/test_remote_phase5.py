@@ -161,7 +161,10 @@ def test_companion_gateway_cookie_auth_and_revocation(tmp_path):
     assert str(UNAUTHORIZED_WS) in str(ws_exc.value) or getattr(ws_exc.value, "code", None) == UNAUTHORIZED_WS
 
 
-def test_enable_and_disable_manage_companion_and_caffeinate(tmp_path):
+def test_enable_and_disable_manage_companion_and_caffeinate(tmp_path, monkeypatch):
+    import tandem_brain.remote_host as remote_host
+
+    monkeypatch.setattr(remote_host, "find_tailscale", lambda: "/usr/bin/tailscale")
     spawned = []
 
     class FakeProc:
