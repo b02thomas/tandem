@@ -1207,7 +1207,8 @@ class NewsletterService:
             return f"Already published {custom['name']} to Updates"
         edition = await build_edition(self.store, now=moment)
         current = next((item for item in get_config(self.store)["customEditions"] if item["id"] == custom_id), None)
-        if current != custom:
+        row = self.store.read({"entity": "automation", "id": automation_id})
+        if current != custom or not row or not row[0]["on"]:
             return "Scheduled edition changed during collection"
         self._store_edition({**edition, "id": ident, "title": custom["name"]})
         return f"Published {custom['name']} to Updates"

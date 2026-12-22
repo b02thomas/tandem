@@ -698,7 +698,14 @@ J.act['nl-src-retry'] = async (el) => {
   J.refresh();
   try {
     const res = await request('newsletter.check_source', { id: src.id, url: src.url });
-    if (res?.config) U.cfg = res.config;
+    if (res?.source) {
+      const { lastChecked, storyCount, status, error } = res.source;
+      const sources = (U.cfg?.sources || []).map(current =>
+        current.id === src.id && current.url === src.url
+          ? { ...current, lastChecked, storyCount, status, error }
+          : current);
+      U.cfg = { ...U.cfg, sources };
+    }
     J.toast({
       kind: res?.ok ? 'ok' : 'warn',
       title: res?.ok ? t('Quelle antwortet wieder', 'Source answers again') : t('Quelle nicht erreichbar', 'Source unreachable'),

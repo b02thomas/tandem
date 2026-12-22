@@ -355,9 +355,11 @@ class Automations:
             # plan the new one. A second, still valid entry for the new time is harmless: the busy check skips it.
             self.arm(row)
             return
-        if row["id"].startswith(CUSTOM_AUTOMATION_PREFIX) and payload.get("date") != self.now().date().isoformat():
-            self.arm(row)
-            return
+        if row["id"].startswith(CUSTOM_AUTOMATION_PREFIX):
+            self._generation[row["id"]] = self.generation(row["id"]) + 1
+            if payload.get("date") != self.now().date().isoformat():
+                self.arm(row)
+                return
         if self.busy(row["id"]):
             self._log_run(row, "skipped", "The last run was still going, so this one was skipped")
         else:

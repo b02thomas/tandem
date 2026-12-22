@@ -395,6 +395,15 @@ async def test_custom_newsletter_is_armed_and_publishes_once(tmp_path):
         editions = service.commands()["newsletter.get"]({})["editions"]
         assert [(ed["title"], ed["pages"][0]["id"]) for ed in editions] == [("Mittagsbericht", "science")]
         assert len(updates.list({"area": "newsletter"})) == 1
+        assert len(scheduled) == 1
+        assert auto.toggle({"id": payload["id"], "on": False})["on"] is False
+        assert not service.commands()["newsletter.get"]({})["config"]["customEditions"][0]["enabled"]
+        assert auto.toggle({"id": payload["id"], "on": True})["on"] is True
+        due, next_payload = scheduled[-1]
+        now = due.replace(day=due.day + 1)
+        await auto.on_schedule(next_payload)
+        await auto.drain()
+        assert len(updates.list({"area": "newsletter"})) == 1
         configure({"customEditions": []})
         assert not store.read({"entity": "automation", "id": payload["id"]})
     finally:
