@@ -20,7 +20,14 @@ export const MCP_SERVER = 'jarvis';
 // The models offered when this Codex can't say which ones the account has (codex-rs/models-manager/models.json,
 // visibility "list"), newest first. gpt-5.5 is left out: it's listed but not every account can use it.
 export const CODEX_MODELS = [
-  { id: 'gpt-6-astra', name: 'GPT-6-Astra' }, { id: 'gpt-5.6-sol', name: 'GPT-5.6-Sol' }, { id: 'gpt-5.6-terra', name: 'GPT-5.6-Terra' },
+  { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' },
+  { id: 'gpt-6.2-astra', name: 'GPT-6.2-Astra' },
+  { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' },
+  { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' },
+  { id: 'gpt-6.1-sol', name: 'GPT-6.1-Sol' },
+  { id: 'gpt-6-astra', name: 'GPT-6-Astra' },
+  { id: 'gpt-6-sol', name: 'GPT-6-Sol' },
+  { id: 'gpt-6-luna', name: 'GPT-6-Luna' },
   { id: 'gpt-5.6-luna', name: 'GPT-5.6-Luna' },
 ];
 /** The models to offer: the account's own catalog from the probe, else CODEX_MODELS. */

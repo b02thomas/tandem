@@ -25,10 +25,38 @@ function reply(a, t) {
 // The models each harness can run in the fake (the brain filters senses' /v1/models the same way, §18).
 const HARNESS_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex CLI', 'gemini-cli': 'Gemini CLI', deepagents: 'Deep Agents' };
 const HARNESS_MODELS = {
-  'claude-code': [['claude:claude-sonnet-4-6', 'Claude Sonnet 4.6'], ['claude:claude-opus-4-7', 'Claude Opus 4.7']],
-  codex: [['openai:gpt-5', 'GPT-5']],
-  'gemini-cli': [['gemini:gemini-3-pro', 'Gemini 3 Pro'], ['gemini:gemini-3-flash', 'Gemini 3 Flash']],
-  deepagents: [['gemini:gemini-3-flash', 'Gemini 3 Flash'], ['openai:gpt-5', 'GPT-5'], ['ollama:qwen3:8b', 'Qwen3 8B · local']],
+  'claude-code': [
+    ['claude:claude-opus-5-6', 'Claude Opus 5.6'],
+    ['claude:claude-sonnet-5-6', 'Claude Sonnet 5.6'],
+    ['claude:claude-fable-5-2', 'Claude Fable 5.2'],
+    ['claude:claude-opus-5-5', 'Claude Opus 5.5'],
+    ['claude:claude-sonnet-5-5', 'Claude Sonnet 5.5'],
+    ['claude:claude-haiku-5-5', 'Claude Haiku 5.5'],
+    ['claude:claude-sonnet-4-6', 'Claude Sonnet 4.6'],
+    ['claude:claude-opus-4-7', 'Claude Opus 4.7'],
+  ],
+  codex: [
+    ['openai:gpt-6.3-astra', 'GPT-6.3-Astra'],
+    ['openai:gpt-6.2-astra', 'GPT-6.2-Astra'],
+    ['openai:gpt-6.2-sol', 'GPT-6.2-Sol'],
+    ['openai:gpt-6.1-terra', 'GPT-6.1 Terra'],
+    ['openai:gpt-6-luna', 'GPT-6-Luna'],
+    ['openai:gpt-5', 'GPT-5'],
+  ],
+  'gemini-cli': [
+    ['gemini:gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
+    ['gemini:gemini-3.8-flash', 'Gemini 3.8 Flash'],
+    ['gemini:gemini-3-pro', 'Gemini 3 Pro'],
+    ['gemini:gemini-3-flash', 'Gemini 3 Flash'],
+  ],
+  deepagents: [
+    ['openai:gpt-6.3-astra', 'GPT-6.3-Astra'],
+    ['openai:gpt-6-luna', 'GPT-6-Luna'],
+    ['gemini:gemini-3.8-flash', 'Gemini 3.8 Flash'],
+    ['gemini:gemini-3-flash', 'Gemini 3 Flash'],
+    ['openai:gpt-5', 'GPT-5'],
+    ['ollama:qwen3:8b', 'Qwen3 8B · local'],
+  ],
 };
 
 // `?fresh=1` in the page URL starts the fake as a new install (no user data, only the main agent), for the first-run
@@ -371,6 +399,46 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     },
     // M19 (§18): the models a harness can run, archive/restore with the agent's automations, the pinned context file.
     'harness.models': ({ harness }) => (HARNESS_MODELS[harness] || fail('unknown_harness', 'There is no such harness folder under Harnesses/')).map(([id, name]) => ({ id, name, provider: id.split(':')[0] })),
+    'agents.set_model': ({ id, model }) => {
+      const a = agentRow(id);
+      const next = typeof model === 'string' && model.trim() && model.trim() !== 'default' ? model.trim() : null;
+      if (!next) {
+        if (!a.harness || a.harness === 'deepagents') fail('bad_args', 'Deep Agents requires a specific provider:model');
+        a.model = '';
+        changed('agent', id);
+        return { id, model: null };
+      }
+      const list = HARNESS_MODELS[a.harness] || [];
+      const match = list.find(([mid]) => mid === next || mid.split(':')[1]?.toLowerCase() === next.toLowerCase());
+      if (list.length && !match) fail('model_unavailable', `${next} is not available for ${a.harness}`);
+      a.model = match ? match[0] : next;
+      changed('agent', id);
+      return { id, model: a.model };
+    },
+    'skills.list': ({ project, agent } = {}) => {
+      const ag = agent ? db.agent.find((x) => x.id === agent) : null;
+      const pid = project || ag?.project || null;
+      const skills = [];
+      if (pid) {
+        const proj = db.project.find((p) => p.id === pid);
+        const tree = proj?.files || [];
+        const sdir = tree.find((n) => n.k === 'dir' && n.d.replace(/\/$/, '').toLowerCase() === 'skills');
+        for (const sub of sdir?.c || []) {
+          if (sub.k !== 'dir') continue;
+          const file = (sub.c || []).find((f) => f.d === 'SKILL.md');
+          if (!file) continue;
+          const name = sub.d.replace(/\/$/, '');
+          const desc = (file.t || '').split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#')) || `Folder skill ${name}`;
+          skills.push({ name, description: desc, scope: 'folder', path: `${proj.name}/skills/${name}/SKILL.md`, triggers: [] });
+        }
+      }
+      skills.push(
+        { name: 'morning-brief', description: 'Generate your daily briefing summary', scope: 'workspace', path: 'Skills/morning-brief/SKILL.md', triggers: ['briefing'] },
+        { name: 'inbox-reply', description: 'Draft replies matching your inbox tone', scope: 'workspace', path: 'Skills/inbox-reply/SKILL.md', triggers: ['reply'] },
+        { name: 'newsletter-cleanup', description: 'Bulk-archive newsletters after approval', scope: 'workspace', path: 'Skills/newsletter-cleanup/SKILL.md', triggers: ['newsletter'] },
+      );
+      return { skills };
+    },
     'agents.archive': ({ id }) => {
       const a = agentRow(id);
       if (a.id === 'main') fail('bad_args', 'The main agent cannot be archived');

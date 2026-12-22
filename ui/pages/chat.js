@@ -406,7 +406,9 @@ function msgHtml(m) {
     : renderMarkdownHtml(m.text);
   let card = '';
   if (m.card) {
-    if (m.card.kind === 'live_session') {
+    if (m.card.kind === 'briefing') {
+      card = briefingCardHtml(m.card);
+    } else if (m.card.kind === 'live_session') {
       card = liveSessionCardHtml(m.card);
     } else if (m.card.kind === 'context_handoff') {
       card = contextCardHtml(m.card);
@@ -458,17 +460,52 @@ function handoff(text, source) {
 }
 const SLASH_COMMANDS = [
   { cmd: '/new', desc: 'Verlauf archivieren und neuen Chat mit Kontext starten' },
-  { cmd: '/briefing', desc: 'Morning Briefing Karte im Chat anzeigen' },
-  { cmd: '/cleanup', desc: 'E-Mail Aufräumkarte (Gmail & Outlook) öffnen' },
-  { cmd: '/browser ', desc: 'B3 Browser-Sheet im Chat öffnen (z.B. /browser https://...)' },
-  { cmd: '/clear', desc: 'Chat-Verlauf dieses Agenten leeren' },
-  { cmd: '/dream', desc: 'Memory-Dreaming & Konsolidierung jetzt ausführen' },
+  { cmd: '/model ', desc: 'Modell dieses Agents wechseln (z.B. /model gpt-6.3-astra)' },
+  { cmd: '/skill ', desc: 'Skills anzeigen oder direkt als /<name> starten (z.B. /grill-me)' },
+  { cmd: '/briefing', desc: 'Morning Briefing im Chat anzeigen' },
+  { cmd: '/cleanup', desc: 'E-Mail-Aufräumkarte (Gmail & Outlook) öffnen' },
+  { cmd: '/browser ', desc: 'Webseite im integrierten Browser öffnen (z.B. /browser https://…)' },
+  { cmd: '/clear', desc: 'Chat-Verlauf dieses Agents leeren' },
+  { cmd: '/dream', desc: 'Memory jetzt konsolidieren' },
   { cmd: '/status', desc: 'Aktives Modell, Voice-Modus, Apps & Ziele anzeigen' },
-  { cmd: '/screen ', desc: 'Freefall Screen-Agent direkt starten (z.B. /screen Öffne Safari)' },
+  { cmd: '/screen ', desc: 'Screen-Agent starten (z.B. /screen Öffne Safari)' },
   { cmd: '/automations', desc: 'Automations & Zeitpläne öffnen' },
-  { cmd: '/help', desc: 'Alle verfügbaren /commands anzeigen' },
+  { cmd: '/help', desc: 'Alle verfügbaren Befehle anzeigen' },
 ];
 J.slashCommands = SLASH_COMMANDS;
+const SLASH_MODEL_CACHE = {};
+const SLASH_SKILL_CACHE = {};
+J.loadSlashModels = async (agentId) => {
+  const ag = J.agents.find((x) => x.id === agentId) || J.agents[0];
+  const harness = ag?.harness || 'deepagents';
+  if (SLASH_MODEL_CACHE[harness]) return SLASH_MODEL_CACHE[harness];
+  try {
+    const rows = ag?.harness
+      ? await request('harness.models', { harness })
+      : (await request('models.list')).map((id) => ({ id, name: id }));
+    SLASH_MODEL_CACHE[harness] = Array.isArray(rows) ? rows : [];
+  } catch {
+    try {
+      const list = await request('models.list');
+      SLASH_MODEL_CACHE[harness] = (Array.isArray(list) ? list : []).map((id) => ({ id, name: id }));
+    } catch {
+      SLASH_MODEL_CACHE[harness] = [];
+    }
+  }
+  return SLASH_MODEL_CACHE[harness];
+};
+J.loadSlashSkills = async (agentId) => {
+  const ag = J.agents.find((x) => x.id === agentId) || J.agents[0];
+  const key = `${agentId || 'main'}:${ag?.project || ''}:${ag?.folder || ''}`;
+  if (SLASH_SKILL_CACHE[key]) return SLASH_SKILL_CACHE[key];
+  try {
+    const res = await request('skills.list', { agent: agentId, project: ag?.project || undefined, folder: ag?.folder || undefined });
+    SLASH_SKILL_CACHE[key] = Array.isArray(res?.skills) ? res.skills : [];
+  } catch {
+    SLASH_SKILL_CACHE[key] = [];
+  }
+  return SLASH_SKILL_CACHE[key];
+};
 function greetingText() {
   const h = new Date().getHours();
   const sal = h < 11 ? 'Guten Morgen' : h < 18 ? 'Hallo' : 'Guten Abend';
@@ -477,7 +514,11 @@ function greetingText() {
 }
 function localNote(agentId, text) {
   const now = new Date().toTimeString().slice(0, 5);
-  return apply({ entity: 'message', op: 'insert', data: { id: 'msg_' + J.uid(), agent: agentId, who: agentId, t: now, text } });
+  const tid = THREAD_STATE.active[agentId];
+  return apply({
+    entity: 'message', op: 'insert',
+    data: { id: 'msg_' + J.uid(), agent: agentId, who: agentId, t: now, text, ...(tid ? { thread_id: tid } : {}) },
+  });
 }
 async function runSlashCommand(id, raw) {
   const trimmed = raw.trim();
@@ -490,11 +531,14 @@ async function runSlashCommand(id, raw) {
     const autos = read('automation').filter((a) => a.on).length;
     const now = new Date().toTimeString().slice(0, 5);
     const summary = `${greetingText()} — ${events} Termine im Kalender, ${threads} ungelesene Nachrichten und ${cards} vorbereitete Karten warten auf dich.`;
+    const tid = THREAD_STATE.active[id];
     await apply({
       entity: 'message', op: 'insert',
       data: {
         id: 'msg_' + J.uid(), agent: id, who: id, t: now, text: '',
-        briefing: {
+        ...(tid ? { thread_id: tid } : {}),
+        card: {
+          kind: 'briefing',
           eyebrow: `Morning Briefing · ${now}`,
           title: `${events} Termine · ${threads} ungelesen · ${cards} Prepared`,
           summary,
@@ -563,9 +607,44 @@ async function runSlashCommand(id, raw) {
     await refresh('message'); J.renderStage(true);
     return true;
   }
+  if (cmd === '/model') {
+    const ag = J.agents.find((x) => x.id === id) || J.agents[0];
+    const models = await J.loadSlashModels(id);
+    if (!arg) {
+      const cur = ag?.model || 'Harness default';
+      const lines = models.map((m) => `• ${m.id}${m.name && m.name !== m.id ? ` (${m.name})` : ''}`);
+      await localNote(id, `Aktuelles Modell für ${ag?.name || id}: ${cur}\n\nVerfügbare Modelle:\n${lines.length ? lines.join('\n') : '• (keine gefunden)'}\n\nWechseln mit: /model <id> (oder /model default)`);
+      await refresh('message'); J.renderStage(true);
+      return true;
+    }
+    const target = arg.trim();
+    const res = await request('agents.set_model', { id, model: target === 'default' ? '' : target });
+    const nextLabel = res?.model || 'Harness default';
+    await refresh('agent');
+    await localNote(id, `Modell gewechselt: ${ag?.name || id} nutzt jetzt ${nextLabel}.`);
+    await refresh('message'); J.render();
+    J.toast({ kind: 'ok', title: 'Modell gewechselt', body: nextLabel });
+    return true;
+  }
+  if (cmd === '/skill') {
+    const skills = await J.loadSlashSkills(id);
+    if (!arg) {
+      const lines = skills.map((s) => `• /skill ${s.name} [${s.scope === 'folder' ? 'Ordner' : 'Workspace'}] — ${s.description}`);
+      await localNote(id, lines.length ? `Verfügbare Skills:\n${lines.join('\n')}` : 'Keine Skills in diesem Ordner oder Workspace gefunden.');
+      await refresh('message'); J.renderStage(true);
+      return true;
+    }
+    const [skillName, ...taskParts] = arg.split(/\s+/);
+    const hit = skills.find((s) => s.name.toLowerCase() === skillName.toLowerCase());
+    if (!hit) {
+      J.toast({ kind: 'warn', title: 'Skill nicht gefunden', body: `${skillName} — tippe /skill für die Liste.` });
+      return true;
+    }
+    return false; // handled in chatSend to expand into prompt
+  }
   if (cmd === '/screen') {
     if (!arg) { J.toast({ kind: 'warn', title: 'Screen-Aufgabe fehlt', body: 'Beispiel: /screen Suche in Safari nach...' }); return true; }
-    return false; // pass through to chat.send with Freefall instruction
+    return false; // pass through to chat.send with Screen-Agent instruction
   }
   return false;
 }
@@ -598,10 +677,40 @@ J.chatSend = async (text) => {
   const id = J.S.agent;
   if (!id) return;
   if (text.trim().startsWith('/')) {
-    const handled = await runSlashCommand(id, text);
+    let handled = false;
+    try {
+      handled = await runSlashCommand(id, text);
+    } catch (error) {
+      J.typing = null;
+      J.toast({ kind: 'warn', title: 'Befehl fehlgeschlagen', body: error?.message || String(error) });
+      J.renderStage(true);
+      return;
+    }
     if (handled) return;
     if (text.trim().startsWith('/screen ')) {
-      text = `Use the Freefall screen agent tools (screen.find / screen.act / screen.task, starting in background or dry_run mode as appropriate) to complete this on my Mac: ${text.trim().slice(8)}`;
+      text = `Use the screen agent tools (screen.find / screen.act / screen.task, starting in background or dry_run mode as appropriate) to complete this on my Mac: ${text.trim().slice(8)}`;
+    } else if (text.trim().startsWith('/skill ')) {
+      const rest = text.trim().slice(7).trim();
+      const [skillName, ...taskParts] = rest.split(/\s+/);
+      const task = taskParts.join(' ').trim();
+      const skills = await J.loadSlashSkills(id);
+      const hit = skills.find((s) => s.name.toLowerCase() === skillName.toLowerCase());
+      if (hit) {
+        text = `Use the skill "${hit.name}" (read ${hit.path} first and follow its steps)${task ? `: ${task}` : '.'}`;
+      }
+    } else {
+      const trimmed = text.trim();
+      const [cmd, ...taskParts] = trimmed.split(/\s+/);
+      const directName = cmd.slice(1);
+      const builtin = new Set(SLASH_COMMANDS.map((c) => c.cmd.trim().toLowerCase()));
+      if (directName && !builtin.has(cmd.toLowerCase())) {
+        const skills = await J.loadSlashSkills(id);
+        const hit = skills.find((s) => s.name.toLowerCase() === directName.toLowerCase());
+        if (hit) {
+          const task = taskParts.join(' ').trim();
+          text = `Use the skill "${hit.name}" (read ${hit.path} first and follow its steps)${task ? `: ${task}` : '.'}`;
+        }
+      }
     }
   }
   if (/^(?:bitte\s+)?(?:meine\s+)?(?:e-?mails?|mails?|posteingang|inbox)\s+(?:aufräumen|bereinigen|ausmisten)\b/i.test(text.trim())) {

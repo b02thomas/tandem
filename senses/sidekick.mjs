@@ -3478,9 +3478,37 @@ logLine('start', { version: VERSION, platform: process.platform, ...(LINUX ? { s
 // Anthropic signed in with the subscription runs only inside Claude Code ('claude', harness-only); with a key it's
 // also served by the gateway ('anthropic'). Every other provider is reached as itself.
 const reachedAs = (p) => (p !== 'anthropic' ? [p] : [oauthOn.get(p) && 'claude', keyOn.get(p) && 'anthropic'].filter(Boolean));
+const CLAUDE_EXTRA_MODELS = [
+  { id: 'claude-opus-5-6', name: 'Claude Opus 5.6' },
+  { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6' },
+  { id: 'claude-fable-5-2', name: 'Claude Fable 5.2' },
+];
 const modelsNow = async () => {
   await refreshAuth({ cached: true });
-  return modelList({ providers: MENU_PROVIDERS, runnable, routes: reachedAs });
+  const list = modelList({ providers: MENU_PROVIDERS, runnable, routes: reachedAs });
+  const seen = new Set(list.map((m) => m.id));
+  if (codexState.ok) {
+    for (const m of codexModels(codexState)) {
+      const id = `openai:${m.id}`;
+      if (!seen.has(id)) {
+        seen.add(id);
+        list.push({ id, name: m.name ?? m.id, provider: 'openai', vision: true, tools: true, contextWindow: null });
+      }
+    }
+  }
+  for (const route of reachedAs('anthropic')) {
+    for (const m of CLAUDE_EXTRA_MODELS) {
+      const id = `${route}:${m.id}`;
+      if (!seen.has(id)) {
+        seen.add(id);
+        list.push({
+          id, name: m.name, provider: route, vision: true, tools: true, contextWindow: null,
+          ...(route === 'claude' ? { harnessOnly: 'claude-code' } : {}),
+        });
+      }
+    }
+  }
+  return list;
 };
 if (LAUNCH_TOKEN && process.env.TANDEM_SENSES_PORT) {
   startServer({

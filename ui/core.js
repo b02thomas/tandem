@@ -544,15 +544,62 @@ function submitAsk(e) {
 }
 /* @mention & /command autocomplete */
 function closeMention() { $('#mention').classList.remove('show'); }
+let _acSeq = 0;
 J.inp['ask'] = (el) => {
   if (J.S.page !== 'chat') return closeMention();
-  const s = /^\/([\w-]*)$/i.exec(el.value.trimStart());
+  const raw = el.value.trimStart();
+  const modelMatch = /^\/model\s+([\w.:-]*)$/i.exec(raw);
+  if (modelMatch && typeof J.loadSlashModels === 'function') {
+    const seq = ++_acSeq;
+    const q = modelMatch[1].toLowerCase();
+    J.loadSlashModels(J.S.agent).then((rows) => {
+      if (seq !== _acSeq || J.S.page !== 'chat') return;
+      const items = [{ id: 'default', name: 'Harness default' }, ...(rows || [])]
+        .filter((m) => !q || m.id.toLowerCase().includes(q) || (m.name || '').toLowerCase().includes(q));
+      if (!items.length) return closeMention();
+      $('#mention').innerHTML = `<span class="lbl" style="padding:4px 8px">Switch model</span>` + items.slice(0, 12).map((m) => `<button type="button" data-act="slash-arg" data-val="/model ${esc(m.id)}" data-run="1"><b class="mono" style="font-size:12px">${esc(m.id)}</b><span class="tiny muted">${esc(m.name && m.name !== m.id ? m.name : '')}</span></button>`).join('');
+      $('#mention').classList.add('show');
+    });
+    return;
+  }
+  const skillMatch = /^\/skill\s+([\w.:-]*)$/i.exec(raw);
+  if (skillMatch && typeof J.loadSlashSkills === 'function') {
+    const seq = ++_acSeq;
+    const q = skillMatch[1].toLowerCase();
+    J.loadSlashSkills(J.S.agent).then((rows) => {
+      if (seq !== _acSeq || J.S.page !== 'chat') return;
+      const items = (rows || []).filter((s) => !q || s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q));
+      if (!items.length) return closeMention();
+      $('#mention').innerHTML = `<span class="lbl" style="padding:4px 8px">Skills (Ordner & Workspace)</span>` + items.slice(0, 12).map((s) => `<button type="button" data-act="slash-arg" data-val="/skill ${esc(s.name)} "><b class="mono" style="font-size:12px">${esc(s.name)}</b><span class="pill" style="font-size:10px;padding:1px 5px">${s.scope === 'folder' ? 'Ordner' : 'Workspace'}</span><span class="tiny muted">${esc(s.description)}</span></button>`).join('');
+      $('#mention').classList.add('show');
+    });
+    return;
+  }
+  const s = /^\/([\w-]*)$/i.exec(raw);
   if (s && Array.isArray(J.slashCommands)) {
-    const q = '/' + s[1].toLowerCase();
-    const cmds = J.slashCommands.filter((c) => c.cmd.toLowerCase().startsWith(q));
-    if (!cmds.length) return closeMention();
-    $('#mention').innerHTML = `<span class="lbl" style="padding:4px 8px">Slash commands</span>` + cmds.map((c) => `<button type="button" data-act="slash" data-cmd="${esc(c.cmd)}"><b class="mono" style="font-size:12px">${esc(c.cmd.trim())}</b><span class="tiny muted">${esc(c.desc)}</span></button>`).join('');
-    $('#mention').classList.add('show');
+    const seq = ++_acSeq;
+    const q = s[1].toLowerCase();
+    const cmdQ = '/' + q;
+    const cmds = J.slashCommands.filter((c) => c.cmd.toLowerCase().startsWith(cmdQ));
+    const renderSlashPop = (skills = []) => {
+      const matchedSkills = skills.filter((sk) => !q || sk.name.toLowerCase().includes(q) || (sk.description || '').toLowerCase().includes(q)).slice(0, 12);
+      if (!cmds.length && !matchedSkills.length) return closeMention();
+      const cmdHtml = cmds.length
+        ? `<span class="lbl" style="padding:4px 8px">Slash commands</span>` + cmds.map((c) => `<button type="button" data-act="slash" data-cmd="${esc(c.cmd)}"><b class="mono" style="font-size:12px">${esc(c.cmd.trim())}</b><span class="tiny muted">${esc(c.desc)}</span></button>`).join('')
+        : '';
+      const skillHtml = matchedSkills.length
+        ? `<span class="lbl" style="padding:4px 8px">Skills (Ordner & Workspace)</span>` + matchedSkills.map((sk) => `<button type="button" data-act="slash-arg" data-val="/${esc(sk.name)} "><b class="mono" style="font-size:12px">/${esc(sk.name)}</b><span class="pill" style="font-size:10px;padding:1px 5px">${sk.scope === 'folder' ? 'Ordner' : 'Workspace'}</span><span class="tiny muted">${esc(sk.description)}</span></button>`).join('')
+        : '';
+      $('#mention').innerHTML = cmdHtml + skillHtml;
+      $('#mention').classList.add('show');
+    };
+    renderSlashPop([]);
+    if (typeof J.loadSlashSkills === 'function') {
+      J.loadSlashSkills(J.S.agent).then((rows) => {
+        if (seq !== _acSeq || J.S.page !== 'chat') return;
+        renderSlashPop(Array.isArray(rows) ? rows : []);
+      });
+    }
     return;
   }
   const m = /@([\wäöü-]*)$/i.exec(el.value);
@@ -563,7 +610,8 @@ J.inp['ask'] = (el) => {
   $('#mention').classList.add('show');
 };
 J.act['mention'] = (el) => { const inp = $('#ask-in'); inp.value = inp.value.replace(/@([\wäöü-]*)$/i, '@' + el.dataset.name + ' '); closeMention(); inp.focus(); };
-J.act['slash'] = (el) => { const inp = $('#ask-in'); const cmd = el.dataset.cmd || ''; inp.value = cmd; closeMention(); inp.focus(); if (!cmd.endsWith(' ')) { inp.value = ''; J.chatSend(cmd); } };
+J.act['slash'] = (el) => { const inp = $('#ask-in'); const cmd = el.dataset.cmd || ''; inp.value = cmd; closeMention(); inp.focus(); if (!cmd.endsWith(' ')) { inp.value = ''; J.chatSend(cmd); } else J.inp.ask(inp); };
+J.act['slash-arg'] = (el) => { const inp = $('#ask-in'); const val = el.dataset.val || ''; closeMention(); if (el.dataset.run === '1') { inp.value = ''; J.chatSend(val); } else { inp.value = val; inp.focus(); } };
 J.refreshMentions = () => { const inp = $('#ask-in'); if (inp) J.inp.ask(inp); };
 
 /* ---------- dialogs (every manual dialog = a future agent tool) ---------- */
@@ -745,21 +793,12 @@ J.banner = (n) => {
 };
 J.notify = async (n) => { await apply({ entity: 'notification', op: 'insert', data: { time: new Date().toTimeString().slice(0, 5), read: false, ...n } }); J.banner(n); };
 function renderNotif() {
-  $('#npanel').innerHTML = `<div class="row" style="padding:12px 14px;box-shadow:0 1px 0 var(--line)"><b style="font-size:13px" class="sp">Notifications</b><button class="btn xs" data-act="notif-read">Mark all read</button><button class="btn xs" data-act="notif-demo">${J.ic('play', 10)}Demo</button></div>
+  $('#npanel').innerHTML = `<div class="row" style="padding:12px 14px;box-shadow:0 1px 0 var(--line)"><b style="font-size:13px" class="sp">Notifications</b><button class="btn xs" data-act="notif-read">Mark all read</button></div>
     <div class="nlist">${J.notifs.map((n) => { const [ic, c] = NK[n.kind] || NK.ok; return `<button class="nitem ${n.read ? '' : 'unread'}" style="width:100%" data-go="${n.go || J.S.page}" ${n.thread ? `data-thread="${n.thread}"` : ''} data-nid="${n.id}"><span class="nk ${c}">${J.ic(ic, 14)}</span><span class="sp" style="min-width:0"><span class="row"><b style="font-size:12.5px" class="sp">${esc(n.title)}</b><span class="tiny muted">${n.time}</span></span><span class="small sub" style="display:block;margin-top:2px">${esc(n.body)}</span></span></button>`; }).join('') || '<div class="empty">All clear.</div>'}</div>
     <div class="tiny muted" style="padding:9px 14px;box-shadow:0 -1px 0 var(--line)">Configure which types show a banner in Settings → Notifications.</div>`;
 }
 J.act['notif'] = () => { const p = $('#npanel'); p.classList.toggle('open'); if (p.classList.contains('open')) { renderNotif(); document.querySelectorAll('#toasts .toast').forEach((t) => t._kill && t._kill()); } };
 J.act['notif-read'] = async () => { for (const n of J.notifs.filter((x) => !x.read)) await apply({ entity: 'notification', op: 'update', id: n.id, data: { read: true } }); renderNotif(); renderTop(); };
-J.act['notif-demo'] = () => {
-  const demo = [
-    { kind: 'priority', title: 'Priority · Studium', body: 'Prof. Schmid: Klausurtermin IoT verschoben. Calendar update proposed.', go: 'inbox', thread: 't8' },
-    { kind: 'guardrail', title: 'Recovery guardrail', body: 'Sleep 6.2h. Suggest swapping Thursday Lower Strength for Zone 2.', go: 'health' },
-    { kind: 'suggestion', title: 'New automation suggestion', body: 'Auto-file Hetzner invoices (5 of 5 filed the same way).', go: 'automations' },
-    { kind: 'renewal', title: 'Renewal in 6 days', body: 'Domain jarvis.dev renews Dec 15 · 14,00 €', go: 'finance' },
-  ];
-  demo.forEach((n, i) => setTimeout(() => J.notify(n), i * 650));
-};
 document.addEventListener('click', (e) => { const nid = e.target.closest('[data-nid]')?.dataset.nid; if (nid) { const n = J.notifs.find((x) => x.id === nid); $('#npanel').classList.remove('open'); if (n && !n.read) apply({ entity: 'notification', op: 'update', id: nid, data: { read: true } }).then(renderTop); else renderTop(); } }, true);
 
 /* fly a label from an element to a target (Approve & File, Approve & Send …) */

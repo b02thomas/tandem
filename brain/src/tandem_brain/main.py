@@ -679,6 +679,7 @@ def main() -> None:
     modules.harness.on_state = lambda agent: hub.publish("changed", {"entity": "agent", "id": agent, "by": "agent"})
     commands.update(workspace_commands(config.home, store))
     commands["workspace.tools"] = lambda _args: _list_workspace_tools(config.home, modules.tools)
+    commands["skills.list"] = lambda args: _list_available_skills(config.home, store, args or {})
     commands["workspace.health"] = lambda _args: _workspace_health(config.home, store, senses)
     commands["workspace.audit"] = lambda args: _workspace_audit(config.home, store, limit=int((args or {}).get("limit") or 60))
     commands["workspace.backup"] = lambda _args: _workspace_backup(config.home)
@@ -797,6 +798,92 @@ def _screen_control(action: str) -> dict[str, Any]:
         _SCREEN_ENGINE.gate.reset()
         return {"ok": True, "aborted": False, "paused": False}
     return {"ok": True, "aborted": _SCREEN_ENGINE.gate.aborted, "paused": _SCREEN_ENGINE.gate.paused}
+
+
+def _list_available_skills(home: Path, store: Store, args: dict[str, Any]) -> dict[str, Any]:
+    """List folder/project skills and workspace skills (`SKILL.md`) for chat `/skill` autocomplete."""
+    from tandem_brain.icm import list_skills, parse_skill
+
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _desc(body: str, fallback: str) -> str:
+        for line in (body or "").splitlines():
+            clean = line.strip()
+            if clean and not clean.startswith("#"):
+                return clean[:140]
+        return fallback
+
+    def _add_dir(base: Path, scope: str, label_prefix: str) -> None:
+        if not base.is_dir():
+            return
+        resolved_base = base.resolve()
+        for p in sorted(base.glob("*/SKILL.md"), key=lambda item: item.parent.name.casefold()):
+            try:
+                if not p.resolve().is_relative_to(resolved_base):
+                    continue
+            except OSError:
+                continue
+            parsed = parse_skill(p)
+            key = parsed["name"].casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            rel = f"{label_prefix}/{p.parent.name}/SKILL.md" if label_prefix else str(p)
+            items.append({
+                "name": parsed["name"],
+                "description": _desc(parsed.get("body", ""), f"{scope.capitalize()} skill"),
+                "triggers": parsed.get("triggers") or [],
+                "scope": scope,
+                "path": rel,
+            })
+
+    agent_id = args.get("agent")
+    project_id = args.get("project")
+    folder_arg = args.get("folder")
+    if isinstance(agent_id, str) and agent_id.strip():
+        entry = next((a for a in load_workspace(home).agents if a["id"] == agent_id.strip()), None)
+        if entry:
+            if not project_id and entry.get("project"):
+                project_id = entry["project"]
+            if not folder_arg and isinstance(entry.get("folder"), str) and entry["folder"].strip():
+                folder_arg = entry["folder"].strip()
+
+    if isinstance(folder_arg, str) and folder_arg.strip():
+        folder_path = Path(folder_arg.strip()).expanduser()
+        if folder_path.is_dir():
+            _add_dir(folder_path / "skills", "folder", f"{folder_path.name}/skills")
+            _add_dir(folder_path / ".agents" / "skills", "folder", f"{folder_path.name}/.agents/skills")
+
+    if isinstance(project_id, str) and project_id.strip():
+        row = next((r for r in store.read({"entity": "project"}) if r.get("id") == project_id.strip()), None)
+        saved = store.settings_get().get("secondBrain")
+        if isinstance(saved, str):
+            saved = {"root": saved}
+        if not isinstance(saved, dict) or not saved.get("root"):
+            saved = load_workspace(home).second_brain
+        if row and isinstance(saved, dict) and saved.get("root") and isinstance(row.get("name"), str):
+            brain_root = Path(saved["root"]).expanduser().resolve()
+            proj_root = Path(saved.get("projects") or saved["root"]).expanduser().resolve()
+            pdir = (proj_root / row["name"]).resolve()
+            if pdir.is_dir() and pdir.is_relative_to(brain_root):
+                _add_dir(pdir / "skills", "folder", f"{row['name']}/skills")
+
+    for sk in list_skills(home):
+        key = sk["name"].casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        p = Path(sk["path"])
+        items.append({
+            "name": sk["name"],
+            "description": _desc(sk.get("body", ""), "Workspace skill"),
+            "triggers": sk.get("triggers") or [],
+            "scope": "workspace",
+            "path": f"Skills/{p.parent.name}/SKILL.md",
+        })
+
+    return {"skills": items}
 
 
 def _list_workspace_tools(home: Path, tools: tuple[Any, ...]) -> dict[str, Any]:

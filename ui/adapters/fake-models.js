@@ -44,7 +44,11 @@ const MODELS = {
     local: 'ollama:qwen3:8b',
   },
   // The models each sign-in or key makes usable (senses' GET /v1/models answers this in the app).
-  serves: { claude: ['claude:opus-4.7', 'claude:sonnet-4.6'], chatgpt: ['codex', 'chatgpt:gpt-5'], gemini: ['gemini:pro', 'gemini:flash'] },
+  serves: {
+    claude: ['claude:opus-5.6', 'claude:sonnet-5.6', 'claude:fable-5.2', 'claude:opus-5.5', 'claude:sonnet-5.5', 'claude:haiku-5.5', 'claude:opus-4.7', 'claude:sonnet-4.6'],
+    chatgpt: ['codex', 'openai:gpt-6.3-astra', 'openai:gpt-6.2-astra', 'openai:gpt-6.2-sol', 'openai:gpt-6-luna', 'chatgpt:gpt-5'],
+    gemini: ['gemini:gemini-4-hydrogen', 'gemini:gemini-3.8-flash', 'gemini:pro', 'gemini:flash'],
+  },
 };
 
 export function modelsHandlers({ emit, fail }) {

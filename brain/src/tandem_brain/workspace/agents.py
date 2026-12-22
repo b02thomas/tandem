@@ -209,9 +209,35 @@ def agent_commands(
         set_frontmatter(Path(entry["path"]), "context", [relative])
         return {"id": entry["id"], "context": [relative]}
 
+    async def set_model(args: dict[str, Any]) -> dict[str, Any]:
+        entry = agent(args.get("id"))
+        raw = args.get("model")
+        model = raw.strip() if isinstance(raw, str) else None
+        if model in ("", "default"):
+            model = None
+        if model is None:
+            if entry.get("harness") in (None, "deepagents"):
+                raise CommandError("bad_args", "Deep Agents requires a specific provider:model")
+            set_frontmatter(Path(entry["path"]), "model", None)
+            return {"id": entry["id"], "model": None}
+        if senses is not None:
+            harness_id = entry.get("harness") or "deepagents"
+            h_entry = next((h for h in load(root).harnesses if h["id"] == harness_id and not h.get("error")), None)
+            allowed = models_for(h_entry, await served_models()) if h_entry is not None else []
+            if allowed:
+                match = next(
+                    (m["id"] for m in allowed if m["id"] == model or m["id"].split(":", 1)[-1].casefold() == model.casefold()),
+                    None,
+                )
+                if match is None:
+                    raise CommandError("model_unavailable", f"{model} is not available for {harness_id}")
+                model = match
+        set_frontmatter(Path(entry["path"]), "model", model)
+        return {"id": entry["id"], "model": model}
+
     return {
         "agents.create": create, "agents.list": listing, "agents.archive": archive, "agents.restore": restore,
-        "agents.set_context": set_context,
+        "agents.set_context": set_context, "agents.set_model": set_model,
     }
 
 
