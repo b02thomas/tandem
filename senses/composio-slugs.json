@@ -146,5 +146,33 @@
   "STRAVA_GET_ACTIVITY": {
     "version": "20260422_01",
     "mode": "read"
+  },
+  "LINKEDIN_CREATE_LINKED_IN_POST": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "LINKEDIN_CREATE_ARTICLE_OR_URL_SHARE": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "TWITTER_CREATION_OF_A_POST": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "VERCEL_GET_PROJECTS": {
+    "version": "20261211_00",
+    "mode": "read"
+  },
+  "VERCEL_ADD_ENVIRONMENT_VARIABLE": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "VERCEL_ADD_PROJECT_DOMAIN": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "VERCEL_CANCEL_DEPLOYMENT": {
+    "version": "20261211_00",
+    "mode": "write"
   }
 }

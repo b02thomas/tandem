@@ -18,14 +18,26 @@ for f in ui/*; do
 done
 # Release builds ship no fake brain (T4.5): main.js then sends every command to the brain.
 [ "${1:-}" = dev ] || rm -f dist/workspace/adapters/fake*.js
-senses/bundle.sh
+if [ "${SKIP_SENSES:-0}" != "1" ]; then
+  if [ "${1:-}" = dev ] && [ -f senses/dist/sidekick.mjs ] && [ -z "$(find senses -maxdepth 2 -name '*.mjs' -newer senses/dist/sidekick.mjs -print -quit 2>/dev/null)" ]; then
+    echo "build.sh: senses/dist/sidekick.mjs is up to date (skipping bundle)"
+  else
+    senses/bundle.sh
+  fi
+fi
 # Ship a Node.js runtime with the app, for the target being built (--target <triple>, else this machine).
 TARGET=""; prev=""; for a in "$@"; do [ "$prev" = "--target" ] && TARGET="$a"; prev="$a"; done
-senses/fetch-node.sh ${TARGET:+"$TARGET"}
+TRIPLE="${TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+if [ "${SKIP_NODE:-0}" != "1" ]; then
+  if [ "${1:-}" = dev ] && ls desktop/binaries/tandem-node-"$TRIPLE"* >/dev/null 2>&1; then
+    echo "build.sh: tandem-node already present for $TRIPLE (skipping fetch)"
+  else
+    senses/fetch-node.sh ${TARGET:+"$TARGET"}
+  fi
+fi
 # Windows helpers: voice (Parakeet speech on the PC) and hands (windows, capture, UI Automation, OCR); macOS
 # builds its Swift twins in build.rs. Linux has the voice helper only (the same Rust one as Windows).
 # Always optimised: a debug voice build is far too slow at reading speech.
-TRIPLE="${TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
 case "$TRIPLE" in
   *-windows-*)
     mkdir -p desktop/binaries

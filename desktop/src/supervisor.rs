@@ -269,8 +269,19 @@ fn brain_command(app: &AppHandle) -> Option<Command> {
         cmd.current_dir(root).args(["-IB", "-m", "tandem_brain.main"]);
         return Some(cmd);
     }
-    let uv = app_env("UV").map(PathBuf::from).or_else(|| find_on_path(if cfg!(windows) { "uv.exe" } else { "uv" }))?;
     let project = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../brain"));
+    let venv_python = if cfg!(windows) {
+        project.join(".venv").join("Scripts").join("python.exe")
+    } else {
+        project.join(".venv").join("bin").join("python")
+    };
+    if app_env("UV").is_none() && venv_python.is_file() {
+        let mut cmd = Command::new(venv_python);
+        cmd.args(["-m", "tandem_brain.main"]);
+        cmd.current_dir(project);
+        return Some(cmd);
+    }
+    let uv = app_env("UV").map(PathBuf::from).or_else(|| find_on_path(if cfg!(windows) { "uv.exe" } else { "uv" }))?;
     let mut cmd = Command::new(uv);
     cmd.arg("run").arg("--quiet").arg("--frozen").arg("--project").arg(&project).args(["python", "-m", "tandem_brain.main"]);
     cmd.current_dir(project);
