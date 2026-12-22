@@ -424,6 +424,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         tool_functions=functions,
         publish_event=hub.publish,
         on_owner=lambda: _screen_control("reset"),
+        approval_gate=cli_approvals.request,
     )
     return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat, voice, automations, fitness, updates, cli_approvals)
 
