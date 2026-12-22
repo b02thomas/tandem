@@ -28,3 +28,14 @@ const failed = composioRoutes({ get: async () => 'fixture-only' }, async () =>
   Response.json({ successful: false, error: 'private upstream detail' }));
 await assert.rejects(failed['POST /composio/execute'](null, { body: request }),
   e => e.code === 'mail_fetch_failed' && !e.message.includes('private upstream detail'));
+
+// A Gmail search must reach Gmail: without its query the answer is simply the newest inbox mail.
+let searched;
+const search = composioRoutes({ get: async () => 'fixture-only' }, async (_url, opts) => {
+  searched = JSON.parse(opts.body).arguments;
+  return Response.json({ successful: true, data: { messages: [] } });
+});
+await search['POST /composio/execute'](null, { body: { ...request, arguments: { query: 'before:1798000000', max_results: 5 } } });
+assert.equal(searched.query, 'before:1798000000');
+await search['POST /composio/execute'](null, { body: { ...request, arguments: { query: { $ne: 1 } } } });
+assert.equal('query' in searched, false);
