@@ -141,6 +141,13 @@ fn to_overlays(app: &AppHandle, msg: &Value) {
     }
 }
 
+fn to_workspace(app: &AppHandle, msg: &Value) {
+    if let Some(w) = app.get_webview_window(supervisor::WORKSPACE_LABEL) {
+        let js = format!("window.__tandemUpdateStatus&&window.__tandemUpdateStatus({msg})");
+        let _ = w.eval(&js);
+    }
+}
+
 fn to_panel(app: &AppHandle, msg: &Value) {
     if let Some(w) = app.get_webview_window(PANEL_LABEL) {
         let _ = w.eval(format!("window.__panel&&__panel({msg})"));
@@ -629,6 +636,16 @@ fn workspace_hide(window: tauri::WebviewWindow) -> Result<(), String> {
         return Err("workspace_hide is only for the workspace window".into());
     }
     workspace::hide(window.app_handle());
+    Ok(())
+}
+
+/// Triggers an update check (or download+install when `install` is true) from the workspace window.
+#[tauri::command]
+fn app_update(window: tauri::WebviewWindow, install: bool) -> Result<(), String> {
+    if window.label() != supervisor::WORKSPACE_LABEL {
+        return Err("app_update is only for the workspace window".into());
+    }
+    update(window.app_handle(), install);
     Ok(())
 }
 
@@ -1783,11 +1800,13 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
 const UPDATES_ENABLED: bool = false;
 
 /// Checks the signed update feed (latest.json on the newest GitHub release). With `install`, downloads,
-/// verifies the signature, swaps the app in place and restarts. Progress goes to the sidecar as update_status.
+/// verifies the signature, swaps the app in place and restarts. Progress goes to the sidecar and workspace UI as update_status.
 fn update(app: &AppHandle, install: bool) {
     use tauri_plugin_updater::UpdaterExt;
     if !UPDATES_ENABLED {
-        to_sidecar(app, &json!({ "type": "update_status", "state": "off" }));
+        let msg = json!({ "type": "update_status", "state": "off" });
+        to_sidecar(app, &msg);
+        to_workspace(app, &msg);
         return;
     }
     let app = app.clone();
@@ -1804,6 +1823,7 @@ fn update(app: &AppHandle, install: bool) {
                 m.extend(e.clone());
             }
             to_sidecar(&app, &m);
+            to_workspace(&app, &m);
         };
         let found = match app.updater() {
             Ok(u) => u.check().await,
@@ -1818,10 +1838,36 @@ fn update(app: &AppHandle, install: bool) {
                 status("page", json!({ "version": u.version }));
             }
             Ok(Some(u)) => {
-                status("downloading", json!({ "version": u.version }));
-                match u.download_and_install(|_, _| {}, || {}).await {
+                let version = u.version.clone();
+                let app_dl = app.clone();
+                let ver_dl = version.clone();
+                let mut downloaded: u64 = 0;
+                let mut last_pct: u8 = 0;
+                status("downloading", json!({ "version": version, "percent": 0 }));
+                match u.download_and_install(
+                    move |chunk_len, content_len| {
+                        downloaded = downloaded.saturating_add(chunk_len as u64);
+                        if let Some(total) = content_len.filter(|t| *t > 0) {
+                            let pct = ((downloaded.saturating_mul(100)) / total).min(100) as u8;
+                            if pct > last_pct || pct == 100 {
+                                last_pct = pct;
+                                let m = json!({
+                                    "type": "update_status",
+                                    "state": "downloading",
+                                    "version": ver_dl,
+                                    "percent": pct,
+                                    "downloaded": downloaded,
+                                    "total": total,
+                                });
+                                to_sidecar(&app_dl, &m);
+                                to_workspace(&app_dl, &m);
+                            }
+                        }
+                    },
+                    || {},
+                ).await {
                     Ok(()) => {
-                        status("installed", json!({ "version": u.version }));
+                        status("installed", json!({ "version": version }));
                         tokio_sleep(Duration::from_millis(1500)).await;
                         app.restart();
                     }
@@ -2014,7 +2060,7 @@ fn main() {
         .manage(HighlightChord(Mutex::new(vec!["control".into(), "command".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_onboarding_open, set_workspace_hotkey, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide, browser::browser_navigate, browser::browser_show, browser::browser_bounds, browser::browser_hide_all, browser::browser_close, browser::browser_action, browser::browser_dom])
+        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_onboarding_open, set_workspace_hotkey, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide, app_update, browser::browser_navigate, browser::browser_show, browser::browser_bounds, browser::browser_hide_all, browser::browser_close, browser::browser_action, browser::browser_dom])
         .on_menu_event(|app, e| match e.id.as_ref() {
             "quit" => app.exit(0),
             "restart" => spawn_sidecar(app),
@@ -2051,6 +2097,10 @@ fn main() {
             }
             tray.build(app)?;
 
+            // Start backend processes and open the workspace window before building secondary monitor overlays.
+            spawn_sidecar(app.handle());
+            supervisor::spawn_brain(app.handle());
+            workspace::show(app.handle());
             init_hotkeys(app.handle());
             if let Err(e) = set_hotkey(0, "Control+Alt+KeyS") {
                 eprintln!("could not register the show/hide shortcut: {e}");
@@ -2070,9 +2120,6 @@ fn main() {
             snapshot::watch_screenshots(app.handle().clone());
             #[cfg(target_os = "macos")]
             fullscreen::watch(app.handle().clone());
-            spawn_sidecar(app.handle());
-            supervisor::spawn_brain(app.handle());
-            workspace::show(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())

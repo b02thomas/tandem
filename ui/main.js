@@ -17,12 +17,16 @@ import './pages/ready.js';
 import './pages/updates.js';
 import './pages/models.js';
 import './motion/index.js';
+import { initAppUpdates } from './app-update.js';
 
-// The entities the pages read; each is one Store table (CONTRACTS §5).
-const ENTITIES = ['agent', 'run', 'notification', 'thread', 'triage_rule', 'message',
-  'event', 'workout', 'fitness_goals', 'fitness_profile', 'meal_item', 'workout_template', 'food', 'health', 'supplement', 'guardrail',
-  'invoice', 'subscription', 'finance_month', 'project', 'project_file', 'recent_file', 'automation', 'automation_suggestion', 'automation_run', 'connection', 'card',
-  'health_daily', 'wearable_source'];
+// Critical entities needed for the initial Home view; the rest load right after first render.
+const INITIAL_ENTITIES = ['agent', 'run', 'notification', 'thread', 'event', 'project', 'recent_file', 'card'];
+const DEFERRED_ENTITIES = [
+  'triage_rule', 'message',
+  'workout', 'fitness_goals', 'fitness_profile', 'meal_item', 'workout_template', 'food', 'health', 'supplement', 'guardrail',
+  'invoice', 'subscription', 'finance_month', 'project_file', 'automation', 'automation_suggestion', 'automation_run', 'connection',
+  'health_daily', 'wearable_source',
+];
 
 // Shown instead of the UI while it cannot start: no brain yet, or the brain lacks what the pages need.
 const status = (text) => {
@@ -68,7 +72,7 @@ if (globalThis.__TAURI__) {
 }
 let loaded = false;
 try {
-  await load(ENTITIES);
+  await load(INITIAL_ENTITIES);
   loaded = true;
 } catch (e) {
   console.error('the UI could not load its data', e);
@@ -122,6 +126,14 @@ if (loaded) {
   if (headEl) new MutationObserver(() => { ensureMenuBtn(); syncMobileTabs(); }).observe(headEl, { childList: true });
   ensureMenuBtn();
   syncMobileTabs();
+  initAppUpdates(J);
 
   window.dispatchEvent(new Event('tandem-ready'));
+
+  // Load non-initial entities in the background after the workspace is already interactive.
+  const loadDeferred = () => load(DEFERRED_ENTITIES).then(() => J.refresh?.()).catch((e) => {
+    console.warn('background entity load failed', e);
+  });
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(loadDeferred, { timeout: 250 });
+  else setTimeout(loadDeferred, 0);
 }
