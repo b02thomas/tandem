@@ -178,8 +178,9 @@ function settingsBody() {
     const prof = J.profile || {};
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
     const sbLabel = prof.secondBrainRoot ? `${esc(prof.secondBrainRoot)} · Second Brain on disk` : 'Not configured yet · complete onboarding or choose a folder';
+    const lang = J.lang();
     return `<div class="row" style="gap:16px;margin-bottom:16px"><span class="av on" style="width:64px;height:64px;font-size:22px;border-radius:18px">${esc(prof.initials || 'TA')}</span><div><b style="font-size:16px">${esc(prof.name || 'Tandem')}</b><div class="small muted">Mac · ${esc(tz)}</div></div></div>
-    ${setRow('Second Brain folder', sbLabel, '<button class="btn sm" data-go="projects">Open Projects</button>')}${setRow('Language', 'UI language; agents answer in the language you write', '<div class="seg sm"><button class="on">Deutsch</button><button>English</button></div>')}${setRow('Main model', 'Sign-ins, API keys and local models are under Models & sign-ins', '<button class="btn sm" data-act="set-tab" data-v="models">Open</button>')}`;
+    ${setRow('Second Brain folder', sbLabel, '<button class="btn sm" data-go="projects">Open Projects</button>')}${setRow('Language', 'UI language; agents answer in the language you write', `<div class="seg sm"><button class="${lang === 'de' ? 'on' : ''}" data-act="set-lang" data-v="de">Deutsch</button><button class="${lang === 'en' ? 'on' : ''}" data-act="set-lang" data-v="en">English</button></div>`)}${setRow('Main model', 'Sign-ins, API keys and local models are under Models & sign-ins', '<button class="btn sm" data-act="set-tab" data-v="models">Open</button>')}`;
   }
   if (ST.tab === 'appearance') return `<div class="lbl" style="margin-bottom:10px">Layout · only V1 and V2</div><div class="grid g2" style="margin-bottom:20px">${[['dark', 'V1 · Geist Dark', '#000', '#0A0A0A', '#111'], ['light', 'V2 · Geist Light', '#FAFAFA', '#FFFFFF', '#F4F4F5']].map(([k, l, a, b, c]) => `<button class="theme-card ${S.theme === k ? 'on' : ''}" data-act="set-theme" data-v="${k}"><div class="tp" style="background:${a}"><i style="width:14%;background:${b};box-shadow:0 0 0 1px rgba(128,128,128,.2)"></i><i style="width:26%;background:${b};box-shadow:0 0 0 1px rgba(128,128,128,.2)"></i><i style="flex:1;background:${c};box-shadow:0 0 0 1px rgba(128,128,128,.2)"></i><i style="width:20%;background:${b};box-shadow:0 0 0 1px rgba(128,128,128,.2)"></i></div><div class="tl">${l}${S.theme === k ? ic('check', 14, 2.4) : ''}</div></button>`).join('')}</div>
     <div class="lbl" style="margin-bottom:10px">Accent color</div><div class="sw" style="margin-bottom:20px">${[['blue', '#0070F3', 'Blue'], ['amber', '#F59E0B', 'Tandem Amber'], ['emerald', '#10B981', 'Emerald'], ['crimson', '#E11D48', 'Crimson'], ['violet', '#8B5CF6', 'Violet'], ['mono', '#A1A1AA', 'Mono']].map(([k, c, l]) => `<button class="${S.accent === k ? 'on' : ''}" data-act="set-accent" data-v="${k}"><i style="background:${c}"></i>${l}</button>`).join('')}</div>
@@ -212,7 +213,11 @@ function settingsBody() {
   }
   if (ST.tab === 'notifications') {
     const np = S.notifPrefs;
-    return `<div class="lbl" style="margin-bottom:6px">Banners</div>${[['priority', 'Priority messages', 'Only threads that score Priority'], ['renewal', 'Renewals & due dates', '7 days before a subscription renews'], ['guardrail', 'Recovery guardrails', 'When a guardrail proposes a change'], ['subagent', 'Parallel Subagent finished', 'Background work done'], ['suggestion', 'Automation suggestions', 'New pattern found overnight'], ['quiet', 'Quiet hours 22:00–07:00', 'Everything waits in the notification center']].map(([k, t, s]) => setRow(t, s, tog(np[k] !== false, 'set-notif', `data-k="${k}"`))).join('')}
+    const ttl = Number(ST.updRetention || 3);
+    const ttlCtrl = `<div class="seg">${[2, 3, 7].map((d) => `<button class="${ttl === d ? 'on' : ''}" data-act="set-upd-ttl" data-d="${d}">${d} Tage</button>`).join('')}</div>`;
+    return `<div class="lbl" style="margin-bottom:6px">Updates · Aufbewahrung &amp; Hygiene</div>
+      ${setRow('Updates automatisch entfernen nach', 'Ältere Newsletter, Berichte & Hinweise verschwinden automatisch, damit Updates übersichtlich bleibt', ttlCtrl)}
+      <div class="lbl" style="margin:20px 0 6px">Banners</div>${[['priority', 'Priority messages', 'Only threads that score Priority'], ['renewal', 'Renewals & due dates', '7 days before a subscription renews'], ['guardrail', 'Recovery guardrails', 'When a guardrail proposes a change'], ['subagent', 'Parallel Subagent finished', 'Background work done'], ['suggestion', 'Automation suggestions', 'New pattern found overnight'], ['quiet', 'Quiet hours 22:00–07:00', 'Everything waits in the notification center']].map(([k, t, s]) => setRow(t, s, tog(np[k] !== false, 'set-notif', `data-k="${k}"`))).join('')}
       <div class="lbl" style="margin:20px 0 6px">Motion map · press play to preview</div>
       ${[['Toast banner', 'Slides in from the right, auto-hides after 5 s', 'demo-toast'], ['Approve & File', 'A label flies from the row to its destination in the sidebar', 'demo-fly'], ['Approve & Send', 'Draft lifts, turns into a “Sent” line', 'demo-send'], ['Event shift', 'Event slides to its new slot after approval', 'demo-shift'], ['Orb pulse', 'The orb pulses when Tandem wants attention', 'demo-pulse'], ['Parallel Subagent lane', 'Progress bar fills, turns green, toast on finish', 'run-sub'], ['Window close / open', 'Window scales down, orb detaches and follows the cursor', 'close-win']].map(([n, d, a]) => `<div class="anim-row"><button class="btn xs" data-act="${a}">${ic('play', 10)}Play</button><b style="width:170px">${n}</b><span class="sub sp">${d}</span></div>`).join('')}`;
   }
@@ -359,6 +364,7 @@ J.inp['set-hk'] = async (el) => {
 };
 const setP = async (k, v) => { await J.set({ [k]: v }); J.drawOrb(); J.render(); };
 J.act['set-theme'] = (el) => setP('theme', el.dataset.v);
+J.act['set-lang'] = (el) => { const v = el.dataset.v === 'de' ? 'de' : 'en'; J.set({ 'ui.lang': v }).then(() => J.refresh()); };
 J.act['set-accent'] = (el) => setP('accent', el.dataset.v);
 J.act['set-density'] = (el) => setP('density', el.dataset.v);
 J.act['set-orb'] = (el) => setP('orbTheme', el.dataset.v);
@@ -366,6 +372,12 @@ J.act['set-av'] = (el) => setP('jarvisAv', el.dataset.v);
 J.act['set-follow'] = () => setP('orbFollow', !J.S.orbFollow);
 J.act['set-orbshow'] = () => setP('orbShow', !J.S.orbShow);
 J.act['set-notif'] = (el) => { const np = J.S.notifPrefs, k = el.dataset.k; J.set({ notifPrefs: { ...np, [k]: np[k] === false } }).then(J.refresh); };
+J.act['set-upd-ttl'] = async (el) => {
+  const days = Number(el.dataset.d);
+  ST.updRetention = days;
+  try { await request('updates.set_retention', { days }); J.toast({ kind: 'ok', title: `Auto-Ablauf: ${days} Tage`, body: 'Ältere Updates werden automatisch entfernt.' }); } catch (e) { J.toast({ kind: 'warn', title: 'Nicht gespeichert', body: e.message || String(e) }); }
+  J.refresh();
+};
 J.act['demo-toast'] = () => J.notify({ kind: 'priority', title: 'Priority · Verein', body: 'Example banner.', go: 'inbox' });
 J.act['demo-fly'] = (el) => J.fly(el, '.si[data-nav="projects"]', 'Rechnung → Admin & Finanzen');
 J.act['demo-send'] = () => J.go('inbox', { thread: 't1' });

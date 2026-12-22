@@ -68,9 +68,13 @@ async function reload(entity) {
   rows.set(entity, freeze(entity === 'agent' ? (result?.agents ?? []) : result));
 }
 
+let subscribed = false;
+
 // Loads the given entities and the settings, then keeps them current from `changed` events.
 export async function load(entities) {
-  await Promise.all([...entities.map(reload), refreshSettings(), refreshProfile()]);
+  await Promise.all([...entities.map(reload), ...(subscribed ? [] : [refreshSettings(), refreshProfile()])]);
+  if (subscribed) return;
+  subscribed = true;
   on('changed', async ({ entity }) => {
     if (writing.get(entity)) return; // this window's own write: apply() / setSettings() re-read it when it lands
     if (entity === 'setting') {

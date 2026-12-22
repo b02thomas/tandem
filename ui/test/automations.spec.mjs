@@ -97,8 +97,9 @@ test('the dialog creates an automation with category, folder and model', async (
   await page.locator('#dlg [data-k="name"]').fill('Board minutes digest');
   await page.locator('#dlg [data-k="category"]').selectOption('projects');
   await page.locator('#dlg [data-k="project"]').selectOption('verein');
-  await expect(page.locator('#dlg [data-k="model"] option')).not.toHaveCount(1); // the brain's models arrived
-  await page.locator('#dlg [data-k="model"]').selectOption('claude:sonnet-4.6');
+  await expect(page.locator('#dlg [data-ss-list="model"] .ss-opt')).not.toHaveCount(0); // the brain's models arrived
+  await page.locator('#dlg .ss-search[data-ss-for="model"]').fill('sonnet-4.6');
+  await page.locator('#dlg [data-ss-list="model"] .ss-opt:not([hidden])').first().click();
   await page.locator('#dlg [data-act="dlg-ok"]').click();
   const made = page.locator('#auto-list .auto', { hasText: 'Board minutes digest' });
   await expect(made).toHaveCount(1);

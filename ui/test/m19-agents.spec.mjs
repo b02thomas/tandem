@@ -65,8 +65,8 @@ test('spawn a Claude Code agent for Verein: dialog, sidebar row, scope chips, St
   await page.waitForTimeout(2600);
   await expect(page.locator('#msgs .msg:not(.me)')).toHaveCount(0);
 
-  // Without Stop the run ends by itself: idle → running → idle, and the reply lands in the grok-style DM.
-  await expect(page.locator('#msgs')).toHaveAttribute('data-chat', 'grok');
+  // Without Stop the run ends by itself: idle → running → idle, and the reply lands in the DM using the shared chat style.
+  await expect(page.locator('#msgs')).toHaveAttribute('data-chat', 'slack');
   await page.locator('#ask-in').fill('Und wann ist er fällig?');
   await page.locator('#ask-in').press('Enter');
   await expect(row.locator('.st')).toHaveAttribute('data-status', 'running');

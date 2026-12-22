@@ -535,7 +535,7 @@ J.page('chat', {
       ? allMsgs.filter((m) => m.thread_id === activeTid || (!m.thread_id && activeTid === defaultTid))
       : allMsgs;
     return `<div class="chat">
-      ${a.archived ? archiveBanner(a) : ''}<div class="msgs" data-chat="${a.project && a.harness ? a.chat || 'grok' : J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${Object.entries(J.chatStreams).filter(([, stream]) => stream.thread === a.id).map(([runId, stream]) => `<div class="msg live" data-run="${esc(runId)}"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(nameOf(a.id))}</b><span>now</span></div><div class="m-text md">${renderMarkdownHtml(stream.text, { streaming: true })}</div></div></div>`).join('')}${J.typing === a.id && !Object.values(J.chatStreams).some((stream) => stream.thread === a.id) ? `<div class="msg thinking"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>arbeitet…</span></div><div class="think"><span class="m-spin" style="display:inline-block"></span><span class="tx">${esc(J.thinkLbl || 'denkt nach…')}</span></div></div></div>` : ''}${!th.length && J.typing !== a.id && !a.archived ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}</div></div>`;
+      ${a.archived ? archiveBanner(a) : ''}<div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${Object.entries(J.chatStreams).filter(([, stream]) => stream.thread === a.id).map(([runId, stream]) => `<div class="msg live" data-run="${esc(runId)}"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(nameOf(a.id))}</b><span>now</span></div><div class="m-text md">${renderMarkdownHtml(stream.text, { streaming: true })}</div></div></div>`).join('')}${J.typing === a.id && !Object.values(J.chatStreams).some((stream) => stream.thread === a.id) ? `<div class="msg thinking"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>arbeitet…</span></div><div class="think"><span class="m-spin" style="display:inline-block"></span><span class="tx">${esc(J.thinkLbl || 'denkt nach…')}</span></div></div></div>` : ''}${!th.length && J.typing !== a.id && !a.archived ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}</div></div>`;
   },
   after: () => { const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; J.renderAsk(); },
   context: () => { const a = current(); return a ? `<div class="card"><div class="lbl" style="margin-bottom:8px">Agent sandbox</div><div class="col small" style="gap:6px"><div class="row">${ic('shield', 13)}<span>${esc(a.sandbox)}</span></div><div class="row">${ic('folder', 13)}<span>${esc(a.scopes.join(', ') || 'No folders granted')}</span></div><div class="row">${ic('lock', 13)}<span>Credentials injected by the box, never visible to the agent</span></div></div></div>` : '<div class="card small muted">No active workspace agent.</div>'; },
@@ -589,7 +589,6 @@ function chatHeader() {
   <div class="chat-actions">
     ${threadSelect}${newThreadBtn}
     <button class="btn sm" data-act="chat-access" aria-haspopup="dialog">${ic('shield',14)}Zugriff</button>
-    ${others.length && !a.archived ? mention : ''}
     ${browserButton}${create}${agentControls(a)}
   </div>`;
 }
@@ -620,9 +619,23 @@ J.inp['chat-thread-switch'] = async (el) => {
   }
 };
 
+function sandboxProfileOf(a) {
+  const scope = a?.scope || {};
+  const raw = String(a?.sandbox?.policy || a?.sandbox || '').toLowerCase();
+  if (raw.includes('direct')) return { key: 'direct', label: 'Direct · Warnung', cls: 'r', desc: 'Keine OS-Sandbox (env bereinigt)' };
+  if (raw.includes('strict') || (scope.write && Array.isArray(scope.write) && !scope.write.length && !scope.network)) {
+    return { key: 'strict', label: 'Strict · Offline', cls: 'g', desc: 'Seatbelt read-only · kein Netzwerk' };
+  }
+  if (raw.includes('devbox') || raw.includes('proxy') || scope.network === true) {
+    return { key: 'devbox', label: 'Seatbelt · Proxy', cls: 'y', desc: 'Seatbelt + 127.0.0.1 Egress-Allowlist' };
+  }
+  return { key: 'workspace', label: 'Seatbelt · Offline', cls: 'g', desc: 'Seatbelt Worktree · kein Netzwerk' };
+}
+
 function scopeChips(a) {
   const project = a.project && J.projects?.list.find(p => p.id === a.project);
   const context = (a.context || [])[0];
+  const sb = sandboxProfileOf(a);
   const chip = (key, text, icon = '') =>
     `<span class="chip" data-chip="${key}" title="${esc(text)}">${icon}<span>${esc(text)}</span></span>`;
   const parts = [];
@@ -633,6 +646,7 @@ function scopeChips(a) {
     if (a.harness) parts.push(chip('folder', project ? project.name + '/' : a.project || 'Chat only', ic('folder', 14)));
     if (context) parts.push(chip('context', context, ic('pin', 12)));
   }
+  parts.push(`<span class="pill ${sb.cls}" data-chip="sandbox" title="${esc(sb.desc)}">${esc(sb.label)}</span>`);
   return `<div class="scope">${parts.join('')}</div>`;
 }
 
@@ -640,15 +654,18 @@ J.act['chat-access'] = () => {
   const a = current();
   if (!a) return;
   const scope = a.scope || {};
+  const sb = sandboxProfileOf(a);
   const row = (key, label, value) => `<dt>${label}</dt><dd data-chip="${key}">${esc(value)}</dd>`;
   const paths = value => Array.isArray(value) ? value.join(', ') : value;
   const dlg = document.createElement('dialog');
   dlg.className = 'chat-access';
   dlg.setAttribute('aria-label', 'Zugriff');
   dlg.innerHTML = `<h2>${esc(a.name)} · Zugriff</h2>
-    <dl>${row('read', 'Lesen', paths(scope.read) || (!a.scope && paths(a.scopes)) || '–')}
+    <dl>${row('sandbox', 'Sandbox', `${sb.label} (${sb.desc})`)}
+    ${row('protection', 'Schutz', '~/.ssh, ~/.aws, Keychains & sources/ gesperrt')}
+    ${row('read', 'Lesen', paths(scope.read) || (!a.scope && paths(a.scopes)) || '–')}
     ${row('write', 'Schreiben', paths(scope.write) || '–')}
-    ${a.pinned ? '' : row('network', 'Netzwerk', scope.network === true ? 'Erlaubt' : 'Gesperrt') +
+    ${a.pinned ? '' : row('network', 'Netzwerk', scope.network === true ? 'Egress-Proxy (Allowlist)' : 'Gesperrt') +
       row('terminal', 'Terminal', scope.terminal === true ? 'Erlaubt' : 'Gesperrt')}</dl>
     <p>${a.pinned ? 'Externe Aktionen erfordern eine Freigabe.' : 'Diese Rechte gelten für die Werkzeuge des Agenten. Du kannst den Browser selbst öffnen.'}</p>
     <form method="dialog"><button class="btn sm p">Schließen</button></form>`;
@@ -658,10 +675,9 @@ J.act['chat-access'] = () => {
   dlg.showModal();
 };
 function agentControls(a) {
-  const newCtxBtn = a.archived ? '' : `<button class="btn sm ghost" data-act="new-chat-ctx" data-agent="${esc(a.id)}" title="Archiviert diesen Verlauf und startet einen neuen Chat mit Kurzfassung">${ic('sparkles', 12)}Neuer Chat</button>`;
-  if (a.pinned || !a.harness) return newCtxBtn;
+  if (a.pinned || !a.harness) return '';
   const running = a.status === 'running' || !!J.agentRuns[a.id];
-  return `${newCtxBtn}${running ? `<button class="stopbtn" data-act="agent-stop" data-agent="${esc(a.id)}" title="Stop this run"><i></i>Stop</button>` : ''}${a.archived ? '' : `<button class="btn sm ghost" data-act="agent-archive" data-agent="${esc(a.id)}" title="Archive: pauses its automations, keeps its folder and history">${ic('archive', 12)}Archive</button>`}`;
+  return `${running ? `<button class="stopbtn" data-act="agent-stop" data-agent="${esc(a.id)}" title="Stop this run"><i></i>Stop</button>` : ''}${a.archived ? '' : `<button class="btn sm ghost" data-act="agent-archive" data-agent="${esc(a.id)}" title="Archive: pauses its automations, keeps its folder and history">${ic('archive', 12)}Archive</button>`}`;
 }
 J.act['new-chat-ctx'] = async (el) => {
   const id = el.dataset.agent || current()?.id || 'main';

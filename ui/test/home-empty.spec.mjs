@@ -12,8 +12,8 @@ test('Mission Control uses empty Store states without sample totals', async ({ p
     const { J } = await import('/core.js');
     J.go('home');
   });
-  await expect(page.getByText('No health records stored.')).toBeVisible();
-  await expect(page.getByText('No fitness goals stored.')).toBeVisible();
+  await expect(page.getByText(/No sleep or recovery data yet/)).toBeVisible();
+  await expect(page.getByText('No workouts planned for this week yet.')).toBeVisible();
   await expect(page.getByText('No invoice or subscription records stored.')).toBeVisible();
   await expect(page.getByText('Your Tandem workspace is ready.')).toBeVisible();
   await expect(page.locator('[data-dlg="event"]')).toBeVisible();

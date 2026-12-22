@@ -5,6 +5,24 @@ const { esc } = J;
 let provider, tab, skills, error, filter = 'All', sort = 'Featured';
 let generation = 0;
 const tabs = ['Skills', 'Tools', 'Accounts', 'Approval-Cards'];
+const SOCIAL_TOOLS = {
+  linkedin: {
+    read: [],
+    write: ['LINKEDIN_CREATE_LINKED_IN_POST', 'LINKEDIN_CREATE_ARTICLE_OR_URL_SHARE'],
+  },
+  x: {
+    read: [],
+    write: ['TWITTER_CREATION_OF_A_POST'],
+  },
+  vercel: {
+    read: ['VERCEL_GET_PROJECTS'],
+    write: ['VERCEL_ADD_ENVIRONMENT_VARIABLE', 'VERCEL_ADD_PROJECT_DOMAIN', 'VERCEL_CANCEL_DEPLOYMENT'],
+  },
+};
+const providerTools = (id, loaded) => {
+  if (['gmail', 'outlook'].includes(id)) return loaded;
+  return SOCIAL_TOOLS[id] || null;
+};
 const packs = id => Object.entries(skills?.catalog || {}).filter(([, spec]) => spec.app === id);
 const count = id => packs(id).filter(([key]) => skills.installed.includes(key)).length;
 const refresh = () => { if (J.S.page === 'apps') J.refresh(); };
@@ -66,11 +84,14 @@ function detail(id, account) {
   ).join('') || '<p>No pending approvals.</p>';
   else if (error) body = `${error} <button class="btn" data-act="provider-retry">Retry</button>`;
   else if (!skills) body = 'Loading skills…';
-  else if (tab === 'Tools') body = ['gmail','outlook'].includes(id) ?
-    `<div class="grid providers">${['read','write'].map(kind =>
-      `<div class="appc"><b>${kind === 'read' ? 'Read' : 'Requires approval'} · ${skills[kind].length}</b>
-      ${skills[kind].map(tool => `<code>${esc(tool)}</code>`).join('')}</div>`).join('')}</div>`
-    : '<p>No tool catalog for this provider.</p>';
+  else if (tab === 'Tools') {
+    const toolset = providerTools(id, skills);
+    body = toolset
+      ? `<div class="grid providers">${['read', 'write'].map(kind =>
+          `<div class="appc"><b>${kind === 'read' ? 'Read' : 'Requires approval'} · ${toolset[kind].length}</b>
+          ${toolset[kind].length ? toolset[kind].map(tool => `<code>${esc(tool)}</code>`).join('') : '<span class="tiny muted">None</span>'}</div>`).join('')}</div>`
+      : '<p>No tool catalog for this provider.</p>';
+  }
   else body = items.length ? `<p class="small sub">Workspace skills are available to all agents. Each mail change needs approval.</p>
     <div class="grid providers">${items.map(([key, spec]) => {
       const installed = skills.installed.includes(key);
@@ -87,7 +108,7 @@ J.act['provider-card'] = el => J.go('ready', { card: el.dataset.card });
 
 export function directory(header, account, connect) {
   const connected = J.conn;
-  const ids = [...new Set([...Object.keys(connected), 'outlook', 'gmail', 'gcal', 'slack', 'whatsapp'])];
+  const ids = [...new Set([...Object.keys(connected), 'outlook', 'gmail', 'gcal', 'slack', 'whatsapp', 'linkedin', 'x', 'vercel'])];
   if (provider && ids.includes(provider)) return detail(provider, id => connected[id] ? `<div class="appc">${account(id)}</div>` : connectButton(id));
   const options = ['All', 'Connected', ...new Set(ids.map(id => J.APPS[id]?.cat).filter(Boolean))];
   if (!options.includes(filter)) filter = 'All';
