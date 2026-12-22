@@ -856,7 +856,8 @@ J.page('chat', {
     </div>` : '';
     return `<div class="chat">
       ${a.archived ? archiveBanner(a) : ''}<div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${liveHtml}${thinkingHtml}${!th.length && J.typing !== a.id && !a.archived ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}
-      <button type="button" class="btn sm chat-jump" id="chat-jump" data-act="chat-jump-end" hidden>${ic('chevd', 13)}${J.t('Zum Ende', 'Jump to end')}</button></div></div>`;
+      </div>
+      <button type="button" class="btn sm chat-jump" id="chat-jump" data-act="chat-jump-end" hidden>${ic('chevd', 13)}${J.t('Zum Ende', 'Jump to end')}</button></div>`;
   },
   after: () => {
     const m = $('#msgs');
@@ -865,9 +866,10 @@ J.page('chat', {
       if (!m.dataset.scrollWired) {
         m.dataset.scrollWired = '1';
         m.addEventListener('scroll', () => {
-          chatStickBottom = m.scrollHeight - m.scrollTop - m.clientHeight < 48;
+          const gap = m.scrollHeight - m.scrollTop - m.clientHeight;
+          chatStickBottom = gap < 48;
           const btn = $('#chat-jump');
-          if (btn) btn.hidden = chatStickBottom;
+          if (btn) btn.hidden = gap <= 160;
         }, { passive: true });
       }
     }
