@@ -37,6 +37,12 @@ const server = http.createServer(async (req, res) => {
           inputSchema: { type: 'object', properties: { card: { type: 'object' } }, required: ['card'] },
         },
         {
+          name: 'app_open',
+          canonicalName: 'app.open',
+          description: 'Open an app in the background.',
+          inputSchema: { type: 'object', properties: { target: { type: 'string' } }, required: ['target'] },
+        },
+        {
           name: 'tandem_delegate',
           canonicalName: 'tandem.delegate',
           description: 'Delegate to Tandem main agent.',
@@ -96,11 +102,11 @@ const until = async (fn, ms = 2000) => {
 try {
   const client = brainClient({ port: server.address().port, token: TOKEN });
   const transport = fakeTransport();
-  const uiEvents = [];
+  const uiEvents = [], opened = [];
   const liveCall = createLiveCall({
     makeBrain: (emit) => createTandemLiveBrain({
       brainClient: client,
-      localTools: [],
+      localTools: [{ name: 'open', description: 'Open a website, a file or an app.', parametersJsonSchema: { type: 'object' }, execute: async ({ target }) => { opened.push(target); return `Opened ${target}.`; } }],
       emit,
       key: 'fake-gemini-key',
       model: 'gemini-live-test',
@@ -129,6 +135,15 @@ try {
   const declNames = sess.params.config.tools[0].functionDeclarations.map((d) => d.name);
   assert.ok(declNames.includes('cards_prepare'));
   assert.ok(declNames.includes('tandem_delegate'));
+  // One way to open an app in a call: the sidecar's own, which knows "Outlook" is "Microsoft Outlook", brings it to
+  // the front and shows the sphere.
+  assert.ok(declNames.includes('open'));
+  assert.ok(!declNames.includes('app_open'), 'the brain opens apps in the background, by exact name only');
+  sess.server({ toolCall: { functionCalls: [{ id: 'tc_0', name: 'open', args: { target: 'Outlook' } }] } });
+  await until(() => opened.length === 1);
+  await until(() => sess.sent.some((m) => m.tool));
+  assert.equal(calls.tools.length, 0);
+  sess.sent.length = 0;
 
   // 2. Simulate user speech -> toolCall -> assistant reply
   sess.server({ serverContent: { inputTranscription: { text: 'Bereite eine Mail an den Vorstand vor.' } } });
