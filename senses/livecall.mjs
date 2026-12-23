@@ -35,7 +35,8 @@ export const MIC_TEXT = {
 };
 // How long a mic may deliver nothing but zeros before the call acts, in ms: from the helper's report that it opened,
 // and from asking for it when that report never comes (it includes answering macOS's permission prompt).
-export const MIC_WAIT = { opened: 2000, never: 8000 };
+// Measured: AirPods take up to 3.7 s to open and then send zeros for up to 2.4 s more; other mics send sound at once.
+export const MIC_WAIT = { opened: 4000, never: 8000 };
 // What they say while the call connects waits for it; more than this much is the oldest dropped.
 const HOLD_AUDIO_MS = 30000;
 // ponytail: how long held draw marks wait for her voice before drawing anyway (a walkthrough step waiting for a click

@@ -3,7 +3,7 @@
 // one takes over (asked first when they picked the mic), or the call says it hears nothing. Run: npm test
 import assert from 'node:assert/strict';
 import { createLiveBrain } from '../livebrain.mjs';
-import { createLiveCall, MIC_TEXT } from '../livecall.mjs';
+import { createLiveCall, MIC_TEXT, MIC_WAIT } from '../livecall.mjs';
 
 const VOICE = 'AQACAA=='; // two samples, neither zero
 const WORD = (n) => Buffer.from([n, 1, n, 1]).toString('base64');
@@ -206,5 +206,7 @@ const setup = ({ answer = null, lang, micWait = { opened: 40, never: 5000 } } = 
   assert.equal(end.mic, 'bluetooth');
   assert.equal(end.micSwitched, false);
 }
+
+assert.ok(MIC_WAIT.opened >= 1.5 * 2402, 'AirPods sent zeros for 2402 ms after opening: that is not a silent mic');
 
 console.log('livemic tests passed');
