@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 import re
@@ -31,8 +31,12 @@ class EventTriggerBus:
         return len(handlers)
 
 
-def suggest_file_target(filename: str) -> dict[str, str]:
-    """Propose a clean dated filename and target project folder based on filename keywords."""
+def _words(text: str) -> str:
+    return f" {re.sub(r'[^a-z0-9äöüß]+', ' ', text.casefold()).strip()} "
+
+
+def suggest_file_target(filename: str, projects: Iterable[str] = ()) -> dict[str, str]:
+    """Propose a clean dated filename and a target folder: invoices, else the user's project named in the filename."""
     low = filename.casefold()
     today = datetime.now().date().isoformat()
     stem = Path(filename).stem
@@ -40,18 +44,19 @@ def suggest_file_target(filename: str) -> dict[str, str]:
     clean_stem = re.sub(r"[^a-z0-9äöüß-]+", "-", stem.casefold()).strip("-")[:50] or "dokument"
     if any(k in low for k in ("rechnung", "invoice", "beleg", "quittung", "telekom", "hetzner", "vodafone")):
         return {"project": "Finanzen", "subfolder": "sources", "suggestedName": f"{today}-{clean_stem}{ext}", "kind": "invoice"}
-    if any(k in low for k in ("bmv", "verein", "vorstand", "satzung")):
-        return {"project": "BMV Weichs", "subfolder": "sources", "suggestedName": f"{today}-{clean_stem}{ext}", "kind": "document"}
-    return {"project": "Inbox", "subfolder": "sources", "suggestedName": f"{today}-{clean_stem}{ext}", "kind": "document"}
+    named = [p for p in projects if _words(p).strip() and _words(p) in _words(stem)]
+    project = max(named, key=len, default="Inbox")
+    return {"project": project, "subfolder": "sources", "suggestedName": f"{today}-{clean_stem}{ext}", "kind": "document"}
 
 
 class DownloadsWatcher:
     """Detects newly added PDF/DOCX/XLSX/PPTX files in `~/Downloads` and prepares filing suggestions (never moves silently)."""
 
-    def __init__(self, watch_dir: str | Path, *, cards: Any = None, bus: EventTriggerBus | None = None):
+    def __init__(self, watch_dir: str | Path, *, cards: Any = None, bus: EventTriggerBus | None = None, projects: Iterable[str] = ()):
         self.watch_dir = Path(watch_dir).expanduser()
         self.cards = cards
         self.bus = bus
+        self.projects = tuple(projects)
         self._seen: dict[str, float] = {}
 
     def seed(self) -> int:
@@ -81,7 +86,7 @@ class DownloadsWatcher:
             if self._seen.get(p.name) == mtime:
                 continue
             self._seen[p.name] = mtime
-            suggestion = suggest_file_target(p.name)
+            suggestion = suggest_file_target(p.name, self.projects)
             item = {"path": str(p), "filename": p.name, **suggestion}
             found.append(item)
             if self.cards is not None and hasattr(self.cards, "prepare"):

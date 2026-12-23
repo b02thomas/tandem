@@ -8,7 +8,8 @@ Object.defineProperty(J, 'inbox', { get: () => ({ threads: read('thread'), rules
 const edits = {}; // draft text you are typing, per thread; stored when you send
 J.bucket = (s) => s >= J.inbox.th.priority ? 'priority' : s >= J.inbox.th.reply ? 'reply' : s >= J.inbox.th.fyi ? 'fyi' : 'noise';
 const BUCKETS = [['priority', 'Priority'], ['reply', 'Needs reply'], ['fyi', 'FYI'], ['noise', 'Noise'], ['all', 'All']];
-const ROUTE = { verein: 'Projects · Verein', studium: 'Projects · Studium', steve: 'Projects · Steve', finance: 'Finance & Admin' };
+const ROUTE = { finance: 'Finance & Admin' };
+const projectNames = () => read('project').map((p) => p.name).filter(Boolean);
 const routeLabel = (r) => {
   if (!r) return '';
   if (ROUTE[r]) return ROUTE[r];
@@ -396,7 +397,7 @@ J.dlg('compose', {
   page: 'inbox', title: 'Compose', sub: 'Write yourself or let Tandem draft from a project folder. Sending always needs your approval.',
   tool: 'draft_message(channel, to, subject, body, project?)', ok_label: 'Save draft', gate: 'Drafts only. Sending is a separate, approved step.',
   fields: () => [
-    { type: 'row', items: [{ k: 'via', label: 'Send via', type: 'select', opts: J.S.sources.map((s) => [s, J.APPS[s].name]) }, { k: 'project', label: 'Ground in folder', type: 'select', opts: ['None', 'Verein', 'Studium', 'Steve', 'Finanzexperten-CRM'] }] },
+    { type: 'row', items: [{ k: 'via', label: 'Send via', type: 'select', opts: J.S.sources.map((s) => [s, J.APPS[s].name]) }, { k: 'project', label: 'Ground in folder', type: 'select', opts: ['None', ...projectNames()] }] },
     { k: 'to', label: 'To', ph: 'name, email or channel' }, { k: 'subj', label: 'Subject', ph: '' },
     { k: 'body', label: 'Message', type: 'textarea', ph: 'Write, or leave empty and let Tandem draft' },
   ],
@@ -415,7 +416,7 @@ J.dlg('rules', {
   tool: 'add_triage_rule(keyword, where, weight, route)', ok_label: 'Save rules',
   fields: () => [
     { type: 'html', html: () => `<table class="tbl"><tr><th>Keyword / signal</th><th>Where</th><th class="num">Weight</th><th>Route to</th><th></th></tr>${J.inbox.rules.map((r, i) => `<tr><td><b>${esc(r.kw)}</b></td><td class="sub">${esc(r.where)}</td><td class="num mono" style="color:${r.w >= 0 ? 'var(--green)' : 'var(--red)'}">${r.w > 0 ? '+' : ''}${r.w}</td><td>${esc(r.route)}</td><td><button class="ib sm" data-act="rule-del" data-i="${i}">${ic('trash', 13)}</button></td></tr>`).join('')}</table>` },
-    { type: 'row', items: [{ k: 'kw', label: 'New keyword', ph: 'e.g. Mahnung' }, { k: 'where', label: 'Where', type: 'select', opts: ['subject or body', 'subject', 'sender', 'header'] }, { k: 'w', label: 'Weight', type: 'select', opts: [['40', '+40 priority'], ['20', '+20 relevant'], ['-40', '−40 noise']] }, { k: 'route', label: 'Route', type: 'select', opts: ['—', 'Verein', 'Studium', 'Steve', 'Finance & Admin', 'Calendar'] }] },
+    { type: 'row', items: [{ k: 'kw', label: 'New keyword', ph: 'e.g. Mahnung' }, { k: 'where', label: 'Where', type: 'select', opts: ['subject or body', 'subject', 'sender', 'header'] }, { k: 'w', label: 'Weight', type: 'select', opts: [['40', '+40 priority'], ['20', '+20 relevant'], ['-40', '−40 noise']] }, { k: 'route', label: 'Route', type: 'select', opts: ['—', ...projectNames(), 'Finance & Admin', 'Calendar'] }] },
     { type: 'html', html: '<button class="btn sm" data-act="rule-add">' + J.ic('plus', 12) + 'Add rule</button>' },
     { type: 'html', html: () => {
       const cfg = mailAutoCfg();

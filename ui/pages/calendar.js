@@ -17,11 +17,8 @@ const saveAgMeta = (m) => { try { localStorage.setItem(AG_META_KEY, JSON.stringi
 const getAgMeta = (id) => loadAgMeta()[id] || {};
 const setAgMeta = (id, patch) => { const all = loadAgMeta(); all[id] = { ...(all[id] || {}), ...patch }; saveAgMeta(all); };
 const evProject = (e, meta) => meta.project ?? (e.hopTo?.find((h) => h.go === 'projects')?.l || '');
-const projectOpts = () => {
-  const fromStore = (J.projects?.list || []).map((p) => p.name || p.id).filter(Boolean);
-  const defaults = ['BMV Weichs', 'Studium', 'Fitness', 'Finanzen', 'Arbeit', 'Reisen', 'Traden', 'Goals'];
-  return ['', ...new Set([...fromStore, ...defaults])];
-};
+// Real projects only; a value already saved on the event stays selectable, so saving a note never clears it.
+const projectOpts = (saved = '') => [...new Set(['', saved, ...(J.projects?.list || []).map((p) => p.name || p.id)])].filter((p, i) => p || !i);
 const inW = (x) => x.rep || x.wk === CS.wk;
 const wkDate = (i) => new Date(2026, 11, 7 + CS.wk * 7 + i);
 const isoWk = (d) => { const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const n = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - n); const y = new Date(Date.UTC(t.getUTCFullYear(), 0, 1)); return Math.ceil(((t - y) / 864e5 + 1) / 7); };
@@ -233,7 +230,7 @@ function evDrawer(e) {
       <div class="card" style="display:flex;flex-direction:column;gap:10px">
         <div class="row"><b style="font-size:12.5px" class="sp">Agenda-Details</b><button class="btn xs ${meta.done ? 'a' : ''}" data-act="ag-done" data-e="${e.id}">${meta.done ? '↩ Offen' : '✓ Erledigt'}</button></div>
         <div class="ag-fld"><label class="lbl" for="ag-notes">Notizen zum Termin</label><textarea id="ag-notes" placeholder="Notizen, offene Fragen, Ergebnisse…">${esc(meta.notes || '')}</textarea></div>
-        <div class="ag-fld"><label class="lbl" for="ag-proj">Projekt zuordnen</label><select id="ag-proj">${projectOpts().map((p) => `<option value="${esc(p)}" ${p === curProj ? 'selected' : ''}>${p ? esc(p) : '— Kein Projekt —'}</option>`).join('')}</select></div>
+        <div class="ag-fld"><label class="lbl" for="ag-proj">Projekt zuordnen</label><select id="ag-proj">${projectOpts(curProj).map((p) => `<option value="${esc(p)}" ${p === curProj ? 'selected' : ''}>${p ? esc(p) : '— Kein Projekt —'}</option>`).join('')}</select></div>
         <div class="ag-fld"><label class="lbl" for="ag-follow">Folgetask (falls heute nicht geschafft)</label><div class="row"><input id="ag-follow" value="${esc(meta.followup || '')}" placeholder="z. B. Morgen 10:00 · abschließen"><button class="btn sm" type="button" data-act="ag-tomorrow" data-title="${esc(e.title)}">Morgen</button></div></div>
         <button class="btn sm p" data-act="ag-save" data-e="${e.id}">Agenda-Details speichern</button>
       </div>
@@ -460,7 +457,7 @@ J.dlg('event', {
     { type: 'row', items: [{ k: 'day', label: 'Day', type: 'select', opts: DAYS.map((x, i) => [i, `${x} ${dLbl(i)}`]), val: e?.day ?? TODAY }, { k: 'start', label: 'Start', type: 'time', val: e ? J.hhmm(e.start) : '16:00' }, { k: 'dur', label: 'Minutes', type: 'number', val: e ? Math.round(e.dur * 60) : 60 }] },
     { type: 'row', items: [{ k: 'cat', label: 'Category', type: 'select', opts: Object.entries(CATS).map(([k, [n]]) => [k, n]), val: e?.cat || 'personal' }, { k: 'att', label: 'Attendees', type: 'number', val: e?.att || 0 }] },
     { k: 'hopin', label: 'Hop in · link or place', val: e?.hopIn?.l || '', ph: 'meet.google.com/… or an address' },
-    { k: 'hopto', label: 'Hop to · project folder', type: 'select', opts: ['None', 'verein', 'studium', 'steve', 'crm'], val: 'None' },
+    { k: 'hopto', label: 'Hop to · project folder', type: 'select', opts: ['None', ...(J.projects?.list || []).map((p) => [p.id, p.name || p.id])], val: 'None' },
   ]; },
   async ok(v, d) {
     const [hh, mm] = (v.start || '16:00').split(':').map(Number); const start = hh + mm / 60;
@@ -469,7 +466,7 @@ J.dlg('event', {
     setCalTarget(target);
     const e = { title: v.title || 'Untitled', day: +v.day, start, dur: Math.max(.25, (+v.dur || 60) / 60), cat: v.cat, att: +v.att || 0, src: target };
     if (v.hopin) e.hopIn = { kind: /meet|zoom|http/.test(v.hopin) ? 'video' : 'map', l: /meet|zoom|http/.test(v.hopin) ? 'Join call' : 'Navigate · ' + v.hopin };
-    if (v.hopto !== 'None') e.hopTo = [...(old?.hopTo || []), { l: v.hopto + ' folder', s: 'Projects', go: 'projects', p: v.hopto }];
+    if (v.hopto !== 'None') e.hopTo = [...(old?.hopTo || []), { l: (J.projects?.list.find((p) => p.id === v.hopto)?.name || v.hopto) + ' folder', s: 'Projects', go: 'projects', p: v.hopto }];
     const { id } = old ? await apply({ entity: 'event', op: 'update', id: old.id, data: e }) : await apply({ entity: 'event', op: 'insert', data: { hopTo: [], wk: CS.wk, ...e } });
     if (!old && targetMeta(target).external) await queueExternalEventCard(e, target, id);
     CS.open = id; if (J.S.page === 'calendar') J.refresh(); else J.go('calendar');

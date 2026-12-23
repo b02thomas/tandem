@@ -141,7 +141,7 @@ def test_m33_documents_full_roundtrip_and_readonly_sources(ws):
         store, home,
         project="verein",
         title="Jahresbericht 2027",
-        subtitle="BMV Weichs e.V.",
+        subtitle="Musterverein e.V.",
         sections=[
             {"heading": "Überblick", "body": "Das Jahr verlief erfolgreich.", "bullets": ["124 Mitglieder", "Saldo +6.200 EUR"]},
             {"heading": "Finanzen", "table": [["Posten", "EUR"], ["Beiträge", "4200"], ["Ausgaben", "1800"]]},
@@ -181,7 +181,7 @@ def test_m33_documents_full_roundtrip_and_readonly_sources(ws):
         project="verein",
         title="Vorstand Pitch 2027",
         slides=[
-            {"eyebrow": "BMV WEICHS", "title": "Jahresplanung 2027", "bullets": ["Frühjahrskonzert April", "Sommerfest Juli"], "notes": "Kurz vorstellen."},
+            {"eyebrow": "MUSTERVEREIN", "title": "Jahresplanung 2027", "bullets": ["Frühjahrskonzert April", "Sommerfest Juli"], "notes": "Kurz vorstellen."},
             {"title": "Budget", "bullets": ["Ziel-Saldo +6.200 EUR"]},
         ],
     )

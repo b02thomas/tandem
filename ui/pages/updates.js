@@ -98,8 +98,7 @@ function plate(kind, w = 44, h = 28) {
 }
 
 function projectNames() {
-  const list = read('project').map((p) => p.name).filter(Boolean);
-  return list.length ? list : ['Steve', 'Verein', 'Arbeit', 'Finanzen'];
+  return read('project').map((p) => p.name).filter(Boolean);
 }
 
 async function loadNewsletter(force = false) {
@@ -616,7 +615,7 @@ J.act['nz-save-menu'] = (el) => {
   const ed = activeEdition();
   if (!ed) return;
   const projects = projectNames();
-  J.pop(el, `<div class="pop-l">${t('In welches Projekt?', 'Which project?')}</div>${projects.map((p) => `<button class="pi" data-act="nz-save-pick" data-proj="${esc(p)}">${ic('folder', 14)}<span class="sp">${esc(p)}</span></button>`).join('')}`);
+  J.pop(el, `<div class="pop-l">${t('In welches Projekt?', 'Which project?')}</div>${projects.map((p) => `<button class="pi" data-act="nz-save-pick" data-proj="${esc(p)}">${ic('folder', 14)}<span class="sp">${esc(p)}</span></button>`).join('') || `<div class="pop-l">${t('Noch kein Projekt. Lege zuerst eines unter Projekte an.', 'No project yet. Create one under Projects first.')}</div>`}`);
 };
 J.act['nz-save-pick'] = async (el) => {
   J.popClose();
