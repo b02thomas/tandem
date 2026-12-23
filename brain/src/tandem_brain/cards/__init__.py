@@ -25,6 +25,12 @@ STORE_FIELDS = {
     "status": "status", "file": "file", "draft": "draft", "change": "change", "invoice": "invoice",
     "fields": "fields", "suggestion": "suggestion", "rule": "rule", "snooze_until": "snooze_until",
 }
+# Stand-ins that are not a reply yet. Versions up to v0.2.21 wrote the first two into the reply text itself.
+CHECK_FIRST = "[Hier bitte finale Antwort kurz prüfen und anpassen.]"
+DRAFT_PLACEHOLDERS = (
+    "Entwurf wird im Hintergrund erstellt…",
+    "Entwurf wird im Hintergrund aus dem Projektkontext erstellt…",
+)
 TOOL_SCHEMA = {
     "name": "cards.prepare",
     "title": "Prepare an action card",
@@ -36,6 +42,17 @@ TOOL_SCHEMA = {
         "additionalProperties": False,
     },
 }
+
+
+def unsendable_reply(text: Any) -> bool:
+    """True while a reply has no text of its own: empty, or still holding a stand-in."""
+    text = str(text or "").strip()
+    return not text or any(mark in text for mark in (CHECK_FIRST, *DRAFT_PLACEHOLDERS))
+
+
+def require_finished_reply(text: Any) -> None:
+    if unsendable_reply(text):
+        raise CommandError("unfinished_reply", "This reply has no finished text yet. Write or complete it, then send.")
 
 
 class Cards:
@@ -104,6 +121,19 @@ class Cards:
         cards = [self._read(path)[0] for path in self._files()]
         return [card for card in cards if all(card.get(key) == value for key, value in criteria.items())]
 
+    def update(self, card_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """Change a waiting card in its file and in the Store. A change in the Store alone is lost at the next sync."""
+        with self._lock:
+            card, path = self._required(card_id)
+            if card.get("status") in ("pending", "done"):
+                raise CommandError("bad_state", f"Card {card_id} is {card.get('status')}")
+            body = self._read(path)[1]
+            generated = body.strip() == _body_from_card(card).strip()
+            card.update(changes)
+            self._write(path, card, _body_from_card(card) if generated else body)
+            self._index(path)
+            return card
+
     def decide(self, card_id: str, decision: str, edits: dict[str, Any] | None = None) -> dict[str, Any]:
         card, path = self._required(card_id)
         if card.get("status") != "open":
@@ -126,6 +156,8 @@ class Cards:
             card["fields"] = {**(card.get("fields") or {}), **edits}
             if isinstance(edits.get("draft"), str):
                 card["draft"] = edits["draft"]
+        if card.get("kind") in ("email", "reply") and not card.get("run"):  # a parked run brings its own text
+            require_finished_reply(card.get("draft"))
         card["status"] = "pending"
         card["pending_token"] = uuid.uuid4().hex
         card["pending_until"] = (self._now() + timedelta(seconds=5)).isoformat(timespec="seconds")

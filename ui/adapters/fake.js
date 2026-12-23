@@ -668,6 +668,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       const c = card(id, ['open']);
       if (decision === 'dismiss') return setCard(c, { status: 'dismissed' });
       if (decision !== 'send') fail('bad_args', `Unknown decision ${decision}`);
+      if (c.kind === 'email' && !(edits?.draft ?? c.draft ?? '').trim()) fail('unfinished_reply', 'This reply has no finished text yet. Write or complete it, then send.');
       if (edits?.days) c.fields = { ...c.fields, days: edits.days }; // the week plan's edited days (§20)
       pending.set(id, setTimeout(() => finish(id), undo));
       return setCard(c, { status: 'pending', sent_draft: edits?.draft ?? draft ?? c.draft ?? null });

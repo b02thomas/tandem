@@ -43,10 +43,20 @@ const BLOCKS = {
   scope_grant: (c) => blk('shield', 'Read access', 'for this agent only', fieldList([['File', shortPath(c.fields.path)], ['Access', c.fields.access || 'read']])),
   harness_install: (c) => blk('download', c.fields.harness || 'CLI', 'runs the install command after you send', `<div class="ac-body mono" style="font-size:11.5px">${esc(c.fields.install || '')}</div>`),
 };
+// A reply to a mail always has a text field, also while there is no draft yet.
+const isReply = (c) => c.tool === 'mail_reply' && (c.kind === 'email' || c.kind === 'reply');
+const hasText = (c) => !!c.draft || isReply(c) || R.edit === c.id; // the last one: the brain asked for text on another card
+const replyText = (c) => c.edited ?? c.draft ?? '';
+const draftNote = (c) => ({
+  writing: J.t('Tandem schreibt gerade einen Entwurf. Du kannst auch selbst schreiben.', 'Tandem is writing a draft. You can also write it yourself.'),
+  no_model: J.t('Kein Entwurf: In den Einstellungen ist kein Chat-Modell ausgewählt.', 'No draft: no chat model is selected in Settings.'),
+  no_answer: J.t('Der Entwurf hat nicht geklappt. Das Chat-Modell hat keinen Text geliefert.', 'The draft did not work. The chat model returned no text.'),
+  stopped: J.t('Der Entwurf wurde nicht fertig, weil Tandem beendet wurde.', 'The draft was not finished because Tandem was closed.'),
+}[c.fields?.draft_state] || '');
 function draftBlock(c) {
-  if (!c.draft) return '';
-  const edited = c.edited != null && c.edited !== c.draft, updated = c.updated;
-  const body = c.edited ?? c.draft;
+  if (!hasText(c)) return '';
+  const body = replyText(c), note = c.edited ? '' : draftNote(c);
+  const edited = c.edited != null && c.edited !== (c.draft ?? ''), updated = c.updated;
   const isPost = c.kind === 'post';
   const charLimit = isPost ? (c.src === 'x' ? 280 : c.src === 'linkedin' ? 3000 : 0) : 0;
   const overLimit = charLimit > 0 && body.length > charLimit;
@@ -54,16 +64,18 @@ function draftBlock(c) {
   const headerTitle = isPost ? `Post to ${appName(c.src)}` : `Reply to ${esc(c.to)}`;
   const countPill = charLimit > 0 ? `<span class="pill ${overLimit ? 'r' : ''}" style="font-family:var(--mono)">${body.length}/${charLimit}</span>` : '';
   return `<div class="ac-blk ac-draft ${R.edit === c.id ? 'editing' : ''}">
-    <div class="ac-bh">${ic(headerIcon, 14)}<b>${headerTitle}</b><span class="tiny muted">${appName(c.src)}${c.acct ? ' · ' + c.acct : ''}</span><span class="sp"></span>${countPill}${updated ? '<span class="ac-tag up">Updated</span>' : edited ? '<span class="ac-tag ed">Edited</span>' : '<span class="ac-tag">Draft</span>'}</div>
+    <div class="ac-bh">${ic(headerIcon, 14)}<b>${headerTitle}</b><span class="tiny muted">${appName(c.src)}${c.acct ? ' · ' + c.acct : ''}</span><span class="sp"></span>${countPill}${updated ? '<span class="ac-tag up">Updated</span>' : edited ? '<span class="ac-tag ed">Edited</span>' : body.trim() ? '<span class="ac-tag">Draft</span>' : ''}</div>
     ${c.to ? `<div class="ac-to"><span class="muted">To</span>${esc(c.to)}</div>` : ''}
-    ${R.edit === c.id ? `<textarea class="ac-ta" data-in="ac-edit" data-c="${esc(c.id)}" spellcheck="false">${esc(body)}</textarea><div class="tiny muted" style="margin-top:6px">${ic('brain', 11)} Your changes become a style note for the next draft · <span class="kbd">⌘↵</span> send</div>`
+    ${note ? `<p class="ac-note" role="status">${esc(note)}</p>` : ''}
+    ${R.edit === c.id ? `<textarea class="ac-ta" data-in="ac-edit" data-c="${esc(c.id)}" spellcheck="false" aria-label="${J.t('Antworttext', 'Reply text')}" placeholder="${J.t('Antwort schreiben …', 'Write your reply …')}">${esc(body)}</textarea><div class="tiny muted" style="margin-top:6px">${ic('brain', 11)} Your changes become a style note for the next draft · <span class="kbd">⌘↵</span> send</div>`
+      : !body.trim() ? `<button class="btn sm" data-act="ac-edit" data-c="${esc(c.id)}">${ic('pencil', 13)}${J.t('Antwort schreiben', 'Write a reply')}</button>`
       : `<div class="ac-body">${updated ? esc(body).replace(esc(updated), `<mark>${esc(updated)}</mark>`) : esc(body)}</div>`}
-    ${edited || updated ? `<button class="ac-link" data-act="ac-orig" data-c="${esc(c.id)}">${R.open[c.id + 'd'] ? 'Hide' : 'See'} original draft</button>${R.open[c.id + 'd'] ? `<div class="ac-body ac-old">${esc(c.draft)}</div>` : ''}` : ''}
+    ${c.draft && (edited || updated) ? `<button class="ac-link" data-act="ac-orig" data-c="${esc(c.id)}">${R.open[c.id + 'd'] ? 'Hide' : 'See'} original draft</button>${R.open[c.id + 'd'] ? `<div class="ac-body ac-old">${esc(c.draft)}</div>` : ''}` : ''}
     ${c.cites ? `<div class="chips" style="margin-top:10px">${c.cites.map((f) => `<span class="chip">${ic('doc', 11)}${esc(f)}</span>`).join('')}</div>` : ''}</div>`;
 }
 const changeBlock = (c) => c.change ? `<div class="ac-blk"><div class="ac-bh">${ic('calendar', 14)}<b>${esc(c.change.what)}</b><span class="sp"></span><span class="ac-tag">Change</span></div>
   <div class="ac-diff"><span class="old">${esc(c.change.from)}</span>${ic('arrow', 14)}<span class="new">${esc(c.change.to)}</span></div><div class="tiny muted">${esc(c.change.note)}</div></div>` : '';
-const _INTERNAL_FIELD_KEYS = new Set(['thread', 'provider_message_id', 'ask_id', 'mcp_approval', 'draft_arg', 'cites', 'styleNotes']);
+const _INTERNAL_FIELD_KEYS = new Set(['thread', 'provider_message_id', 'ask_id', 'mcp_approval', 'draft_arg', 'draft_state', 'cites', 'styleNotes']);
 const visibleFields = (fields) => (Array.isArray(fields) ? fields : Object.entries(fields || {})).filter(([k, v]) => !_INTERNAL_FIELD_KEYS.has(String(k)) && v !== undefined && v !== null && v !== '');
 // Only show an Invoice/File block for real invoice/file cards — never on plain email reply cards (M28 T28.2).
 const fileBlock = (c) => {
@@ -135,7 +147,7 @@ function cardHtml(c, cls = '') {
     <footer class="ac-f">
       <button class="ac-x" data-act="ac-dismiss" data-c="${esc(c.id)}" title="Dismiss (⌫)">${ic('x', 16)}</button>
       <button class="btn ac-chat" data-act="ac-chat" data-c="${esc(c.id)}" title="Mit Tandem im Chat besprechen">${ic('chat', 14)}Chat</button>
-      ${c.draft ? `<button class="btn ac-edit ${R.edit === c.id ? 'on' : ''}" data-act="ac-edit" data-c="${esc(c.id)}" title="${J.t('Bearbeiten (E)', 'Edit (E)')}">${ic('pencil', 14)}${R.edit === c.id ? J.t('Fertig', 'Done') : J.t('Bearbeiten', 'Edit')}</button>` : ''}
+      ${hasText(c) ? `<button class="btn ac-edit ${R.edit === c.id ? 'on' : ''}" data-act="ac-edit" data-c="${esc(c.id)}" title="${J.t('Bearbeiten (E)', 'Edit (E)')}">${ic('pencil', 14)}${R.edit === c.id ? J.t('Fertig', 'Done') : J.t('Bearbeiten', 'Edit')}</button>` : ''}
       <button class="ac-cta" data-act="ac-send" data-c="${esc(c.id)}">${ctaTile}<span>${esc(c.cta)}</span><span class="kbd">⌘↵</span></button>
     </footer>
     <div class="ac-tool">${ic('shield', 11)} Runs <code>${esc(c.tool)}</code> only after you press the button · 5 s to undo<span class="sp"></span><span class="ac-file" title="Each card is a Markdown file in your workspace; the parked run waits in agent-state.db">${ic('doc', 11)}${esc(c.file)}</span></div>
@@ -169,7 +181,7 @@ J.page('ready', {
     <div class="card"><div class="lbl" style="margin-bottom:8px">Today</div><div class="col small" style="gap:6px"><div class="row"><span class="dot a"></span>${J.cards.filter((c) => c.status === 'open').length} waiting</div><div class="row"><span class="dot g"></span>${done} done</div><div class="row"><span class="dot m"></span>${J.cards.filter((c) => c.status === 'dismissed').length} dismissed · ${J.cards.filter((c) => c.status === 'snoozed').length} snoozed</div></div></div>
     ${notes.length ? `<div class="card"><div class="lbl" style="margin-bottom:8px">Learned from your edits</div><div class="col tiny sub" style="gap:6px">${notes.map((c) => `<span>${ic('brain', 11)} ${esc(c.styleNote)}</span>`).join('')}</div></div>` : ''}`; },
   ask(t) {
-    const c = cur(); if (!c || !c.draft) { J.toast({ kind: 'warn', title: 'Nothing to rewrite', body: 'This card has no text. Send or dismiss it.' }); return false; }
+    const c = cur(); if (!c || !(c.edited ?? c.draft)) { J.toast({ kind: 'warn', title: 'Nothing to rewrite', body: 'This card has no text. Send or dismiss it.' }); return false; }
     const base = c.edited ?? c.draft; let add = '';
     if (/kürz|short|kurz/i.test(t)) { const first = base.split('\n\n'); edit(c.id, { edited: [first[0], first[1].split('. ')[0] + '.', first[first.length - 1]].join('\n\n'), updated: null }); }
     else { add = /form|formular|anhang|attach/i.test(t) ? 'Das SEPA-Formular hängt an.' : t.replace(/^(add|füge|schreib)\s*/i, '').replace(/^./, (x) => x.toUpperCase()); const parts = base.split('\n\n'); if (parts.length < 3) parts[parts.length - 1] += ' ' + add; else parts.splice(parts.length - 1, 0, add); edit(c.id, { edited: parts.join('\n\n'), updated: add }); }
@@ -280,15 +292,20 @@ J.inp['ac-plan-day'] = (el) => {
   edit(c.id, { fields: { ...c.fields, days: days.sort((a, b) => a.day - b.day) } });
   J.refresh();
 };
+const needsText = (c) => {
+  J.toast({ kind: 'warn', title: J.t('Die Antwort hat noch keinen fertigen Text', 'This reply has no finished text yet'), body: J.t('Schreibe oder ergänze sie zuerst. Es wurde nichts gesendet.', 'Write or complete it first. Nothing was sent.') });
+  if (R.edit !== c.id) J.act['ac-edit']({ dataset: { c: c.id } });
+};
 J.act['ac-send'] = (el) => {
   const c = card(el.dataset.c); if (!c || c.status !== 'open') return;
+  if (isReply(c) && !replyText(c).trim()) return needsText(c);
   leave(c, 'out-up', async () => {
     R.edit = null;
     try {
       await decided(request('cards.decide', { id: c.id, decision: 'send', edits: { draft: c.edited ?? c.draft, ...(c.kind === 'workout_plan' ? { days: c.fields.days } : {}) } }));
       J.refresh();
       undoBar(c, c.kind === 'folder_migration' ? 'Renaming folders' : c.kind === 'file' ? 'Filing the invoice' : c.kind === 'automation' ? 'Turning on the automation' : c.kind === 'shift' ? 'Updating the calendar' : c.kind === 'workout_plan' ? 'Planning your week' : `Reply to ${c.to}`, 'send');
-    } catch (e) { await refresh('card').catch(() => {}); J.refresh(); actionError('Send was not started', e); }
+    } catch (e) { await refresh('card').catch(() => {}); J.refresh(); if (e?.code === 'unfinished_reply') needsText(c); else actionError('Send was not started', e); }
   });
 };
 // The brain reports the outcome once the parked run has finished (status done).
@@ -346,6 +363,6 @@ document.addEventListener('keydown', (e) => {
   if (inText) return;
   if (e.key === 'ArrowRight') J.act['ac-next']();
   else if (e.key === 'ArrowLeft') J.act['ac-prev']();
-  else if (e.key.toLowerCase() === 'e' && c.draft) { e.preventDefault(); J.act['ac-edit']({ dataset: { c: c.id } }); }
+  else if (e.key.toLowerCase() === 'e' && hasText(c)) { e.preventDefault(); J.act['ac-edit']({ dataset: { c: c.id } }); }
   else if (e.key === 'Backspace') { e.preventDefault(); J.act['ac-dismiss']({ dataset: { c: c.id } }); }
 });

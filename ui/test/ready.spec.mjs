@@ -18,3 +18,51 @@ test('prepared cards: review, edit, send, dismiss, snooze', async ({ page }) => 
   await test.step('light theme', async () => { await p.goto('/?page=ready&theme=light'); await p.waitForTimeout(600); await p.keyboard.press('ArrowRight'); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(400); });
   expect(errs).toEqual([]);
 });
+
+test('a mail reply without a draft: says why, can be written by hand, is never sent empty', async ({ page }) => {
+  const errs = watchErrors(page);
+  await page.goto('/?page=ready');
+  const put = (state) => page.evaluate(async (state) => {
+    const brain = await import('/brain.js');
+    await brain.request('store.apply', { entity: 'card', op: 'insert', data: { id: `m_${state}`, src: 'gmail', kind: 'email', tool: 'mail_reply', status: 'open', goal: '', title: `Termin ${state}`, why: 'Test', to: 'Kim', cta: 'Antwort senden', file: 'Prepared/x.md', draft: '', fields: { thread: 'none', draft_state: state } } });
+    await brain.refresh('card');
+    const { J } = await import('/core.js');
+    J.go('ready', { card: `m_${state}` });
+    J.refresh();
+  }, state);
+  const status = (id) => page.evaluate(async (id) => (await import('/brain.js')).read('card').find((c) => c.id === id).status, id);
+  const card = page.locator('.acard');
+  await expect(card).toBeVisible(); // sample data is loaded
+
+  for (const [state, text] of [['writing', /schreibt gerade|is writing/], ['no_model', /kein Chat-Modell|no chat model/], ['stopped', /beendet wurde|was closed/], ['no_answer', /nicht geklappt|did not work/]]) {
+    await put(state);
+    await expect(card.locator('.ac-note')).toHaveText(text);
+  }
+  await expect(card).not.toContainText('draft_state');
+  await card.locator('[data-act="ac-send"]').click();
+  await expect(card.locator('.ac-ta')).toBeFocused();
+  await card.locator('.ac-ta').fill('   ');
+  await card.locator('[data-act="ac-send"]').click();
+  expect(await status('m_no_answer')).toBe('open');
+  await card.locator('.ac-ta').fill('Dienstag passt.');
+  await card.locator('.ac-edit').click();
+  await expect(card.locator('.ac-draft .ac-body')).toHaveText('Dienstag passt.');
+  await expect(card.locator('.ac-note')).toHaveCount(0);
+  await card.locator('[data-act="ac-send"]').click();
+  await expect.poll(() => status('m_no_answer')).toBe('pending');
+
+  // The brain has the last word: old stand-in text, or an agent's card of another kind without text, opens the text field.
+  await page.evaluate(async () => {
+    const brain = await import('/brain.js');
+    await brain.request('store.apply', { entity: 'card', op: 'insert', data: { id: 'agent', src: 'gmail', kind: 'email', tool: 'gmail_send', status: 'open', goal: '', title: 'Karte vom Agenten', why: 'Test', to: 'Kim', cta: 'Senden', file: 'Prepared/y.md' } });
+    await brain.refresh('card');
+    const { J } = await import('/core.js');
+    J.go('ready', { card: 'agent' });
+    J.refresh();
+  });
+  await expect(card.locator('.ac-draft')).toHaveCount(0);
+  await card.locator('[data-act="ac-send"]').click();
+  await expect(card.locator('.ac-ta')).toBeFocused();
+  expect(await status('agent')).toBe('open');
+  expect(errs).toEqual([]);
+});
