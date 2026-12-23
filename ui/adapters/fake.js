@@ -143,6 +143,8 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     'briefing.acknowledge': () => ({ ok: true, seen: true }),
     'newsletter.get': () => {
       const defCfg = {
+        keywords: [],
+        summaries: false,
         title: 'Die Morgenausgabe',
         morningEnabled: true,
         time: '08:00',
@@ -193,6 +195,8 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       const enabled = (cfg.sections || []).filter((s) => s.enabled !== false);
       const edNum = (saved['newsletter.editions'] || []).length + 1;
       const isEvening = editionType === 'evening';
+      const keyword = (text) => (cfg.keywords || []).find((w) => text.toLowerCase().includes(w.toLowerCase())) || '';
+      const samplePhoto = (n) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="${[675, 800, 900][n % 3]}"><rect width="100%" height="100%" fill="hsl(${n * 47 % 360} 35% 62%)"/><circle cx="${300 + n * 90 % 600}" cy="380" r="210" fill="hsl(${n * 47 % 360} 40% 38%)"/></svg>`)}`;
       const pages = (isEvening
         ? [{ id: 'recap', name: 'Tagesrückblick', kicker: 'ABENDAUSGABE' }, { id: 'projects', name: 'Projekte & Code', kicker: 'PROJEKTE' }, ...enabled]
         : enabled
@@ -211,15 +215,26 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
             kicker: sec.kicker || sec.name.toUpperCase(),
             headline: isEvening ? `Abend-Update: ${sec.name}` : `Aktuelle Meldung aus ${sec.name}`,
             byline: `Kuratiert aus ${srcLabel} · ${now()}`,
-            paragraphs: [`Zusammenfassung der wichtigsten Entwicklung im Ressort ${sec.name}.`],
-            takeaway: 'Gespeichert in deiner Tagesausgabe — per Chat oder Vorlesen abrufbar.',
+            paragraphs: isEvening ? [`Zusammenfassung der wichtigsten Entwicklung im Ressort ${sec.name}.`] : [
+              `Das ist eine Beispielmeldung aus dem Ressort ${sec.name}. Sie zeigt, wie der Anfang eines Artikels in der Zeitung aussieht.`,
+              'Der zweite Absatz gibt mehr Hintergrund. In einer echten Ausgabe steht hier der Originaltext der Quelle, gekürzt am Ende eines Satzes.',
+              'Wer mehr wissen will, öffnet unten die Quelle oder fragt im Chat nach.',
+            ],
             sourceLabel: srcLabel,
             url: srcUrl,
-            imageUrl: '',
+            imageUrl: isEvening ? '' : samplePhoto(idx),
+            keyword: keyword(sec.name),
+            ...(cfg.summaries ? { summary: `Kurzfassung der Meldung aus ${sec.name} in einfachen Worten.` } : {}),
           },
-          items: empty ? [] : [
-            { headline: `Weitere Meldung in ${sec.name}`, text: 'Kurzüberblick aus deinen Quellen.', sourceLabel: srcLabel, url: srcUrl },
-          ],
+          items: empty ? [] : ['Zweite', 'Dritte', 'Vierte'].slice(0, isEvening ? 1 : 3).map((nth, k) => ({
+            headline: `${nth} Meldung in ${sec.name}`,
+            text: 'Kurzüberblick aus deinen Quellen.',
+            paragraphs: ['Kurzüberblick aus deinen Quellen.', 'Auch die weiteren Meldungen haben etwas Text.'],
+            sourceLabel: srcLabel,
+            url: srcUrl,
+            imageUrl: isEvening || k === 2 ? '' : samplePhoto(idx + k + 1),
+            keyword: '',
+          })),
           sourceCount: srcs.length,
           unreachableSources: (cfg.sources || []).filter((s) => s.section === sec.id && s.status === 'error').map((s) => ({ label: s.label, url: s.url, error: s.error || 'Nicht erreichbar' })),
         };
