@@ -39,7 +39,9 @@ key) receives:
 **Wikipedia** is used to fetch photos for photo cards, and websites' `favicon.ico` is fetched for source cards.
 
 **Websites** that you or the agent open or fetch (for example with its `web_fetch` tool) receive the usual
-request a browser would send.
+request a browser would send. For the newspaper in Updates, Tandem reads the feeds you set up, opens the chosen
+articles and loads their photos from the publishers' websites. If you turn on "Kurz gesagt", the text of the main
+stories also goes to your chat model, which writes the summary.
 
 **Search engines**: when the agent searches the web (its `web_search` tool) on a model from Anthropic, Anthropic
 runs the search. On other providers, or when that search fails, the search words go to DuckDuckGo and, if it

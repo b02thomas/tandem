@@ -8,6 +8,7 @@ import stat
 import sys
 import threading
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -190,7 +191,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     memory = Memory(config.home, store, dream_model=resolve_dream_model)
     user_tools = user_mcp_tools(senses) if senses else ()
     mail = mail_tools(store, SensesComposioClient(store, senses), cards=cards) if senses else ()
-    newsletter_code = NewsletterService(config.home, store, updates=updates)
+    newsletter_code = NewsletterService(config.home, store, updates=updates, summarize=_news_summarizer(config))
     briefing_code = BriefingService(config.home, store)
 
     def _run_morning_brief(row: dict[str, Any]) -> str:
@@ -491,6 +492,18 @@ def _model_commands(home: Path, senses: Senses | None) -> dict[str, Any]:
     return {"models.list": lambda _args: available(), "models.roles": get_roles, "models.set_role": set_role}
 
 
+def _news_summarizer(config: config_mod.Config) -> Callable[[str], Awaitable[str]]:
+    """Ask the user's chat model directly. It gets no tools, because the question contains text from strange websites."""
+    async def ask(prompt: str) -> str:
+        model_id, _notice = ModelSettings(config.home).resolve_role("chat")
+        if not model_id or ":" not in model_id:
+            raise CommandError("model_required", "Summaries need a chat model in Settings")
+        content = (await Models(config).chat_model(model_id).ainvoke(prompt)).content
+        return content if isinstance(content, str) else "".join(str(part.get("text", "")) if isinstance(part, dict) else str(part) for part in content)
+
+    return ask
+
+
 def _agent_model(agent: dict[str, Any], roles: dict[str, str], home: Path) -> str | dict[str, str | None] | None:
     if isinstance(agent.get("model"), str) and ":" in agent["model"]:
         return agent["model"]
@@ -727,7 +740,7 @@ def main() -> None:
     commands.update(modules.fitness.commands())
     commands.update(modules.updates.commands())
     briefing_svc = BriefingService(config.home, store)
-    newsletter_svc = NewsletterService(config.home, store, updates=modules.updates)
+    newsletter_svc = NewsletterService(config.home, store, updates=modules.updates, summarize=_news_summarizer(config))
     commands.update(briefing_svc.commands())
     commands.update(newsletter_svc.commands())
     try:

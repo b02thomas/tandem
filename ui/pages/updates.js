@@ -40,6 +40,8 @@ const U = {
   checkingSrc: '',
   srcErr: '',
   secErr: '',
+  openSecs: new Map(), // section id -> sources shown in Einrichten
+  pics: new Map(), // photo address -> its width/height, 0 when it cannot be shown
   savedMap: new Map(), // editionId -> projectName
   saveMenuOpen: false,
 };
@@ -285,6 +287,38 @@ function storyActions(ed, story, big = false) {
   </div>`;
 }
 
+const storyText = (s) => (s.paragraphs?.length ? s.paragraphs : [s.text]).filter(Boolean);
+const paragraphs = (s) => `<div class="body">${storyText(s).map((p) => `<p>${esc(p)}</p>`).join('')}</div>`;
+const keywordTag = (s) => (s.keyword ? `<span class="nz-kw" title="${t('Passt zu deinem Stichwort', 'Matches your keyword')}">${esc(s.keyword)}</span>` : '');
+const summaryBox = (s) => (s.summary ? `<div class="nz-you nz-short"><b>${t('Kurz gesagt', 'In short')}</b><span>${esc(s.summary)}</span></div>` : '');
+
+/* Photo of a story, or the dot pattern named by `kind`. `own` keeps the photo's own shape, so charts are not cut off. */
+function picture(s, { kind, page = 0, caption = false, own = false }) {
+  const ratio = U.pics.get(s.imageUrl);
+  const show = s.imageUrl && ratio !== 0;
+  const go = page ? `data-act="nz-page" data-idx="${page}"` : '';
+  if (!show) return kind ? `<figure class="nz-pic dots" ${go}><div>${plate(kind, 64, 27)}</div></figure>` : '';
+  return `<figure class="nz-pic" ${go} data-kind="${esc(kind || '')}" ${own ? `data-own ${ratio ? `style="--ar:${ratio}"` : ''}` : ''}>
+    <div><img src="${esc(s.imageUrl)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></div>
+    ${caption ? `<figcaption>${t('Bild', 'Photo')}: ${esc(s.sourceLabel || '')}</figcaption>` : ''}
+  </figure>`;
+}
+// Photos load on their own: remember their shape, and replace those that fail or are too small to look sharp.
+function onPicture(e) {
+  const fig = e.target.tagName === 'IMG' && e.target.closest('.nz-pic');
+  if (!fig) return;
+  const { naturalWidth: w, naturalHeight: h } = e.target;
+  const ok = e.type === 'load' && w >= 300;
+  const ratio = ok ? Math.max(1.3, Math.min(1.9, w / h)).toFixed(3) : 0;
+  U.pics.set(e.target.getAttribute('src'), ratio);
+  if (ok) { if ('own' in fig.dataset) fig.style.setProperty('--ar', ratio); return; }
+  if (!fig.dataset.kind) { fig.remove(); return; }
+  fig.classList.add('dots');
+  fig.innerHTML = `<div>${plate(fig.dataset.kind, 64, 27)}</div>`;
+}
+document.addEventListener('load', onPicture, true);
+document.addEventListener('error', onPicture, true);
+
 function renderFrontPage(ed) {
   const pages = ed.pages || [];
   const mast = `<header class="nz-mast"><h2>${esc(ed.title || t('Die Morgenausgabe', 'The morning edition'))}</h2><p><span>${esc(ed.dateLabel || '')}</span><span>${esc(ed.editionNo || '')}</span><span>${pages.length} ${t('Ressorts', 'sections')}</span></p></header>`;
@@ -303,35 +337,23 @@ function renderFrontPage(ed) {
       </div>
     </div>`;
   }
-  const first = nonEmpty[0];
-  const others = nonEmpty.slice(1, 4);
-  const briefs = nonEmpty
-    .flatMap(({ p, idx }) => (p.items || []).slice(0, 1).map((item) => ({ p, idx, item })))
-    .slice(0, 3);
-  const firstMedia = first.p.lead.imageUrl
-    ? `<figure class="nz-plate"><img src="${esc(first.p.lead.imageUrl)}" alt=""></figure>`
-    : `<div class="nz-plate" style="color:var(--dot)">${plate(first.p.id, 64, 21)}</div>`;
+  const [first, ...rest] = nonEmpty;
+  // Rows of two and three cards that always fill up
+  const wide = rest.length % 3 === 1 ? 4 : rest.length % 3 === 2 ? 2 : 0;
+  const isWide = (k) => (wide === 4 ? k < 2 || k >= rest.length - 2 : k < wide);
+  const ress = (p) => `<span class="ress">${esc(p.tab)}${keywordTag(p.lead)}</span>`;
+  const head = (cls, { p, idx }) => `<h3 class="${cls}"><button data-act="nz-page" data-idx="${idx + 1}">${esc(p.lead.headline)}</button></h3>`;
   return `${mast}
-    <div class="nz-front">
-      <article>
-        ${firstMedia}
-        <span class="ress">${esc(first.p.tab)}</span>
-        <h3 class="xl"><button data-act="nz-page" data-idx="${first.idx + 1}">${esc(first.p.lead.headline)}</button></h3>
-        <p class="body">${esc((first.p.lead.paragraphs || []).join(' '))}</p>
-        ${storyActions(ed, first.p.lead, true)}
-      </article>
-      <div class="side-col">
-        ${others.map(({ p, idx }) => `<article class="nz-side">
-          <span class="ress">${esc(p.tab)}</span>
-          <h3 class="m"><button data-act="nz-page" data-idx="${idx + 1}">${esc(p.lead.headline)}</button></h3>
-          <p class="small-b">${esc(((p.lead.paragraphs || [])[0] || '').split('. ')[0])}</p>
-        </article>`).join('')}
-      </div>
-    </div>
-    ${briefs.length ? `<div class="nz-three">${briefs.map(({ p, idx, item }) => `<article>
-      <span class="ress">${esc(p.tab)}</span>
-      <h3 class="s"><button data-act="nz-page" data-idx="${idx + 1}">${esc(item.headline)}</button></h3>
-      <p class="small-b">${esc(item.text || '')}</p>
+    <article class="nz-big">
+      ${picture(first.p.lead, { kind: first.p.id, page: first.idx + 1, caption: true })}
+      ${ress(first.p)}${head('xxl', first)}
+      ${summaryBox(first.p.lead)}${paragraphs(first.p.lead)}
+      ${storyActions(ed, first.p.lead, true)}
+    </article>
+    ${rest.length ? `<div class="nz-cards">${rest.map((x, k) => `<article class="${rest.length === 1 ? 'one' : isWide(k) ? '' : 't'}">
+      ${picture(x.p.lead, { kind: x.p.id, page: x.idx + 1 })}
+      ${ress(x.p)}${head(isWide(k) ? 'l' : 'm', x)}
+      <p class="small-b nz-clamp">${x.p.lead.summary ? `<b>${t('Kurz gesagt', 'In short')}:</b> ${esc(x.p.lead.summary)}` : esc(storyText(x.p.lead).join(' '))}</p>
     </article>`).join('')}</div>` : ''}`;
 }
 
@@ -350,27 +372,24 @@ function renderSectionPage(ed, p) {
       <button class="btn" data-act="upd-setup">${t('Quellen prüfen', 'Check sources')}</button>
     </div>`;
   }
-  const media = p.lead.imageUrl
-    ? `<figure class="nz-plate"><img src="${esc(p.lead.imageUrl)}" alt=""></figure>`
-    : `<div class="nz-plate" style="color:var(--dot)">${plate(p.id, 44, 30)}</div>`;
   const watchCard = watch.length ? `<article>
     <h3 class="s">${t('Deine Watchlist', 'Your watchlist')}</h3>
     <table class="nz-watch"><tbody>${watch.map((w) => `<tr><th scope="row">${esc(w.sym || w)}</th><td>${w.val ? esc(w.val) : t('kein Kurs', 'no price')}</td></tr>`).join('')}</tbody></table>
   </article>` : '';
+  const story = (s) => `<article>${picture(s, { caption: true, own: true })}${keywordTag(s)}<h3 class="m">${esc(s.headline)}</h3>
+    ${storyText(s).map((x) => `<p class="small-b">${esc(x)}</p>`).join('')}${storyActions(ed, s, false)}</article>`;
+  const below = watchCard ? items : items.slice(1);
   return `${header}
-    <article class="nz-lead">
+    <article class="nz-sl">
       <div>
-        <h3 class="xl">${esc(p.lead.headline)}</h3>
-        <p class="body">${esc((p.lead.paragraphs || []).join(' '))}</p>
+        ${keywordTag(p.lead)}<h3 class="xl">${esc(p.lead.headline)}</h3>
+        ${summaryBox(p.lead)}${paragraphs(p.lead)}
         ${p.lead.takeaway ? `<div class="nz-you"><b>${t('Was das für dich heißt', 'What this means for you')}</b><span>${esc(p.lead.takeaway)}</span></div>` : ''}
         ${storyActions(ed, p.lead, true)}
       </div>
-      ${media}
+      <div class="media">${picture(p.lead, { kind: p.id, caption: true, own: true })}${watchCard || (items[0] ? story(items[0]) : '')}</div>
     </article>
-    ${(items.length || watchCard) ? `<div class="nz-three">
-      ${items.map((it) => `<article><h3 class="s">${esc(it.headline)}</h3><p class="small-b">${esc(it.text || '')}</p>${storyActions(ed, it, false)}</article>`).join('')}
-      ${watchCard}
-    </div>` : ''}`;
+    ${below.length ? `<div class="nz-more" style="--c:${below.length === 4 ? 2 : Math.min(3, below.length)}">${below.map(story).join('')}</div>` : ''}`;
 }
 
 function renderReader() {
@@ -414,6 +433,7 @@ function renderSetup() {
   const srcs = Array.isArray(cfg.sources) ? cfg.sources : [];
   const days = Array.isArray(cfg.days) && cfg.days.length === 7 ? cfg.days : [1, 1, 1, 1, 1, 1, 0];
   const watch = Array.isArray(cfg.watchlist) ? cfg.watchlist : [];
+  const keywords = Array.isArray(cfg.keywords) ? cfg.keywords : [];
   const time = cfg.time || '08:00';
   const eveningTime = cfg.eveningTime || '20:00';
   const morningOn = cfg.morningEnabled !== false;
@@ -426,32 +446,21 @@ function renderSetup() {
 
   return `<div class="ns">
     <div>
-      <section data-nl-sections>
-        <h2>${t('Ressorts', 'Sections')}</h2>
-        <p class="hint">${t('Die Reihenfolge gilt auch beim Vorlesen. Du kannst jederzeit eigene Ressorts hinzufügen.', 'The order also applies when reading aloud. You can add your own sections at any time.')}</p>
+      <section data-nl-sections data-nl-sources>
+        <h2>${t('Ressorts und Quellen', 'Sections and sources')}</h2>
+        <p class="hint">${t('Die Reihenfolge gilt auch in der Zeitung und beim Vorlesen. Klicke auf ein Ressort, um seine Quellen zu sehen.', 'The order also applies in the paper and when reading aloud. Click a section to see its sources.')}</p>
         <div class="n-list">
           ${secs.map((sec, i) => {
-            const count = srcs.filter((s) => s.section === sec.id).length;
-            return `<div class="n-row" data-nl-sec="${esc(sec.id)}">
-              <span class="grow"><b>${esc(sec.name)}</b><small>${srcCountLabel(count)}</small></span>
+            const own = srcs.map((s, n) => [s, n]).filter(([s]) => s.section === sec.id);
+            const broken = own.filter(([s]) => s.status === 'error').length;
+            const open = U.openSecs.get(sec.id) ?? broken > 0;
+            return `<div class="ns-sec" data-nl-sec="${esc(sec.id)}"><div class="n-row">
+              <button class="ns-open" data-act="nl-sec-open" data-s="${esc(sec.id)}" aria-expanded="${open}">${ic('chev', 14)}<span><b>${esc(sec.name)}</b><small>${srcCountLabel(own.length)}${broken ? ` <span class="t-warn">${t(`${broken} nicht erreichbar`, `${broken} unreachable`)}</span>` : ''}</small></span></button>
               <button class="btn sm ghost" data-act="nl-sec-up" data-i="${i}" ${i ? '' : 'disabled'} aria-label="${esc(sec.name)}: ${t('nach oben', 'move up')}">${t('Nach oben', 'Move up')}</button>
               <button class="tog ${sec.enabled !== false ? 'on' : ''}" data-act="nl-sec-tog" data-i="${i}" role="switch" aria-checked="${sec.enabled !== false}" aria-label="${esc(sec.name)}"></button>
               ${secs.length > 1 ? `<button class="ib sm" data-act="nl-sec-rm" data-i="${i}" title="${t('Ressort entfernen', 'Remove section')}" aria-label="${t('Ressort entfernen', 'Remove section')}: ${esc(sec.name)}">${ic('trash', 14)}</button>` : ''}
-            </div>`;
-          }).join('')}
-        </div>
-        <form class="ns-add" data-nl-form="sec" novalidate>
-          <input class="n-field" name="name" id="nl-sec-in" aria-label="${t('Name des neuen Ressorts', 'Name of the new section')}" placeholder="${t('Neues Ressort hinzufügen, z. B. Radsport oder Politik', 'Add a new section, e.g. Cycling or Politics')}">
-          <button class="btn" type="submit">${ic('plus', 13)}${t('Ressort hinzufügen', 'Add section')}</button>
-        </form>
-        ${U.secErr ? `<p class="n-err" role="alert">${esc(U.secErr)}</p>` : ''}
-      </section>
-
-      <section data-nl-sources>
-        <h2>${t('Quellen', 'Sources')}</h2>
-        <p class="hint">${t('Websites und RSS-/Atom-Feeds. Jede Quelle zeigt ihren letzten Prüfstatus.', 'Websites and RSS/Atom feeds. Each source shows its last check status.')}</p>
-        <div class="n-list">
-          ${srcs.map((s, i) => {
+            </div>
+            ${open ? `<div class="ns-srcs">${own.map(([s, i]) => {
             const bad = s.status === 'error';
             const checking = U.checkingSrc === (s.id || s.url);
             const statusHtml = bad
@@ -462,11 +471,18 @@ function renderSetup() {
               <select class="inp ns-sec-sel" data-in="nl-src-sec" data-i="${i}" aria-label="${t('Ressort für Quelle', 'Section for source')}">
                 ${secs.map((sec) => `<option value="${esc(sec.id)}" ${s.section === sec.id ? 'selected' : ''}>${esc(sec.name)}</option>`).join('')}
               </select>
-              ${statusHtml}
               <button class="ib sm" data-act="nl-src-rm" data-i="${i}" title="${t('Quelle entfernen', 'Remove source')}" aria-label="${t('Quelle entfernen', 'Remove source')}: ${esc(s.label || s.url)}">${ic('trash', 14)}</button>
+              <div class="ns-state">${statusHtml}</div>
             </div>`;
-          }).join('') || `<p class="n-hint" style="padding:10px 0">${t('Noch keine Quellen eingetragen.', 'No sources added yet.')}</p>`}
+            }).join('') || `<p class="n-hint">${t('Noch keine Quelle in diesem Ressort.', 'No source in this section yet.')}</p>`}</div>` : ''}
+            </div>`;
+          }).join('')}
         </div>
+        <form class="ns-add" data-nl-form="sec" novalidate>
+          <input class="n-field" name="name" id="nl-sec-in" aria-label="${t('Name des neuen Ressorts', 'Name of the new section')}" placeholder="${t('Neues Ressort hinzufügen, z. B. Radsport oder Politik', 'Add a new section, e.g. Cycling or Politics')}">
+          <button class="btn" type="submit">${ic('plus', 13)}${t('Ressort hinzufügen', 'Add section')}</button>
+        </form>
+        ${U.secErr ? `<p class="n-err" role="alert">${esc(U.secErr)}</p>` : ''}
         <form class="ns-add" data-nl-form="src" novalidate>
           <input class="n-field" name="u" id="nl-src-in" aria-label="${t('Adresse der neuen Quelle', 'Address of the new source')}" placeholder="${t('Adresse einer Website oder eines RSS-Feeds', 'Address of a website or RSS feed')}">
           <select class="inp ns-sec-sel" name="sec" aria-label="${t('Ressort wählen', 'Choose section')}">
@@ -475,6 +491,24 @@ function renderSetup() {
           <button class="btn" type="submit">${t('Hinzufügen', 'Add')}</button>
         </form>
         ${U.srcErr ? `<p class="n-err" role="alert">${esc(U.srcErr)}</p>` : ''}
+      </section>
+
+      <section data-nl-keywords>
+        <h2>${t('Stichwörter', 'Keywords')}</h2>
+        <p class="hint">${t('Meldungen mit diesen Wörtern stehen in ihrem Ressort oben und sind markiert. Alle anderen Meldungen bleiben.', 'Stories with these words move to the top of their section and are marked. All other stories stay.')}</p>
+        ${keywords.length ? `<div class="ns-chips">${keywords.map((w, i) => `<span>${esc(w)}<button type="button" data-act="nl-unkw" data-i="${i}" aria-label="${esc(w)} ${t('entfernen', 'remove')}">${ic('x', 12)}</button></span>`).join('')}</div>` : ''}
+        <form class="ns-add" data-nl-form="keyword" novalidate>
+          <input class="n-field" name="w" id="nl-kw-in" maxlength="40" aria-label="${t('Stichwort hinzufügen', 'Add a keyword')}" placeholder="${t('z. B. Batterie oder ein Vereinsname', 'e.g. battery or the name of a club')}">
+          <button class="btn" type="submit">${t('Hinzufügen', 'Add')}</button>
+        </form>
+      </section>
+
+      <section>
+        <h2>${t('Zusammenfassung', 'Summary')}</h2>
+        <div class="n-list"><div class="n-row">
+          <span class="grow"><b>${t('„Kurz gesagt“ bei jeder Hauptmeldung', '“In short” for every main story')}</b><small class="ns-wrap">${t('Dein Chat-Modell schreibt 2 bis 3 deutsche Sätze dazu. Der Originaltext bleibt darunter stehen. Eine Anfrage an das Modell pro Ausgabe.', 'Your chat model adds 2 to 3 German sentences. The original text stays below. One request to the model per edition.')}</small></span>
+          <button class="tog ${cfg.summaries ? 'on' : ''}" data-act="nl-sum" role="switch" aria-checked="${cfg.summaries === true}" aria-label="${t('Zusammenfassung schreiben', 'Write a summary')}"></button>
+        </div></div>
       </section>
 
       <section>
@@ -590,20 +624,22 @@ J.act['upd-setup-back'] = () => {
   J.refresh();
 };
 J.act['upd-ed-paper'] = (el) => { U.paper = el.dataset.v === 'paper'; J.refresh(); };
-J.act['nz-page'] = (el) => {
-  U.pageIdx = Number(el.dataset.idx || 0);
+function showPage() {
   J.refresh();
   const z = document.getElementById('nz');
   if (z) z.scrollTop = 0;
+  document.querySelector('.nz-pager [aria-current]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+}
+J.act['nz-page'] = (el) => {
+  U.pageIdx = Number(el.dataset.idx || 0);
+  showPage();
 };
 J.act['nz-step'] = (el) => {
   const ed = activeEdition();
   if (!ed) return;
   const max = maxPageIdx(ed);
   U.pageIdx = Math.max(0, Math.min(max, U.pageIdx + Number(el.dataset.v || 0)));
-  J.refresh();
-  const z = document.getElementById('nz');
-  if (z) z.scrollTop = 0;
+  showPage();
 };
 J.act['nz-deep'] = (el) => {
   const h = (el.dataset.h || '').trim();
@@ -694,6 +730,7 @@ J.act['nl-src-retry'] = async (el) => {
   const src = (U.cfg?.sources || [])[i];
   if (!src) return;
   U.checkingSrc = src.id || src.url;
+  U.openSecs.set(src.section, true);
   J.refresh();
   try {
     const res = await request('newsletter.check_source', { id: src.id, url: src.url });
@@ -799,6 +836,21 @@ J.act['nl-unwatch'] = (el) => {
   J.toast({ kind: 'ok', title: t(`${w} entfernt`, `${w} removed`) });
 };
 
+J.act['nl-unkw'] = (el) => {
+  const keywords = (U.cfg?.keywords || []).filter((_, i) => i !== Number(el.dataset.i));
+  U.cfg = { ...U.cfg, keywords };
+  saveNewsletter({ keywords });
+};
+J.act['nl-sum'] = () => {
+  const summaries = U.cfg?.summaries !== true;
+  U.cfg = { ...U.cfg, summaries };
+  saveNewsletter({ summaries });
+};
+J.act['nl-sec-open'] = (el) => {
+  U.openSecs.set(el.dataset.s, el.getAttribute('aria-expanded') !== 'true');
+  J.refresh();
+};
+
 J.act['upd-act'] = async (el) => {
   U.busy = el.dataset.u;
   J.refresh();
@@ -883,11 +935,22 @@ document.addEventListener('submit', (e) => {
       return;
     }
     U.srcErr = '';
+    U.openSecs.set(sec, true);
     const host = cleaned.split('/')[0];
     srcs.push({ id: 'src-' + J.uid(), kind: 'RSS', section: sec, label: host, url, status: 'new' });
     U.cfg = { ...U.cfg, sources: srcs };
     saveNewsletter({ sources: srcs });
     J.toast({ kind: 'ok', title: t('Quelle hinzugefügt', 'Source added'), body: host });
+    return;
+  }
+  if (kind === 'keyword') {
+    const w = String(form.elements.w?.value || '').trim();
+    const keywords = [...(U.cfg?.keywords || [])];
+    form.reset();
+    if (!w || keywords.some((k) => k.toLowerCase() === w.toLowerCase())) return;
+    keywords.push(w);
+    U.cfg = { ...U.cfg, keywords };
+    saveNewsletter({ keywords });
     return;
   }
   if (kind === 'watch') {

@@ -108,3 +108,82 @@ test('Settings opens on Sprache with German default and switches shell language 
 
   expect(errs).toEqual([]);
 });
+
+test('Zeitung shows every Ressort with photo and text, a broken photo becomes the dot pattern', async ({ page }) => {
+  const errs = watchErrors(page);
+  await page.goto('/?page=updates');
+  await page.click('#page-h [data-act="upd-setup"]');
+  for (const name of ['Chemie', 'Fußball', 'Radsport', 'Musik', 'Theater']) {
+    await page.fill('#nl-sec-in', name);
+    await page.click('[data-nl-form="sec"] button[type="submit"]');
+    await page.fill('#nl-src-in', `${name.toLowerCase().replace('ß', 'ss')}.example/rss`);
+    await page.selectOption('[data-nl-form="src"] select[name="sec"]', { label: name });
+    await page.click('[data-nl-form="src"] button[type="submit"]');
+  }
+  await page.click('#page-h [data-act="upd-run-now"][data-edtype="morning"]');
+
+  // One big story and one card for each of the other seven sections
+  await expect(page.locator('.nz-big .nz-pic img')).toBeVisible();
+  await expect(page.locator('.nz-big .body p')).toHaveCount(3);
+  await expect(page.locator('.nz-cards article')).toHaveCount(7);
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.locator('#nz').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // A photo that cannot be loaded stays replaced, also after the page is drawn again
+  await page.locator('.nz-big .nz-pic img').evaluate((img) => { img.dataset.src = img.src; img.dispatchEvent(new Event('error')); });
+  await expect(page.locator('.nz-big .nz-pic.dots svg')).toBeVisible();
+  await page.click('#page-h [data-act="upd-ed-paper"][data-v="dark"]');
+  await expect(page.locator('.nz-big .nz-pic.dots svg')).toBeVisible();
+
+  // Section page: paragraphs, photo with its source, further stories with text
+  await page.locator('.nz-cards h3 button').nth(1).click();
+  await expect(page.locator('.nz-sl .body p')).toHaveCount(3);
+  await expect(page.locator('.nz-sl figcaption').first()).toContainText('Bild: ');
+  await expect(page.locator('#nz article h3')).toHaveCount(4);
+  await expect(page.locator('.nz-kw, .nz-short')).toHaveCount(0);
+  expect(errs).toEqual([]);
+});
+
+test('Einrichten: keywords mark stories and the summary switch adds "Kurz gesagt"', async ({ page }) => {
+  const errs = watchErrors(page);
+  await page.goto('/?page=updates');
+  await page.click('#page-h [data-act="upd-setup"]');
+  await expect(page.locator('[data-act="nl-sum"]')).toHaveAttribute('aria-checked', 'false');
+
+  await page.fill('#nl-kw-in', 'Aktien');
+  await page.press('#nl-kw-in', 'Enter');
+  await page.fill('#nl-kw-in', 'aktien');
+  await page.press('#nl-kw-in', 'Enter');
+  await expect(page.locator('[data-nl-keywords] .ns-chips span')).toHaveCount(1);
+  await page.fill('#nl-kw-in', 'NFL');
+  await page.press('#nl-kw-in', 'Enter');
+  await page.click('[data-act="nl-unkw"][data-i="1"]');
+  await expect(page.locator('[data-nl-keywords] .ns-chips')).toHaveText('Aktien');
+  await page.click('[data-act="nl-sum"]');
+  await expect(page.locator('[data-act="nl-sum"]')).toHaveAttribute('aria-checked', 'true');
+
+  await page.click('#page-h [data-act="upd-run-now"][data-edtype="morning"]');
+  await expect(page.locator('.nz-cards .nz-kw')).toHaveText(['Aktien']);
+  await expect(page.locator('.nz-big .nz-short')).toContainText('Kurz gesagt');
+  await expect(page.locator('.nz-cards')).toContainText('Kurz gesagt:');
+  expect(errs).toEqual([]);
+});
+
+test('Einrichten keeps the sources of a Ressort folded, except when one has a problem', async ({ page }) => {
+  await page.goto('/?page=updates');
+  await page.click('#page-h [data-act="upd-setup"]');
+  await expect(page.locator('[data-nl-sec="world"] [data-nl-src]')).toHaveCount(2);
+  // The name of a source stays readable next to its error message
+  for (const name of await page.locator('[data-nl-sec="world"] [data-nl-src] b').all()) {
+    expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  }
+  await expect(page.locator('[data-nl-sec="ai"] [data-nl-src]')).toHaveCount(0);
+  await page.click('[data-nl-sec="ai"] [data-act="nl-sec-open"]');
+  await expect(page.locator('[data-nl-sec="ai"] [data-act="nl-sec-open"]')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('[data-nl-sec="ai"] [data-nl-src]')).toHaveCount(2);
+  await page.locator('[data-nl-sec="ai"] [data-act="nl-src-rm"]').first().click();
+  await expect(page.locator('[data-nl-sec="ai"] [data-nl-src]')).toHaveCount(1);
+});

@@ -15,6 +15,7 @@ from tandem_brain.automations import Automations, is_catchup_due
 from tandem_brain.briefing import BriefingService, acknowledge, build_morning_briefing, save_config as save_brief_cfg
 from tandem_brain.harness.sandbox import build_seatbelt_profile, sandbox_exec_path, wrap_command
 from tandem_brain.icm import build_context
+from tandem_brain.news_stories import parse_feed_xml
 from tandem_brain.newsletter import (
     NewsletterService,
     build_edition,
@@ -22,7 +23,6 @@ from tandem_brain.newsletter import (
     get_config,
     build_podcast_script,
     build_pre_meeting_dossier,
-    parse_feed_xml,
     save_edition_to_project,
 )
 from tandem_brain.safety.policy import evaluate_command

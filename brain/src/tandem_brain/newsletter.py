@@ -1,7 +1,7 @@
 """Newsletter, multi-page newspaper editions, Pre-Meeting-Dossiers & `news.podcast` tool (Phase 8 M35 · T35.3).
 
 Features:
-- SSRF-safe RSS/Atom fetcher extracting headline, link, summary and optional `og:image`/enclosure image URL.
+- Stories with photo and original text come from `news_stories`; an optional summary comes from the user's own model.
 - Multi-page edition builder (`AI & Agents`, `Aktien & Depot`, `Welt & Wirtschaft` from public RSS feeds).
 - Pre-Meeting-Dossier generator reusing the exact same editorial reader format in `Updates`.
 - Saving any edition/dossier directly into `Projekte/<folder>/context/` so agents can reuse it as context.
@@ -11,23 +11,18 @@ Features:
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
-import html as html_lib
-import ipaddress
 from pathlib import Path
 import re
-import socket
 import subprocess
 from typing import Any
 from urllib.parse import urlparse
 import uuid
-import xml.etree.ElementTree as ET
-
-import httpx
 
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import CONTEXT, pick
+from tandem_brain.news_stories import arrange, cut, fetch_rss_with_status, pick_stories, read_articles, strip_html, summarize
 from tandem_brain.store import Store
 
 SETTINGS_KEY = "newsletter.config"
@@ -60,6 +55,8 @@ DEFAULT_NEWSLETTER_CONFIG: dict[str, Any] = {
         {"id": "src-ts-ausland", "kind": "RSS", "section": "world", "label": "tagesschau Ausland", "url": "https://www.tagesschau.de/ausland/index~rss2.xml"},
     ],
     "watchlist": [],
+    "keywords": [],
+    "summaries": False,
 }
 
 # Defaults up to v0.2.21 that are dead or carry neither photos nor text -> id of the default that replaces them.
@@ -93,123 +90,6 @@ def _slug_section_id(name: str, existing: set[str]) -> str:
         cand = f"{base}-{n}"
         n += 1
     return cand
-
-
-def _is_safe_url(url: str) -> bool:
-    try:
-        parsed = urlparse(str(url or "").strip())
-    except ValueError:
-        return False
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return False
-    host = parsed.hostname.lower()
-    if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local"):
-        return False
-    try:
-        for info in socket.getaddrinfo(host, None):
-            ip = ipaddress.ip_address(info[4][0])
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-                return False
-    except OSError:
-        return False
-    return True
-
-
-def _strip_html(text: str) -> str:
-    clean = re.sub(r"<[^>]+>", " ", text or "")
-    return re.sub(r"\s+", " ", html_lib.unescape(clean)).strip()
-
-
-def _extract_image(node: ET.Element) -> str:
-    for tag in ("{http://search.yahoo.com/mrss/}content", "{http://search.yahoo.com/mrss/}thumbnail", "enclosure"):
-        el = node.find(tag)
-        if el is not None:
-            url = (el.attrib.get("url") or "").strip()
-            if url.startswith(("http://", "https://")):
-                return url
-    desc = node.findtext("description") or node.findtext("{http://www.w3.org/2005/Atom}summary") or ""
-    m = re.search(r'<img[^>]+src=["\'](https?://[^"\']+)["\']', desc, re.IGNORECASE)
-    return m.group(1) if m else ""
-
-
-def parse_feed_xml(xml_text: str, *, source_label: str = "Feed", limit: int = 5) -> list[dict[str, str]]:
-    """Parse RSS 2.0 or Atom XML safely into normalized news items."""
-    try:
-        root = ET.fromstring(xml_text)
-    except ET.ParseError:
-        return []
-    out: list[dict[str, str]] = []
-    # RSS 2.0
-    for item in root.findall(".//item")[:limit]:
-        title = _strip_html(item.findtext("title") or "")
-        link = (item.findtext("link") or "").strip()
-        desc = _strip_html(item.findtext("description") or "")[:280]
-        if title:
-            # Prefix bare version tags (e.g. GitHub Release feeds like "v2.1.353") with the source label.
-            if re.fullmatch(r"v?\d+\.\d+(?:\.\d+)*(?:[-+][A-Za-z0-9.]+)?", title) and source_label:
-                title = f"{source_label}: {title}"
-            out.append({
-                "headline": title,
-                "text": desc or "Weitere Details in der Originalquelle.",
-                "url": link if link.startswith(("http://", "https://")) else "#",
-                "sourceLabel": source_label,
-                "imageUrl": _extract_image(item),
-            })
-    if out:
-        return out
-    # Atom
-    ns = "{http://www.w3.org/2005/Atom}"
-    for entry in root.findall(f".//{ns}entry")[:limit]:
-        title = _strip_html(entry.findtext(f"{ns}title") or "")
-        link_el = entry.find(f"{ns}link")
-        link = (link_el.attrib.get("href") if link_el is not None else "") or ""
-        summary = _strip_html(entry.findtext(f"{ns}summary") or entry.findtext(f"{ns}content") or "")[:280]
-        if title:
-            if re.fullmatch(r"v?\d+\.\d+(?:\.\d+)*(?:[-+][A-Za-z0-9.]+)?", title) and source_label:
-                title = f"{source_label}: {title}"
-            out.append({
-                "headline": title,
-                "text": summary or "Weitere Details in der Originalquelle.",
-                "url": link if link.startswith(("http://", "https://")) else "#",
-                "sourceLabel": source_label,
-                "imageUrl": _extract_image(entry),
-            })
-    return out
-
-
-async def fetch_rss_with_status(url: str, *, source_label: str = "Feed", limit: int = 4) -> tuple[list[dict[str, str]], str | None]:
-    from urllib.parse import urljoin
-
-    current = str(url or "").strip()
-    if not _is_safe_url(current):
-        return [], "Ungültige oder gesperrte Adresse"
-    try:
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False, headers={"User-Agent": "Tandem/1.0"}) as client:
-            for _ in range(4):
-                resp = await client.get(current)
-                if resp.status_code in (301, 302, 303, 307, 308):
-                    loc = (resp.headers.get("location") or "").strip()
-                    if not loc:
-                        return [], "Leere Weiterleitung"
-                    nxt = urljoin(current, loc)
-                    if not _is_safe_url(nxt):
-                        return [], "Weiterleitung nicht erlaubt"
-                    current = nxt
-                    continue
-                if resp.status_code != 200:
-                    return [], f"HTTP {resp.status_code}"
-                items = parse_feed_xml(resp.text, source_label=source_label, limit=limit)
-                if not items:
-                    return [], "Keine Meldungen im Feed gefunden"
-                return items, None
-            return [], "Zu viele Weiterleitungen"
-    except Exception:
-        return [], "Quelle nicht erreichbar"
-
-
-async def fetch_rss_items(url: str, *, source_label: str = "Feed", limit: int = 4) -> list[dict[str, str]]:
-    items, _err = await fetch_rss_with_status(url, source_label=source_label, limit=limit)
-    return items
 
 
 def _normalize_sections(raw_sections: Any) -> list[dict[str, Any]]:
@@ -290,6 +170,11 @@ def _replace_old_defaults(sources: list[dict[str, Any]]) -> list[dict[str, Any]]
     return out
 
 
+def _normalize_keywords(raw: Any) -> list[str]:
+    words = {word.casefold(): word for x in reversed(raw if isinstance(raw, list) else []) if (word := str(x).strip()[:40])}
+    return list(words.values())[::-1][:20]
+
+
 def _normalize_custom_editions(raw: Any) -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         return []
@@ -326,9 +211,10 @@ def get_config(store: Store) -> dict[str, Any]:
     cfg["sources"] = [dict(s) for s in DEFAULT_NEWSLETTER_CONFIG["sources"]]
     cfg["watchlist"] = list(DEFAULT_NEWSLETTER_CONFIG["watchlist"])
     cfg["days"] = list(DEFAULT_NEWSLETTER_CONFIG["days"])
+    cfg["keywords"] = []
     cfg["customEditions"] = []
     if isinstance(raw, dict):
-        for k in ("title", "schedule", "catchUp", "project", "style", "morningEnabled", "eveningEnabled"):
+        for k in ("title", "schedule", "catchUp", "project", "style", "morningEnabled", "eveningEnabled", "summaries"):
             if k in raw and raw[k] is not None:
                 cfg[k] = raw[k]
         if "time" in raw and raw["time"] is not None:
@@ -355,12 +241,13 @@ def get_config(store: Store) -> dict[str, Any]:
             cfg["sources"] = _replace_old_defaults(cleaned)
         if isinstance(raw.get("watchlist"), list):
             cfg["watchlist"] = [str(x).strip() for x in raw["watchlist"] if str(x).strip()]
+        cfg["keywords"] = _normalize_keywords(raw.get("keywords"))
     return cfg
 
 
 def save_config(store: Store, patch: dict[str, Any]) -> dict[str, Any]:
     cfg = get_config(store)
-    for k in ("title", "schedule", "catchUp", "project", "style", "morningEnabled", "eveningEnabled"):
+    for k in ("title", "schedule", "catchUp", "project", "style", "morningEnabled", "eveningEnabled", "summaries"):
         if k in patch and patch[k] is not None:
             cfg[k] = patch[k]
     if "time" in patch and patch["time"] is not None:
@@ -395,6 +282,8 @@ def save_config(store: Store, patch: dict[str, Any]) -> dict[str, Any]:
         ]
     if isinstance(patch.get("watchlist"), list):
         cfg["watchlist"] = [str(x).strip()[:40] for x in patch["watchlist"] if str(x).strip()][:12]
+    if "keywords" in patch:
+        cfg["keywords"] = _normalize_keywords(patch["keywords"])
     store.settings_set({SETTINGS_KEY: cfg}, by="you")
     # Sync scheduled Morning & Evening Newsletter automations so Einrichten directly drives the scheduler.
     for auto_id, enabled_key, time_val in (
@@ -457,16 +346,33 @@ def _save_source_status(store: Store, checked: list[dict[str, Any]]) -> None:
     store.settings_set({SETTINGS_KEY: config}, by="system")
 
 
-def _dedupe(items: list[dict[str, str]]) -> list[dict[str, str]]:
+async def _fetch_sources(sources: list[dict[str, Any]]) -> list[tuple[list[dict[str, Any]], str | None]]:
+    results = await asyncio.gather(
+        *(fetch_rss_with_status(str(src.get("url") or ""), source_label=str(src.get("label") or "Feed"), limit=12) for src in sources),
+        return_exceptions=True,
+    )
+    return [([], "Quelle nicht erreichbar") if isinstance(result, BaseException) else result for result in results]
+
+
+async def _section_stories(
+    section_ids: list[str], sources: list[dict[str, Any]], results: list[tuple[list[dict[str, Any]], str | None]], cfg: dict[str, Any], moment: datetime,
+) -> dict[str, list[dict[str, Any]]]:
+    """Up to four finished stories per section, the main one first."""
     seen: set[str] = set()
-    out: list[dict[str, str]] = []
-    for it in items:
-        key = re.sub(r"\W+", "", str(it.get("headline") or "").casefold())[:64]
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        out.append(it)
-    return out
+    picked = {
+        sid: pick_stories(
+            [stories for src, (stories, _err) in zip(sources, results) if stories and str(src.get("section") or section_ids[0]) == sid],
+            seen=seen, now=moment, keywords=cfg.get("keywords") or (),
+        )
+        for sid in section_ids
+    }
+    await read_articles([story for stories in picked.values() for story in stories])
+    return {sid: arrange(stories) for sid, stories in picked.items()}
+
+
+def _news_lead(story: dict[str, Any], kicker: str, moment: datetime) -> dict[str, Any]:
+    lead = {key: value for key, value in story.items() if key != "text"}
+    return {"kicker": kicker, "byline": f"Kuratiert aus {story['sourceLabel']} · {moment.strftime('%H:%M')}", **lead}
 
 
 async def build_edition(
@@ -482,7 +388,7 @@ async def build_edition(
     if not sections:
         sections = [dict(s) for s in DEFAULT_SECTIONS]
     section_ids = [s["id"] for s in sections]
-    by_section: dict[str, list[dict[str, str]]] = {sid: [] for sid in section_ids}
+    by_section: dict[str, list[dict[str, Any]]] = {}
     unreachable_by_section: dict[str, list[dict[str, str]]] = {sid: [] for sid in section_ids}
 
     sources = [dict(s) for s in (cfg.get("sources") or []) if isinstance(s, dict) and s.get("url")]
@@ -491,17 +397,9 @@ async def build_edition(
     checked_at = moment.strftime("%H:%M")
 
     if fetch_live and sources:
-        tasks = [
-            fetch_rss_with_status(str(src.get("url") or ""), source_label=str(src.get("label") or "Feed"), limit=4)
-            for src in sources
-        ]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        for src, result in zip(sources, results):
+        results = await _fetch_sources(sources)
+        for src, (fetched, err) in zip(sources, results):
             sec = str(src.get("section") or section_ids[0])
-            if isinstance(result, Exception):
-                fetched, err = [], "Quelle nicht erreichbar"
-            else:
-                fetched, err = result
             src["lastChecked"] = checked_at
             src["storyCount"] = len(fetched)
             if err:
@@ -517,9 +415,9 @@ async def build_edition(
                 src["status"] = "ok"
                 src.pop("error", None)
                 reachable_count += 1
-                by_section.setdefault(sec, []).extend(fetched)
         if config is None:
             _save_source_status(store, sources)
+        by_section = await _section_stories(section_ids, sources, results, cfg, moment)
 
     pages: list[dict[str, Any]] = []
     for idx, sec in enumerate(sections, start=1):
@@ -527,7 +425,7 @@ async def build_edition(
         tab = sec["name"]
         kicker = sec.get("kicker") or tab.upper()
         num = f"S. {idx}"
-        items = _dedupe(by_section.get(sec_id) or [])
+        items = by_section.get(sec_id) or []
         sec_sources = [s for s in sources if s.get("section") == sec_id]
         unreachable = unreachable_by_section.get(sec_id) or []
         if not items:
@@ -543,25 +441,14 @@ async def build_edition(
                 "unreachableSources": unreachable,
             }
         else:
-            lead_item = items[0]
-            rest = items[1:4]
             page = {
                 "id": sec_id,
                 "num": num,
                 "tab": tab,
                 "kicker": kicker,
                 "empty": False,
-                "lead": {
-                    "kicker": kicker,
-                    "headline": lead_item["headline"],
-                    "byline": f"Kuratiert aus {lead_item.get('sourceLabel', 'deinen Quellen')} · {checked_at}",
-                    "paragraphs": [lead_item["text"]],
-                    "takeaway": "Gespeichert in deiner Tagesausgabe — per Chat oder Vorlesen abrufbar.",
-                    "sourceLabel": lead_item.get("sourceLabel") or "Quelle",
-                    "url": lead_item.get("url") or "#",
-                    "imageUrl": lead_item.get("imageUrl") or "",
-                },
-                "items": rest,
+                "lead": _news_lead(items[0], kicker, moment),
+                "items": items[1:],
                 "sourceCount": len(sec_sources),
                 "unreachableSources": unreachable,
             }
@@ -671,21 +558,12 @@ async def build_evening_edition(
     cfg = config or get_config(store)
     home_path = Path(home).expanduser()
 
-    # Gather live feeds in parallel for AI, Depot, and World sections
-    by_section: dict[str, list[dict[str, str]]] = {"ai": [], "depot": [], "world": []}
+    # News pages at the end: AI, Depot and World sections
+    by_section: dict[str, list[dict[str, Any]]] = {}
     if fetch_live:
-        sources = [s for s in (cfg.get("sources") or []) if isinstance(s, dict) and s.get("url")]
-        results = await asyncio.gather(
-            *[
-                fetch_rss_items(str(s.get("url") or ""), source_label=str(s.get("label") or "Feed"), limit=3)
-                for s in sources
-            ],
-            return_exceptions=True,
-        ) if sources else []
-        for src, fetched in zip(sources, results):
-            if not isinstance(fetched, list):
-                continue
-            by_section.setdefault(str(src.get("section") or "ai"), []).extend(fetched)
+        news = ["ai", "depot", "world"]
+        sources = [s for s in (cfg.get("sources") or []) if isinstance(s, dict) and s.get("url") and str(s.get("section") or "ai") in news]
+        by_section = await _section_stories(news, sources, await _fetch_sources(sources), cfg, moment)
 
     # Gather today's activity from the Tandem store
     runs = _safe_store_read(store, "run")
@@ -826,7 +704,7 @@ async def build_evening_edition(
         {
             "kicker": f"{r.get('agent') or 'agent'} · {str(r.get('status') or '').upper()}",
             "headline": str(r.get("name") or "Unbenannter Lauf")[:90],
-            "text": _strip_html(str(r.get("note") or "Kein Abschlusskommentar hinterlegt."))[:200],
+            "text": strip_html(str(r.get("note") or "Kein Abschlusskommentar hinterlegt."))[:200],
             "sourceLabel": str(r.get("sandbox") or "workspace scoped"),
             "url": "#",
         }
@@ -878,7 +756,7 @@ async def build_evening_edition(
         loop_items.append({
             "kicker": f"KARTE · {str(c.get('kind') or 'approval').upper()}",
             "headline": str(c.get("title") or c.get("subj") or "Offene Freigabe")[:90],
-            "text": _strip_html(str(c.get("body") or c.get("summary") or "Wartet in Prepared for you."))[:160],
+            "text": strip_html(str(c.get("body") or c.get("summary") or "Wartet in Prepared for you."))[:160],
             "sourceLabel": "Prepared for you",
             "url": "#",
         })
@@ -910,26 +788,16 @@ async def build_evening_edition(
     })
 
     # Page 5: AI & Tech (live RSS only — never fabricate headlines)
-    ai_items = _dedupe(by_section.get("ai") or [])
+    ai_items = by_section.get("ai")
     if ai_items:
-        ai_lead = ai_items[0]
         pages.append({
             "id": "ai",
             "num": "S. 5",
             "tab": "KI & Agenten",
             "kicker": "BRANCHENBLICK · KI & AGENTEN",
             "empty": False,
-            "lead": {
-                "kicker": "KI & AGENTEN",
-                "headline": ai_lead["headline"],
-                "byline": f"Kuratiert aus {ai_lead.get('sourceLabel', 'deinen Quellen')} · {moment.strftime('%H:%M')}",
-                "paragraphs": [ai_lead["text"]],
-                "takeaway": "Spannende Impulse für Tandem-Workflows, Context Engineering & Automatisierung.",
-                "sourceLabel": ai_lead.get("sourceLabel") or "Quelle",
-                "url": ai_lead.get("url") or "#",
-                "imageUrl": ai_lead.get("imageUrl") or "",
-            },
-            "items": ai_items[1:4],
+            "lead": _news_lead(ai_items[0], "KI & AGENTEN", moment),
+            "items": ai_items[1:],
         })
     else:
         pages.append({
@@ -944,10 +812,11 @@ async def build_evening_edition(
 
     # Page 6: Märkte, Welt & Ausblick (optional for 5 vs 6 pages)
     if page_count >= 6:
-        depot_items = _dedupe(by_section.get("depot") or [])
-        world_items = _dedupe(by_section.get("world") or [])
+        depot_items = by_section.get("depot") or []
+        world_items = by_section.get("world") or []
         next_ev = events[0] if events else None
-        outlook_items = [*depot_items[:2], *world_items[1:3]]
+        # The first Depot story has the length of a main story; here it is one of the small ones.
+        outlook_items = [{**s, "paragraphs": [text], "text": text} for s in depot_items[:2] for text in [cut(s["text"], 460)]] + world_items[1:3]
         if next_ev:
             outlook_items.insert(0, {
                 "kicker": f"MORGEN · {next_ev.get('start') or 'Termin'}",
@@ -965,16 +834,7 @@ async def build_evening_edition(
                 "tab": "Welt & Ausblick",
                 "kicker": "BÖRSE, WELT & MORGEN",
                 "empty": False,
-                "lead": {
-                    "kicker": "ABEND-AUSBLICK",
-                    "headline": lead_w["headline"],
-                    "byline": f"Kuratiert aus {lead_w.get('sourceLabel', 'deinen Quellen')} · {moment.strftime('%H:%M')}",
-                    "paragraphs": [lead_w["text"]],
-                    "takeaway": "Alle Watchlist-Werte und Meldungen für den schnellen Blick am Abend.",
-                    "sourceLabel": lead_w.get("sourceLabel") or "Quelle",
-                    "url": lead_w.get("url") or "#",
-                    "imageUrl": lead_w.get("imageUrl") or "",
-                },
+                "lead": _news_lead({"paragraphs": [lead_w["text"]], **lead_w}, "ABEND-AUSBLICK", moment),
                 "watchlist": watch,
                 "tickers": [{"sym": sym, "val": None, "chg": None} for sym in watch[:6]],
                 "items": outlook_items[1:4] if not world_items else outlook_items[:4],
@@ -1093,8 +953,9 @@ def save_edition_to_project(store: Store, home: str | Path, edition: dict[str, A
         lead = page.get("lead") or {}
         if lead.get("headline"):
             lines.append(f"### {lead['headline']}")
-            for p in lead.get("paragraphs") or []:
-                lines.append(p)
+            if lead.get("summary"):
+                lines += [f"> Kurz gesagt: {lead['summary']}", ""]
+            lines += lead.get("paragraphs") or []
             if lead.get("url") and lead.get("url") != "#":
                 lines.append(f"Quelle: {lead['url']}")
             lines.append("")
@@ -1140,8 +1001,8 @@ def build_podcast_script(store: Store, *, section: str | None = None, edition_id
     for p in active_pages:
         lead = p.get("lead") or {}
         parts.append(f"Ressort {p.get('tab')}: {lead.get('headline', '')}.")
-        for para in (lead.get("paragraphs") or [])[:1]:
-            parts.append(para)
+        # The summary is German, the original text may not be.
+        parts.append(lead.get("summary") or cut(next(iter(lead.get("paragraphs") or []), ""), 400))
         for it in (p.get("items") or [])[:2]:
             parts.append(f"Außerdem: {it.get('headline', '')}.")
     parts.append("Das waren die wichtigsten Meldungen für heute. Willst du zu einem Thema tiefer einsteigen?")
@@ -1155,11 +1016,16 @@ def build_podcast_script(store: Store, *, section: str | None = None, edition_id
 
 
 class NewsletterService:
-    def __init__(self, home: str | Path, store: Store, updates: Any = None, *, clock: Callable[[], datetime] | None = None):
+    def __init__(self, home: str | Path, store: Store, updates: Any = None, *, clock: Callable[[], datetime] | None = None, summarize: Callable[[str], Awaitable[str]] | None = None):
         self.home = Path(home)
         self.store = store
         self.updates = updates
         self.clock = clock or (lambda: datetime.now().astimezone())
+        self.ask_model = summarize
+
+    async def _add_summaries(self, edition: dict[str, Any]) -> None:
+        if get_config(self.store)["summaries"] is True and self.ask_model and not await summarize(edition["pages"], self.ask_model):
+            edition["body"] += " Eine Zusammenfassung war diesmal nicht möglich."
 
     def commands(self) -> dict[str, Any]:
         return {
@@ -1182,7 +1048,7 @@ class NewsletterService:
         label = (target.get("label") if target else None) or urlparse(check_url).netloc or "Feed"
         if not check_url:
             raise CommandError("bad_args", "Source id or url required")
-        items, err = await fetch_rss_with_status(check_url, source_label=str(label), limit=4)
+        items, err = await fetch_rss_with_status(check_url, source_label=str(label), limit=12)
         checked_at = self.clock().strftime("%H:%M")
         status_info = {
             "lastChecked": checked_at,
@@ -1227,6 +1093,7 @@ class NewsletterService:
                for item in self.store.settings_get().get(EDITIONS_KEY, [])):
             return f"Already published {custom['name']} to Updates"
         edition = await build_edition(self.store, now=moment)
+        await self._add_summaries(edition)
         current = next((item for item in get_config(self.store)["customEditions"] if item["id"] == custom_id), None)
         row = self.store.read({"entity": "automation", "id": automation_id})
         if current != custom or not row or not row[0]["on"]:
@@ -1251,6 +1118,7 @@ class NewsletterService:
             )
         else:
             edition = await build_edition(self.store, now=self.clock(), fetch_live=fetch_live)
+        await self._add_summaries(edition)
         self._store_edition(edition)
         return edition
 
