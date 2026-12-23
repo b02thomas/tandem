@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient
 
+from tandem_brain.approval import ApprovedCall, CallFailed, claim
 from tandem_brain.cards import Cards, create_tool as cards_tool
 from tandem_brain.chat import Chat
 from tandem_brain.config import Config
@@ -267,6 +268,60 @@ def test_live_call_waits_for_the_owner_before_a_tool_on_the_approval_list_runs(t
             await _others_done()
             assert len(store.read({"entity": "event"})) == before + 1
             assert any(event == "notify" and data["kind"] == "ok" for event, data in published)
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def _approved(card: dict[str, Any]) -> dict[str, Any]:
+    """What CliApprovalHub answers when the owner approved this card."""
+    return {"approved": True, "card": card, "call": ApprovedCall(card, repeatable=True)}
+
+
+@pytest.mark.parametrize("problem", [None, CommandError("not_found", "The draft is gone"), {"error": "The draft is gone"}])
+def test_live_call_hands_the_approval_to_the_tool_and_its_outcome_to_the_card(tmp_path: Path, problem: Any):
+    ran: list[dict[str, Any]] = []
+
+    async def create_event(**args: Any) -> Any:
+        with claim("create_event"):  # writes only with the approval of this very call
+            ran.append(args)
+            if isinstance(problem, Exception):
+                raise problem
+            return problem or "added"
+
+    async def scenario() -> None:
+        gate = _Gate()
+        voice, store, published = _live_bridge(tmp_path, gate)
+        voice._tools["create_event"] = create_event
+        try:
+            await voice.execute_tool("create_event", EVENT)
+            edited = {**EVENT, "start": "11:00"}  # the owner changed the time on the card
+            verdict = _approved({"id": "c1", "tool": "create_event", "fields": {"args": edited}})
+            gate.answer.set_result(verdict)
+            await _others_done()
+            assert ran == [edited]
+            if problem is None:
+                assert await asyncio.wait_for(verdict["call"].wait(), 1) == "added"
+            else:
+                with pytest.raises(CallFailed, match="The draft is gone") as failed:
+                    await asyncio.wait_for(verdict["call"].wait(), 1)
+                assert failed.value.state == "failed"
+            assert [data["kind"] for event, data in published if event == "notify"] == ["ok" if problem is None else "warn"]
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_live_call_says_why_when_no_card_was_made(tmp_path: Path):
+    async def scenario() -> None:
+        gate = _Gate()
+        gate.answer.set_result({"approved": False, "reason": "There is no event e9"})
+        voice, store, _published = _live_bridge(tmp_path, gate)
+        try:
+            with pytest.raises(CommandError, match="There is no event e9"):
+                await voice.execute_tool("create_event", EVENT)
         finally:
             store.close()
 
