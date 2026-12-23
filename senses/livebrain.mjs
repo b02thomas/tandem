@@ -139,6 +139,10 @@ export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speech
   };
 }
 
+// Brain tools a call doesn't get while the sidecar has its own: brain name → local name. open finds an app by a part of
+// its name, brings it to the front and shows the sphere; the brain's app_open is for background work.
+const LOCAL_INSTEAD = { app_open: 'open' };
+
 /**
  * Tandem-backed Gemini Live brain (Phase 2 M11 · CONTRACTS §12): loads the canonical workspace prompt
  * (AGENTS.md + config/voice.md + Memory/AGENTS.md) and tool schemas from Python Brain's GET /voice/context,
@@ -155,10 +159,12 @@ export async function createTandemLiveBrain({ brainClient, localTools = [], page
       return typeof res?.output === 'string' ? res.output : JSON.stringify(res);
     },
   }));
-  const brainNames = new Set(brainTools.map((t) => t.name));
-  const extraLocal = (typeof localTools === 'function' ? localTools() : localTools)
-    .filter((t) => t && !brainNames.has(t.name));
-  const combinedTools = [...brainTools, ...extraLocal];
+  const local = (typeof localTools === 'function' ? localTools() : localTools).filter(Boolean);
+  const localNames = new Set(local.map((t) => t.name));
+  // Two tools for one job made her pick the wrong one: "Open Outlook" failed on the brain's exact app names first.
+  const offered = brainTools.filter((t) => !localNames.has(LOCAL_INSTEAD[t.name]));
+  const brainNames = new Set(offered.map((t) => t.name));
+  const combinedTools = [...offered, ...local.filter((t) => !brainNames.has(t.name))];
   const combinedSlow = new Set([
     ...slow,
     'tandem_delegate', 'tandem.delegate',

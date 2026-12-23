@@ -127,4 +127,4 @@ Changes to this notice are made in this file on GitHub, so its history shows wha
 
 ## Questions
 
-[Open an issue](https://github.com/EricTechPro/jarvis/issues).
+[Open an issue](https://github.com/b02thomas/tandem/issues).
