@@ -777,6 +777,7 @@ button.chip:hover { color:var(--text); background:var(--hover); }
 .ac-draft .ac-body { color:var(--text); }
 .ac-draft.editing { box-shadow:0 0 0 1.5px var(--accent); }
 .ac-to { display:flex; gap:12px; font-size:12px; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid var(--line); }
+.ac-note { margin:0 0 10px; color:var(--sub); font-size:12.5px; line-height:1.5; }
 .ac-ta { width:100%; min-height:120px; resize:none; border:0; outline:0; background:transparent; color:var(--text); font:13px/1.6 var(--sans); }
 .ac-tag { font-family:var(--mono); font-size:9.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); padding:2px 6px; border-radius:5px; box-shadow:0 0 0 1px var(--line2); }
 .ac-tag.ed { color:var(--amber); box-shadow:0 0 0 1px var(--amber); } .ac-tag.up { color:var(--accent); box-shadow:0 0 0 1px var(--accent); }

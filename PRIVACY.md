@@ -28,6 +28,8 @@ key) receives:
 - a "live state" block: the date and time, your time zone, the name or title of the app and window in front,
   and the facts and commitments Tandem has saved in memory
 - screenshots or window text, when Tandem looks at your screen to answer
+- the text of an important mail (up to 3,500 characters), notes from the matching project and your style notes, when
+  Tandem drafts a reply. This runs on its own for connected mail accounts; you can turn it off in the Inbox settings
 
 **Fish Audio** or **Google** (Gemini), whichever you pick as the voice, receives the text of each reply to speak it, only if spoken replies are on. It uses your own key for that service (for Gemini, the Gemini key you added for the AI is used unless you save a separate one for the voice).
 

@@ -8,6 +8,7 @@ from datetime import datetime
 import asyncio
 import hashlib
 import html as html_mod
+import logging
 from pathlib import Path
 import re
 import time
@@ -16,8 +17,11 @@ from typing import Any
 from uuid import uuid4
 
 from tandem_brain.calc.calendar import calendar_week
+from tandem_brain.cards import CHECK_FIRST, DRAFT_PLACEHOLDERS, require_finished_reply
 from tandem_brain.errors import CommandError
 from tandem_brain.store import Store
+
+log = logging.getLogger(__name__)
 
 
 class SensesComposioClient:
@@ -117,6 +121,7 @@ DEFAULT_MAIL_AUTO_PREPARE: dict[str, Any] = {
     "llmDraft": True,
 }
 _BG_DRAFT_TASKS: set[asyncio.Task[Any]] = set()
+DRAFT_SECONDS = 180
 
 
 def mail_auto_prepare_config(store: Store) -> dict[str, Any]:
@@ -194,9 +199,35 @@ def _load_style_notes(home: Any) -> list[str]:
     return notes
 
 
+async def _ask_for_draft(draft_fn: Any, **mail: Any) -> tuple[str, str]:
+    """The model's reply text, or "" and why there is none: no_model or no_answer."""
+    try:
+        text = str(await asyncio.wait_for(draft_fn(**mail), DRAFT_SECONDS) or "").strip()
+        if text:
+            return text, ""
+        log.warning("mail draft: the model returned no text")
+    except Exception as error:
+        log.warning("mail draft failed", exc_info=True)
+        if isinstance(error, CommandError) and error.code == "model_required":
+            return "", "no_model"
+    return "", "no_answer"
+
+
+def close_unfinished_drafts(cards: Any) -> int:
+    """After a restart no draft is being written any more. Say so on the cards that still wait for one."""
+    closed = 0
+    for card in cards.list():
+        fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
+        waiting = fields.get("draft_state") == "writing" and not card.get("draft")
+        if card.get("status") in ("open", "snoozed") and (waiting or card.get("draft") in DRAFT_PLACEHOLDERS):
+            cards.update(card["id"], {"draft": "", "fields": {**fields, "draft_state": "stopped"}})
+            closed += 1
+    return closed
+
+
 def _schedule_bg_draft(
     *,
-    store: Store,
+    cards: Any,
     card_id: str,
     draft_fn: Any,
     sender: str,
@@ -210,43 +241,28 @@ def _schedule_bg_draft(
 ) -> None:
     """Draft a real reply in the background without blocking mail sync; updates the card in place."""
     async def _run() -> None:
-        try:
-            reply_text = await draft_fn(
-                sender=sender,
-                subject=subj,
-                body=_clean_preview(body, 3500),
-                project_name=project_name,
-                project_context=project_context,
-                style_notes=style_notes,
-            )
-            cleaned = str(reply_text or "").strip()
-            if not cleaned:
-                return
-            rows = store.read({"entity": "card", "id": card_id})
-            if not rows or rows[0].get("status") != "open":
-                return
-            note = f"KI-Entwurf ({project_name})" if project_name else "KI-Entwurf"
-            why = f"{base_why} · {note}"
-            if cites:
-                why += f" · Quellen: {', '.join(cites[:2])}"
-            fields = dict(rows[0].get("fields") or {})
-            if cites:
-                fields["cites"] = cites
-            store.apply({
-                "entity": "card",
-                "op": "update",
-                "id": card_id,
-                "data": {"draft": cleaned, "why": why, "fields": fields},
-            }, by="agent")
-        except Exception:
-            # Keep the card open with its fallback text if the LLM call fails or times out.
+        text, state = await _ask_for_draft(
+            draft_fn,
+            sender=sender,
+            subject=subj,
+            body=_clean_preview(body, 3500),
+            project_name=project_name,
+            project_context=project_context,
+            style_notes=style_notes,
+        )
+        card = next((c for c in cards.list() if c["id"] == card_id), None)
+        if card is None or card.get("status") not in ("open", "snoozed") or card.get("draft"):
+            return  # decided, deleted or answered by the owner in the meantime
+        if not text:
+            cards.update(card_id, {"fields": {**(card.get("fields") or {}), "draft_state": state}})
             return
+        why = f"{base_why} · " + (f"KI-Entwurf ({project_name})" if project_name else "KI-Entwurf")
+        if cites:
+            why += f" · Quellen: {', '.join(cites[:2])}"
+        fields = {key: value for key, value in (card.get("fields") or {}).items() if key != "draft_state"}
+        cards.update(card_id, {"draft": text, "why": why, "fields": fields})
 
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    task = loop.create_task(_run())
+    task = asyncio.get_running_loop().create_task(_run())
     _BG_DRAFT_TASKS.add(task)
     task.add_done_callback(_BG_DRAFT_TASKS.discard)
 
@@ -422,19 +438,18 @@ def _prepare_mail_card(
     use_bg_llm = bool(not is_finance and cfg["llmDraft"] and draft_fn is not None)
     initial_draft = (
         ""
-        if is_finance
-        else (
-            "Entwurf wird im Hintergrund aus dem Projektkontext erstellt…"
-            if use_bg_llm and project_name
-            else "Entwurf wird im Hintergrund erstellt…"
-            if use_bg_llm
-            else f"Hallo,\n\nvielen Dank für die Nachricht zu „{data.get('subj') or ''}“. Ich melde mich kurzfristig dazu.\n\nViele Grüße"
-        )
+        if is_finance or use_bg_llm
+        else f"Hallo,\n\nvielen Dank für die Nachricht zu „{data.get('subj') or ''}“. Ich melde mich kurzfristig dazu.\n\nViele Grüße"
     )
     fields: dict[str, Any] = (
         {"folder": "Finance", "thread": rid, "provider_message_id": provider_message_id}
         if is_finance
-        else {"thread": rid, "provider_message_id": provider_message_id, **({"cites": cites} if cites else {})}
+        else {
+            "thread": rid,
+            "provider_message_id": provider_message_id,
+            **({"cites": cites} if cites else {}),
+            **({"draft_state": "writing"} if use_bg_llm else {}),
+        }
     )
     cards.prepare({
         "id": card_id,
@@ -460,7 +475,7 @@ def _prepare_mail_card(
     })
     if use_bg_llm:
         _schedule_bg_draft(
-            store=store,
+            cards=cards,
             card_id=card_id,
             draft_fn=draft_fn,
             sender=sender,
@@ -593,6 +608,7 @@ class Outlook:
 
     async def send(self, card: dict[str, Any]) -> dict[str, Any]:
         account, card_id = _require_approval(card, "Sending Outlook mail")
+        require_finished_reply(card.get("draft") or card.get("body"))
         slug = "OUTLOOK_REPLY_EMAIL" if card.get("thread") else "OUTLOOK_SEND_EMAIL"
         grant = await self.client.request_grant(slug, account, card_id)
         body = card.get("draft") or card.get("body") or ""
@@ -694,6 +710,7 @@ class Gmail:
 
     async def _send_approved(self, card: dict[str, Any]) -> dict[str, Any]:
         account, card_id = _require_approval(card, "Sending Gmail")
+        require_finished_reply(card.get("draft") or card.get("body"))
         slug = "GMAIL_REPLY_TO_THREAD" if card.get("thread") else "GMAIL_SEND_EMAIL"
         grant = await self.client.request_grant(slug, account, card_id)
         body = card.get("draft") or card.get("body") or ""
@@ -1317,34 +1334,36 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
             why_parts.append("Stil-Notizen aktiv")
         if prior_count:
             why_parts.append(f"{prior_count} frühere Mail(s) von {sender_domain}")
-        draft_body = ""
-        ai_drafted = False
+        draft_body, draft_state = "", ""
         if draft_fn is not None:
-            try:
-                generated = await draft_fn(
-                    sender=sender,
-                    subject=subj,
-                    body=_clean_preview(body, 3500),
-                    project_name=project_name,
-                    project_context=project_context,
-                    style_notes=style_notes,
-                )
-                if str(generated or "").strip():
-                    draft_body = str(generated).strip()
-                    ai_drafted = True
-                    why_parts.append(f"KI-Entwurf ({project_name})" if project_name else "KI-Entwurf")
-            except Exception:
-                pass
+            draft_body, draft_state = await _ask_for_draft(
+                draft_fn,
+                sender=sender,
+                subject=subj,
+                body=_clean_preview(body, 3500),
+                project_name=project_name,
+                project_context=project_context,
+                style_notes=style_notes,
+            )
+        ai_drafted = bool(draft_body)
+        if ai_drafted:
+            why_parts.append(f"KI-Entwurf ({project_name})" if project_name else "KI-Entwurf")
         if not draft_body:
             draft_body = (
                 f"Hallo,\n\n"
                 f"danke für Ihre Nachricht zu „{subj}“."
                 + (f" Ich habe die Unterlagen aus {', '.join(cites[:2])} dazu geprüft." if cites else "")
-                + "\n\n[Hier bitte finale Antwort kurz prüfen und anpassen.]\n\nViele Grüße"
+                + f"\n\n{CHECK_FIRST}\n\nViele Grüße"
             )
         provider_mid = str(store.settings_get().get(f"mailMsgId.{tid}") or "")
+        fields = {"thread": tid, "provider_message_id": provider_mid, "cites": cites, "styleNotes": style_notes, **({"draft_state": draft_state} if draft_state else {})}
         if cards is not None:
-            existing = store.read({"entity": "card", "id": card_id})
+            mine = [c for c in cards.list() if c.get("thread") == tid and str(c.get("id")).startswith(card_id)]
+            existing = next((c for c in mine if c.get("status") != "done"), None)
+            if existing:
+                card_id = existing["id"]
+            elif mine:  # the earlier reply was sent, and its card stays in the archive
+                card_id = f"{card_id}_{len(mine) + 1}"
             if not existing:
                 cards.prepare({
                     "id": card_id,
@@ -1361,22 +1380,16 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
                     "cta": "Antwort senden",
                     "tool": "mail_reply",
                     "draft": draft_body,
-                    "fields": {"thread": tid, "provider_message_id": provider_mid, "cites": cites, "styleNotes": style_notes},
+                    "fields": fields,
                     "orig": {
                         "from": sender,
                         "meta": f"{str(row.get('src') or '').capitalize()} · {row.get('time') or ''}",
                         "text": _clean_preview(body, 1200),
                     },
                 })
-            elif ai_drafted or existing[0].get("status") != "open":
-                fields = dict(existing[0].get("fields") or {})
-                fields.update({"thread": tid, "provider_message_id": provider_mid, "cites": cites, "styleNotes": style_notes})
-                store.apply({
-                    "entity": "card",
-                    "op": "update",
-                    "id": card_id,
-                    "data": {"status": "open", "draft": draft_body, "why": " · ".join(why_parts), "fields": fields},
-                }, by="agent")
+            elif existing.get("status") != "pending" and (ai_drafted or existing.get("status") != "open"):
+                kept = {key: value for key, value in (existing.get("fields") or {}).items() if key != "draft_state"}
+                cards.update(card_id, {"status": "open", "snooze_until": None, "draft": draft_body, "why": " · ".join(why_parts), "fields": {**kept, **fields}})
         return {"ok": True, "cardId": card_id, "threadId": tid, "cites": cites, "styleNotes": style_notes, "priorCount": prior_count, "aiDrafted": ai_drafted}
 
     async def _resolve_message_id(tid: str, src: str, account: str) -> tuple[str, bool]:
