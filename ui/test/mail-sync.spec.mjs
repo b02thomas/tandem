@@ -59,3 +59,38 @@ test('Apps says in plain words why a mailbox or calendar is not being updated', 
   await expect(card.nth(1)).toContainText('alle 15 min');
   expect(errors).toEqual([]);
 });
+
+test('a prepared reply shows the mail it answers as text, not as markup', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?page=inbox');
+  await expect(page.locator('.ilist-b .th').first()).toBeVisible();
+  await page.evaluate(async () => {
+    const { apply } = await import('/brain.js'); const { J } = await import('/core.js');
+    await apply({ entity: 'thread', op: 'insert', data: { id: 'html', src: 'gmail', acct: 'a', from: 'Max', subj: 'Treffen', snip: '', time: '2026-12-22T13:15:00Z', unread: true, score: 0, why: [], route: null,
+      body: '<html><head><style>.x{color:red}</style></head><body><p>Gr&uuml;&szlig;e &amp; bis Dienstag</p><p>&lt;b&gt; Max</p></body></html>' } });
+    await apply({ entity: 'card', op: 'insert', data: { id: 'mail_1', kind: 'email', goal: '', file: '', src: 'gmail', acct: 'a', agent: 'main', thread: 'html', to: 'Max', title: 'Treffen', why: '', cta: 'Antwort senden', tool: 'mail_reply', draft: 'Gern.', status: 'open' } });
+    J.go('ready', { card: 'mail_1' });
+  });
+  await expect(page.locator('.ac-orig .ac-body')).toHaveText('Grüße & bis Dienstag\n<b> Max', { useInnerText: true });
+  expect(errors).toEqual([]);
+});
+
+test('a mail becomes readable text, also a hostile one, without holding up the window', async ({ page }) => {
+  await page.goto('/?page=inbox');
+  await expect(page.locator('.ilist-b .th').first()).toBeVisible();
+  const { texts, slowest } = await page.evaluate(async () => {
+    const { J } = await import('/core.js');
+    const texts = [
+      '<table><tr><td>Preis</td><td>12 EUR</td></tr></table>', '<body><h1>Einladung</h1>Hallo', '<body><blockquote>Zitat</blockquote>Antwort <b>f</b>ett',
+      '<style>.a{}</style><p>a<!-- weg -->&amp; 5 &lt; 6</p><script>x()</script>', '<p>a</p><!-- ohne Ende <p>b</p>', '<p>&lt;img src=x onerror=alert(1)&gt;</p>',
+    ].map((html) => J.mailText(html));
+    const times = ['<b>', '<!--', '<style>', '<title ', '<', '<p', '</', '&#', '<a href="', '<b><table>'].map((piece) => {
+      const started = performance.now();
+      J.mailText('<p>Hallo</p>' + piece.repeat(500_000 / piece.length));
+      return [Math.round(performance.now() - started), piece];
+    });
+    return { texts, slowest: times.sort((a, b) => b[0] - a[0])[0] };
+  });
+  expect(texts).toEqual(['Preis 12 EUR', 'Einladung\nHallo', 'Zitat\nAntwort fett', 'a & 5 < 6', 'a', '<img src=x onerror=alert(1)>']);
+  expect(slowest[0], slowest[1]).toBeLessThan(2000);
+});

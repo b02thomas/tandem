@@ -227,7 +227,8 @@ def _invoke(
         if args.get("subject") is not None:
             patch["subj"] = args["subject"]
         store.apply({"entity": "thread", "op": "update", "id": args["thread_id"], "data": patch}, by="agent")
-        return store.read({"entity": "thread", "id": args["thread_id"]})[0]
+        # Without the mail itself: as HTML it can be far longer than the rest of the conversation.
+        return {key: value for key, value in store.read({"entity": "thread", "id": args["thread_id"]})[0].items() if key != "body"}
     if name == "mail.triage_batch":
         offset = max(0, int(args.get("offset") or 0))
         limit = max(1, min(100, int(args.get("limit") or 25)))

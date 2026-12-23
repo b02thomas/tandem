@@ -66,3 +66,44 @@ test('a mail reply without a draft: says why, can be written by hand, is never s
   expect(await status('agent')).toBe('open');
   expect(errs).toEqual([]);
 });
+
+test('text typed on a card is saved while writing, keeps the caret, and comes back after a reload of the cards', async ({ page }) => {
+  const errs = watchErrors(page);
+  await page.goto('/?page=ready');
+  await expect(page.locator('.acard')).toBeVisible(); // sample data is loaded
+  await page.evaluate(async () => {
+    const brain = await import('/brain.js'); const { J } = await import('/core.js');
+    await brain.request('store.apply', { entity: 'card', op: 'insert', data: { id: 'mine', src: 'gmail', kind: 'email', tool: 'mail_reply', status: 'open', goal: '', title: 'Termin', why: '', to: 'Kim', cta: 'Antwort senden', acct: 'a', agent: 'main', thread: 't', file: '', draft: 'Dienstag passt.', fields: { thread: 't' } } });
+    await brain.refresh('card');
+    J.go('ready', { card: 'mine' });
+  });
+  const card = page.locator('.acard'), area = card.locator('.ac-ta');
+  await card.locator('.ac-edit').click();
+  await expect(area).toBeFocused();
+  await area.evaluate((e) => e.setSelectionRange(0, 0));
+  await page.keyboard.type('Hallo Kim, ');
+  const stored = () => page.evaluate(async () => { const c = (await import('/brain.js')).read('card').find((x) => x.id === 'mine'); return [c.draft, c.fields.original]; });
+  await expect.poll(stored).toEqual(['Hallo Kim, Dienstag passt.', 'Dienstag passt.']);
+  await page.waitForTimeout(700); // the page has redrawn by now
+  await page.keyboard.type('gern: '); // where the caret was, not at the end
+  await expect(area).toHaveValue('Hallo Kim, gern: Dienstag passt.');
+  await expect.poll(stored).toEqual(['Hallo Kim, gern: Dienstag passt.', 'Dienstag passt.']);
+  await expect(card).not.toContainText('original:');
+
+  // Already the first key is saved, not only the first pause: until then a newer draft could take the card.
+  await area.fill('Dienstag passt.');
+  await expect.poll(stored).toEqual(['Dienstag passt.', undefined]);
+  await page.waitForTimeout(700);
+  await area.press('End');
+  const typing = page.keyboard.type(' und noch ein langer Satz', { delay: 90 });
+  await expect.poll(stored, { timeout: 1200, intervals: [100] }).toEqual([expect.stringMatching(/^Dienstag passt\. ./), 'Dienstag passt.']);
+  await typing;
+
+  // Taken back, the page holds nothing on to: what the brain has now is shown.
+  await area.fill('Dienstag passt.');
+  await expect.poll(stored).toEqual(['Dienstag passt.', undefined]);
+  await page.waitForTimeout(700);
+  await page.evaluate(async () => { const { apply } = await import('/brain.js'); await apply({ entity: 'card', op: 'update', id: 'mine', data: { draft: 'Neue Antwort' } }); (await import('/core.js')).J.refresh(); });
+  await expect(area).toHaveValue('Neue Antwort');
+  expect(errs).toEqual([]);
+});

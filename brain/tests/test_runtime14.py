@@ -1,3 +1,6 @@
+from datetime import datetime, timezone
+
+
 import pytest
 from tandem_brain.main import _agent_model
 from tandem_brain.connectors.composio import MailMonitor
@@ -277,10 +280,14 @@ async def test_auto_prepare_gate_and_background_project_llm_draft(tmp_path):
         assert not store.read({"entity": "card"})
 
         # 3) Real human priority email matched to project -> creates card & runs background LLM draft
+        now = datetime.now(timezone.utc).isoformat()
+        store.apply({"entity": "thread", "op": "insert", "data": {
+            "id": "gmail:ca_1:proj", "src": "gmail", "acct": "ca_1", "unread": True, "time": now,
+            "from": "max@partner.de", "subj": "Wann ist der Steve Launch?", "snip": "", "body": "", "score": 78, "why": []}}, by="agent")
         _prepare_mail_card(
             cards, store, rid="gmail:ca_1:proj", provider_message_id="m_proj",
             src="gmail", account="ca_1",
-            data={"from": "max@partner.de", "subj": "Wann ist der Steve Launch?", "body": "Hallo, wann genau starten wir?", "time": "2026-12-21T10:05:00Z"},
+            data={"from": "max@partner.de", "subj": "Wann ist der Steve Launch?", "body": "Hallo, wann genau starten wir?", "time": now, "unread": True},
             triage={"score": 78, "bucket": "priority", "route": "project:Steve", "reasons": ["Matches project 'Steve' (+28)"]},
             home=tmp_path, draft_fn=fake_draft,
         )
@@ -298,7 +305,7 @@ async def test_auto_prepare_gate_and_background_project_llm_draft(tmp_path):
         _prepare_mail_card(
             cards, store, rid="gmail:ca_1:noproj", provider_message_id="m_np",
             src="gmail", account="ca_1",
-            data={"from": "someone@example.com", "subj": "Dringend", "body": "Bitte melde dich heute.", "time": "2026-12-21T10:10:00Z"},
+            data={"from": "someone@example.com", "subj": "Dringend", "body": "Bitte melde dich heute.", "time": now, "unread": True},
             triage={"score": 82, "bucket": "priority", "route": "inbox", "reasons": ["Urgent"]},
             home=tmp_path, draft_fn=fake_draft,
         )

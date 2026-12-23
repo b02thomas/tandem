@@ -19,24 +19,33 @@ const routeLabel = (r) => {
 };
 J.inboxSrc = 'all';
 const IB = { tab: 'all', sel: 't1', mailTheme: 'light', selectMode: false, selected: new Set(), lastIdx: null };
-const looksLikeHtml = (s) => /<(?:!doctype|html|body|div|table|style|meta|head|p|br)\b/i.test(String(s || ''));
+const looksLikeHtml = (s) => /<(?:!doctype|html|body|div|table|style|meta|head|p|br)(?=[\s/>])/i.test(String(s || ''));
+const SKIPPED = /<!--|<(style|script|title|noscript)(?=[\s/>])/gi;
+const BLOCKS = /^(?:br|p|div|tr|li|h[1-6]|blockquote|ul|ol|table|section|article|header|footer|pre|hr)$/;
+// Read by hand, once from front to back: a page built from a mail with thousands of open tags would freeze the window.
 function stripMailHtml(s) {
   const raw = String(s || '');
   if (!looksLikeHtml(raw)) return raw;
-  return raw
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(style|script|head|title)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<br\s*\/?>|<\/p>|<\/div>|<\/tr>|<\/li>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
+  let kept = '', at = 0;
+  SKIPPED.lastIndex = 0;
+  for (let open; (open = SKIPPED.exec(raw));) {
+    kept += `${raw.slice(at, open.index)} `;
+    const close = open[1] ? new RegExp(`</${open[1]}[^<>]*>`, 'gi') : /-->/g;
+    close.lastIndex = SKIPPED.lastIndex;
+    if (!close.exec(raw)) { at = raw.length; break; }
+    at = SKIPPED.lastIndex = close.lastIndex;
+  }
+  const text = (kept + raw.slice(at)).replace(/<[a-z!/?][^<>]*>/gi, (tag) => {
+    const name = (/^<\/?([a-z][a-z0-9]*)/i.exec(tag)?.[1] || '').toLowerCase();
+    return BLOCKS.test(name) ? '\n' : name === 'td' || name === 'th' ? ' ' : '';
+  }).replace(/</g, '&lt;');
+  return new DOMParser().parseFromString(text, 'text/html').body.textContent // only entities are left to read
     .replace(/[ \t\u00a0]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
+J.mailText = stripMailHtml;
 function collapseLiteralUrls(html) {
   // Collapse giant literal tracking URLs in text nodes (outside tag attributes) into compact domain chips.
   return String(html || '').replace(/(^|>)([^<]+)(?=<|$)/g, (_, prefix, text) => {
@@ -241,7 +250,7 @@ function detail(t) {
   const b = J.bucket(t.score);
   const projects = read('project');
   const canFile = ['gmail', 'outlook'].includes(t.src);
-  const linkedCard = read('card').find((c) => c.thread === t.id && c.status === 'open');
+  const linkedCard = read('card').find((c) => c.thread === t.id && c.status === 'open' && (c.draft || c.tool !== 'mail_reply')); // without a text yet, it can be asked for here
   return `<div><div class="row" style="gap:10px;margin-bottom:6px">${J.tile(t.src, 28)}<div class="sp"><b style="font-size:13px">${esc(t.from)}</b><div class="tiny muted">${J.APPS[t.src].name}${t.acct ? ' · ' + esc(t.acct) : ''} · ${esc(J.fmtMailTime(t.time, { full: true }))}</div></div><span class="pill ${b === 'priority' ? 'a' : b === 'noise' ? '' : 'y'}">${BUCKETS.find((x) => x[0] === b)[1]}</span><span class="score ${t.score >= 70 ? 'hi' : ''}">score ${t.score}</span></div>
     <h2 style="font-size:19px;letter-spacing:-.02em;margin:10px 0 2px">${esc(t.subj)}</h2>
     ${t.route ? `<div class="row small sub" style="margin-top:6px">${ic('hop', 13)}Routed to <button class="chip" data-act="ib-route" data-r="${esc(t.route)}">${esc(routeLabel(t.route))}</button></div>` : ''}</div>
@@ -332,7 +341,8 @@ J.act['ib-draft-ctx'] = async (el) => {
   try {
     const res = await request('mail.draft_with_context', { id: tid });
     await refresh('card');
-    J.toast({ kind: 'ok', title: 'Kontext-Entwurf erstellt', body: res?.cites?.length ? `Mit Kontext aus ${res.cites.join(', ')}.` : 'Bereit in Prepared for you.' });
+    if (res?.kept) J.toast({ kind: 'warn', title: 'Dein Text bleibt', body: 'Die Karte hat schon einen Text. Es wurde nichts überschrieben.' });
+    else J.toast({ kind: 'ok', title: 'Kontext-Entwurf erstellt', body: res?.cites?.length ? `Mit Kontext aus ${res.cites.join(', ')}.` : 'Bereit in Prepared for you.' });
     J.go('ready', { card: res?.cardId });
   } catch (e) {
     J.toast({ kind: 'warn', title: 'Entwurf fehlgeschlagen', body: e?.message || String(e) });
@@ -394,7 +404,7 @@ J.act['ib-send'] = (el) => {
 J.act['ib-regen'] = () => J.toast({ kind: 'ok', title: 'Regenerating', body: 'New draft from the same folder context.' });
 J.act['ib-discard'] = async (el) => { await apply({ entity: 'thread', op: 'update', id: el.dataset.t, data: { draft: null } }); J.refresh(); J.toast({ kind: 'ok', title: 'Draft discarded' }); };
 J.act['ib-cal'] = (el) => {
-  const t = J.inbox.threads.find((x) => x.id === el.dataset.t), text = new DOMParser().parseFromString(t.body || '', 'text/html').body.textContent.replace(/\s*\n\s*/g, '\n').trim();
+  const t = J.inbox.threads.find((x) => x.id === el.dataset.t), text = stripMailHtml(t.body).replace(/\s*\n\s*/g, '\n').trim();
   openPop({
     title: t.subj, notes: [t.cal, text.slice(0, 1500)].filter(Boolean).join('\n\n'), cat: 'work', anchor: () => el,
     onSaved: async () => { if (t.cal) { await apply({ entity: 'thread', op: 'update', id: t.id, data: { cal: null } }); J.refresh(); } },
@@ -430,10 +440,10 @@ J.dlg('rules', {
       return `<div class="card" style="padding:12px;margin-top:4px">
         <div class="row" style="margin-bottom:8px"><b style="font-size:12.5px" class="sp">Prepared for you · Auto-Entwurf</b><button type="button" class="tog ${cfg.enabled ? 'on' : ''}" data-act="mp-tog" data-k="enabled" aria-label="Auto-Prepare umschalten"></button></div>
         <div class="col" style="gap:7px;font-size:12px;${cfg.enabled ? '' : 'opacity:.5'}">
-          <div class="row"><span class="sp sub">Ab welchem Score automatisch vorbereiten?</span><select class="inp" style="height:28px;width:auto;font-size:12px" data-in="mp-score">${[[40, '≥ 40 · Needs reply'], [55, '≥ 55 · Relevanter'], [70, '≥ 70 · Priority (Standard)'], [85, '≥ 85 · Nur sehr wichtig']].map(([v, l]) => `<option value="${v}" ${Number(cfg.minScore) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+          <div class="row"><span class="sp sub">Ab diesem Score immer eine Karte vorbereiten</span><select class="inp" style="height:28px;width:auto;font-size:12px" data-in="mp-score">${[[40, '≥ 40 · Needs reply'], [55, '≥ 55 · Relevanter'], [70, '≥ 70 · Priority (Standard)'], [85, '≥ 85 · Nur sehr wichtig']].map(([v, l]) => `<option value="${v}" ${Number(cfg.minScore) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
           <div class="row"><span class="sp sub">Nur E-Mails mit erkanntem Projekt</span><button type="button" class="tog ${cfg.requireProject ? 'on' : ''}" data-act="mp-tog" data-k="requireProject"></button></div>
           <div class="row"><span class="sp sub">Rechnungen/Belege automatisch als Ablage-Karte</span><button type="button" class="tog ${cfg.includeFinance ? 'on' : ''}" data-act="mp-tog" data-k="includeFinance"></button></div>
-          <div class="row"><span class="sp sub">Antwort im Hintergrund per KI mit Projektkontext entwerfen</span><button type="button" class="tog ${cfg.llmDraft ? 'on' : ''}" data-act="mp-tog" data-k="llmDraft"></button></div>
+          <div class="row"><span class="sp sub">Antworten mit KI entwerfen<br><span class="tiny">Das Chat-Modell liest neue persönliche Mails. Erwartet jemand eine Antwort, liegt sie als Karte bereit. Gesendet wird erst, wenn du freigibst.</span></span><button type="button" class="tog ${cfg.llmDraft ? 'on' : ''}" data-act="mp-tog" data-k="llmDraft"></button></div>
         </div>
       </div>`;
     } },
