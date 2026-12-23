@@ -8,6 +8,8 @@ mod fullscreen;
 #[cfg(target_os = "linux")]
 mod linux;
 mod browser;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod permissions;
 mod supervisor;
 #[cfg(target_os = "macos")]
 mod snapshot;
@@ -493,10 +495,30 @@ async fn perm_status() -> Value {
     tauri::async_runtime::spawn_blocking(|| {
         let mut v = helper_perms(&["--perms"]);
         v["accessibility"] = json!(accessibility(false));
+        permissions::mark_stale(&mut v);
         v
     })
     .await
     .unwrap_or(Value::Null)
+}
+
+/// Tells the workspace window that a permission is missing ("missing") or may be ("check").
+fn permissions_hint(app: &AppHandle, what: &str) {
+    if let Some(w) = app.get_webview_window(supervisor::WORKSPACE_LABEL) {
+        let _ = w.eval(format!("window.__permissions&&__permissions({})", json!(what)));
+    }
+}
+
+/// "Renew permission": the entry of an earlier version goes, macOS asks again, and the guide shows where to switch it on.
+#[tauri::command]
+async fn perm_renew(app: AppHandle, kind: String) -> bool {
+    let Some(pane) = permissions::pane(&kind).filter(|_| cfg!(target_os = "macos")) else { return false };
+    let (id, which) = (app.config().identifier.clone(), kind.clone());
+    let done = tauri::async_runtime::spawn_blocking(move || permissions::forget(&which, &id)).await.unwrap_or(false);
+    perm_request(kind.clone()).await;
+    open_settings(pane.into());
+    perm_guide(app, Some(kind));
+    done
 }
 
 /// Shows the system prompt for one permission (mic waits for the answer), then returns the new state.
@@ -1901,6 +1923,12 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
             }
         }
         Some("panel_show") => workspace::show(app),
+        // A call or a chat couldn't click or look: the window opens where the permission can be renewed.
+        Some("perm_missing") => {
+            workspace::show(app);
+            permissions_hint(app, "missing");
+        }
+        Some("perm_check") => permissions_hint(app, "check"),
         Some("diagnostics") => {
             let app = app.clone();
             thread::spawn(move || to_sidecar(&app, &diagnostics(&app)));
@@ -2058,7 +2086,7 @@ fn main() {
         .manage(HighlightChord(Mutex::new(vec!["control".into(), "command".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_onboarding_open, set_workspace_hotkey, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide, app_update, browser::browser_navigate, browser::browser_show, browser::browser_bounds, browser::browser_hide_all, browser::browser_close, browser::browser_action, browser::browser_dom])
+        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_onboarding_open, set_workspace_hotkey, set_typing, perm_status, perm_renew, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide, app_update, browser::browser_navigate, browser::browser_show, browser::browser_bounds, browser::browser_hide_all, browser::browser_close, browser::browser_action, browser::browser_dom])
         .on_menu_event(|app, e| match e.id.as_ref() {
             "quit" => app.exit(0),
             "restart" => spawn_sidecar(app),

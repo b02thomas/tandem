@@ -773,7 +773,7 @@ let turnVoice = null;
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn } = createTools({
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
-  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, userName,
+  allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ask, openUrl, onPermission: (kind) => send({ type: 'perm_missing', kind }), userName,
   ui: (m) => { if (!liveCall.holdDraw(m)) ui(m); },
   speak: (line) => { if (liveCall.open) return liveCall.say(); if (!turnVoice) return false; turnVoice.say(line); return true; },
   onHandoff: (task) => { activity.handoff(task); panel(); },
@@ -1553,6 +1553,7 @@ const liveSystem = () => { const l = livePrompt('', { live: true }); return `${s
 let activeLiveSessionId = '';
 const liveCall = createLiveCall({
   makeBrain: async (emit) => {
+    send({ type: 'perm_check' });
     activeLiveSessionId = `ls_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const [key] = await voiceKey('gemini').catch(() => [null]);
     if (BRAIN_CLIENT) {

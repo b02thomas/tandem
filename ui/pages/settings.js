@@ -1,6 +1,7 @@
 // Settings: saved preferences (CONTRACTS settings.*, §11 hotkeys), Remote & Tailscale (Phase 5), and Web-Client Settings.
 import { J } from '../core.js';
 import { request } from '../brain.js';
+import { checkPermissions, permissionRows } from './permissions.js';
 import { formatHotkey, normalizeHotkeys, sameChord, swapTalkTypeHotkeys } from '../preferences.js';
 
 const { ic, esc } = J;
@@ -16,7 +17,7 @@ J.dlg('__keys', { page: 'settings', title: 'Keyboard shortcuts', sub: 'Global sh
 } }], ok() {} });
 
 /* =================== SETTINGS =================== */
-const ST = { tab: 'lang', remote: null, remoteErr: '', remoteBusy: false, voiceCat: null, voiceLoading: false, voiceProvider: 'gemini', voiceFilter: '', perms: null, audit: null, backupInfo: null };
+const ST = { tab: 'lang', remote: null, remoteErr: '', remoteBusy: false, voiceCat: null, voiceLoading: false, voiceProvider: 'gemini', voiceFilter: '', audit: null, backupInfo: null };
 async function loadSafetyData(force = false) {
   if (!ST.audit || force) {
     request('workspace.audit', { limit: 40 }).then((res) => {
@@ -24,13 +25,7 @@ async function loadSafetyData(force = false) {
       if (J.S.page === 'settings' && ST.tab === 'safety') J.refresh();
     }).catch(() => { ST.audit = { count: 0, entries: [] }; });
   }
-  const invoke = globalThis.__TAURI__?.core?.invoke;
-  if (invoke && (!ST.perms || force)) {
-    invoke('perm_status').then((res) => {
-      ST.perms = res || {};
-      if (J.S.page === 'settings' && ST.tab === 'safety') J.refresh();
-    }).catch(() => { ST.perms = {}; });
-  }
+  checkPermissions();
 }
 // The orb's look (sphere.js options): setting, title, explanation, choices.
 const ORB_LOOK = [
@@ -328,18 +323,9 @@ function settingsBody() {
   }
   if (ST.tab === 'safety') {
     if (!ST.audit) loadSafetyData();
-    const p = ST.perms || {};
-    const permBadge = (v) => v === true || v === 'granted' || v === 'authorized' ? '<span class="pill g">Aktiv</span>' : v === false || v === 'denied' ? '<span class="pill r">Fehlt</span>' : '<span class="pill">Ungeprüft</span>';
-    const permItems = [
-      ['Mikrofon', 'Für Voice Studio, Spracheingabe und Gemini Live', p.mic, 'Privacy_Microphone'],
-      ['Bedienungshilfen (Accessibility)', 'Für Computer-Use (Freefall) zum Finden & Klicken von UI-Elementen', p.accessibility, 'Privacy_Accessibility'],
-      ['Bildschirmaufnahme', 'Für Screenshots und visuelle Kontrolle von Apps', p.screen, 'Privacy_ScreenCapture'],
-      ['Ordnerzugriff', 'Für Second-Brain- und Projektordner (z.B. Desktop/Dokumente)', true, 'Privacy_FilesAndFolders'],
-    ];
     const entries = Array.isArray(ST.audit?.entries) ? ST.audit.entries : [];
     return `${setRow('Approval before anything leaves the Mac', 'Sends, invites, payments, deletes. Cannot be turned off.', '<span class="pill g">always on</span>')}${setRow('Allow actions by default', 'New apps start read-only', tog(false, 'tog-only'))}${setRow('sources/ folders are read-only', 'Evidence can be cited, never changed', '<span class="pill g">always on</span>')}${setRow('Sandbox every agent', 'Strands Box: default-deny network, scoped folders, credential injection', '<span class="pill g">always on</span>')}${setRow('Hands-off apps', 'Tandem never reads or clicks in these (1Password, Keychain, Banking)', '<div class="chips"><span class="chip">1Password</span><span class="chip">Keychain</span><span class="chip">Passwords</span><span class="chip">Banking</span></div>')}${setRow('Redact secrets from memory', 'Passwords and card numbers are removed before facts are saved', '<span class="pill g">on</span>')}
-    <div class="row" style="justify-content:space-between;margin:20px 0 8px"><span class="lbl">macOS Berechtigungen</span><button class="btn xs" data-act="safety-refresh">Neu prüfen</button></div>
-    ${permItems.map(([label, desc, val, pane]) => `<div class="perm-row"><div class="sp"><b style="font-size:12.5px">${esc(label)}</b><div class="tiny muted">${esc(desc)}</div></div>${permBadge(val)}<button class="btn xs" data-act="perm-open" data-pane="${esc(pane)}">Öffnen</button></div>`).join('')}
+    ${permissionRows()}
     <div class="lbl" style="margin:20px 0 8px">Backup &amp; Export</div>
     <div class="card" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
       <div class="sp">
@@ -371,11 +357,6 @@ J.page('settings', {
 });
 J.act['set-tab'] = (el) => { ST.tab = el.dataset.v; if (ST.tab === 'tools') loadLiveTools(true); if (ST.tab === 'voice') loadVoiceCatalog(true); if (ST.tab === 'safety') loadSafetyData(true); J.refresh(); };
 J.act['safety-refresh'] = () => { loadSafetyData(true); };
-J.act['perm-open'] = (el) => {
-  const invoke = globalThis.__TAURI__?.core?.invoke;
-  if (!invoke) { J.toast({ kind: 'info', title: 'macOS Systemeinstellungen', body: 'Nur in der Desktop-App verfügbar.' }); return; }
-  invoke('open_settings', { pane: el.dataset.pane }).catch(() => {});
-};
 J.act['safety-backup'] = async () => {
   try {
     const res = await request('workspace.backup', {});

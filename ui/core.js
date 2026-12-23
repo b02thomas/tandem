@@ -831,13 +831,13 @@ J.confirm = ({ title, body, tool, ok_label = 'Approve', ok, danger }) => {
 /* ---------- notifications & toasts ---------- */
 Object.defineProperty(J, 'notifs', { get: () => read('notification') });
 const NK = { priority: ['inbox', ''], renewal: ['repeat', 'y'], guardrail: ['shield', 'g'], subagent: ['bot', 'v'], suggestion: ['sparkles', ''], ok: ['check', 'g'], warn: ['shield', 'y'], error: ['x', 'r'] };
-J.toast = ({ kind = 'ok', title, body, go, thread, action }) => {
+J.toast = ({ kind = 'ok', title, body, go, tab, thread, action, stay }) => {
   const [ic, c] = NK[kind] || NK.ok;
   const el = document.createElement('div'); el.className = 'toast';
-  el.innerHTML = `<span class="nk ${c}">${J.ic(ic, 15)}</span><div class="sp" style="min-width:0"><b style="font-size:12.5px">${esc(title)}</b>${body ? `<div class="small sub" style="margin-top:2px;line-height:1.45">${esc(body)}</div>` : ''}${go ? `<button class="btn xs" style="margin-top:7px" data-go="${go}" ${thread ? `data-thread="${thread}"` : ''}>${esc(action || 'Open')}</button>` : ''}</div><button class="ib sm" data-act="toast-x">${J.ic('x', 12)}</button>`;
+  el.innerHTML = `<span class="nk ${c}">${J.ic(ic, 15)}</span><div class="sp" style="min-width:0"><b style="font-size:12.5px">${esc(title)}</b>${body ? `<div class="small sub" style="margin-top:2px;line-height:1.45">${esc(body)}</div>` : ''}${go ? `<button class="btn xs" style="margin-top:7px" data-go="${go}" ${tab ? `data-tab="${tab}"` : ''} ${thread ? `data-thread="${thread}"` : ''}>${esc(action || 'Open')}</button>` : ''}</div><button class="ib sm" data-act="toast-x">${J.ic('x', 12)}</button>`;
   $('#toasts').prepend(el);
   const kill = () => { el.classList.add('out'); setTimeout(() => el.remove(), 260); };
-  el._kill = kill; setTimeout(kill, 5200);
+  el._kill = kill; if (!stay) setTimeout(kill, 5200);
   J.orbPulse();
 };
 J.act['toast-x'] = (el) => el.closest('.toast')._kill();

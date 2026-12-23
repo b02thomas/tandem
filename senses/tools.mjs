@@ -305,14 +305,16 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Tandem isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onPermission = () => {}, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Tandem isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null }) {
   // Relative paths (and run_command) start in workdir: ~/Tandem for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x context/…` finds the same notes read_file does. Its read-only folders still hold.
   // readOnly: folders write_file and run_command never change (the second brain's sources/, safety.mjs).
   const at = (p) => resolveAt(p, fileDir() || workdir);
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
-  let axNudged = 0;
+  const nudged = {};
+  // A failed capture can have other reasons (the window just closed), so ask macOS before blaming the permission.
+  const screenWorks = async () => { try { return JSON.parse((await runHands(['screencheck'], { timeout: 10_000 })).stdout).seen === true; } catch { return false; } };
   let lastShot = null; // how the latest screenshot's pixels map to screen points (see pointing.mjs)
   let lastRead = null; // { win, controls } from the latest read_window, to catch ids that went stale
   // Bumped for every new request: what was seen before it may be another page, tab or app by now.
@@ -363,10 +365,12 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     let res;
     try { res = JSON.parse(r.stdout.trim().split('\n').pop() || '{}'); } catch { throw new Error(`hands helper failed: ${r.stderr.trim().slice(0, 200) || 'no output'}`); }
     if (res.ok === false && !res.cancelled) {
-      if (process.platform === 'darwin' && /Accessibility/i.test(res.error ?? '')) {
-        // Open the exact Settings pane (once a minute at most) so the fix is one click away.
-        if (Date.now() - axNudged > 60_000) { axNudged = Date.now(); openUrl('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'); }
-        throw new Error('Accessibility is off for Tandem, so I can\'t read or control other apps yet. I just opened System Settings → Privacy & Security → Accessibility: switch on Tandem there, then ask again. Tell the user exactly that, briefly.');
+      const missing = process.platform === 'darwin' && (/Accessibility permission/i.test(res.error ?? '') ? 'accessibility' : /Screen Recording permission/i.test(res.error ?? '') && !(await screenWorks()) ? 'screen' : null);
+      if (missing) {
+        // Open Tandem where it can be renewed (once a minute at most), so the fix is one click away.
+        if (Date.now() - (nudged[missing] ?? 0) > 60_000) { nudged[missing] = Date.now(); onPermission(missing); }
+        const [name, what] = missing === 'screen' ? ['Screen Recording', 'take screenshots'] : ['Accessibility', 'read, click or type in other apps'];
+        throw new Error(`${name} permission is missing for Tandem, so I can't ${what}. After an update the switch in System Settings can be on and still not count. Tandem's settings are open now, with a button to renew it. Tell the user exactly that once, briefly, and don't try another way to do it on screen until they have.`);
       }
       // What an act plan did before it stopped, in the helper's words.
       throw Object.assign(new Error(res.error || 'That did not work.'), Array.isArray(res.done) ? { done: res.done } : {});
