@@ -96,7 +96,7 @@ def _require_approval(card: dict[str, Any], action_label: str) -> tuple[str, str
 
 _AUTOMATED_SENDER_RE = re.compile(
     r"(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|notifications?@|newsletter|mailer-daemon|"
-    r"match\.indeed|updates?@|news@|promo@|marketing@|info@.*newsletter|chiefs@dach\.nfl\.com|"
+    r"match\.indeed|updates?@|news@|promo@|marketing@|info@.*newsletter|"
     r"bounce|automated|digest@|noreply|postmaster@|system@|alerts?@|status@|billing@|invoices?@|receipts?@|auto[-_.]?confirm)",
     re.IGNORECASE,
 )

@@ -2,7 +2,7 @@
 
 Features:
 - SSRF-safe RSS/Atom fetcher extracting headline, link, summary and optional `og:image`/enclosure image URL.
-- Multi-page edition builder (`AI & Agents`, `Aktien & Depot`, `Welt & Wirtschaft` via Google News RSS).
+- Multi-page edition builder (`AI & Agents`, `Aktien & Depot`, `Welt & Wirtschaft` from public RSS feeds).
 - Pre-Meeting-Dossier generator reusing the exact same editorial reader format in `Updates`.
 - Saving any edition/dossier directly into `Projekte/<folder>/context/` so agents can reuse it as context.
 - Pure voice/agent tool `news.podcast` returning a concise spoken German podcast script for Gemini Live or AI TTS.
@@ -50,16 +50,23 @@ DEFAULT_NEWSLETTER_CONFIG: dict[str, Any] = {
     "days": [1, 1, 1, 1, 1, 1, 0],
     "schedule": "every day 08:00",
     "catchUp": True,
-    "project": "Steve",
+    "project": "",
     "style": "Executive Briefing (mit Quellen)",
     "sections": [dict(s) for s in DEFAULT_SECTIONS],
     "sources": [
-        {"id": "src-lc", "kind": "RSS", "section": "ai", "label": "LangChain Blog", "url": "https://blog.langchain.dev/rss/"},
-        {"id": "src-cc", "kind": "RSS", "section": "ai", "label": "Claude Code Releases", "url": "https://github.com/anthropics/claude-code/releases.atom"},
-        {"id": "src-gn-fin", "kind": "RSS", "section": "depot", "label": "Google News · Finanzen", "url": "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=de&gl=DE&ceid=DE:de"},
-        {"id": "src-gn-world", "kind": "RSS", "section": "world", "label": "Google News · Welt", "url": "https://news.google.com/rss/headlines/section/topic/WORLD?hl=de&gl=DE&ceid=DE:de"},
+        {"id": "src-decoder", "kind": "RSS", "section": "ai", "label": "The Decoder", "url": "https://the-decoder.de/feed/"},
+        {"id": "src-mit-ai", "kind": "RSS", "section": "ai", "label": "MIT News", "url": "https://news.mit.edu/rss/topic/artificial-intelligence2"},
+        {"id": "src-ts-wirtschaft", "kind": "RSS", "section": "depot", "label": "tagesschau Wirtschaft", "url": "https://www.tagesschau.de/wirtschaft/index~rss2.xml"},
+        {"id": "src-ts-ausland", "kind": "RSS", "section": "world", "label": "tagesschau Ausland", "url": "https://www.tagesschau.de/ausland/index~rss2.xml"},
     ],
-    "watchlist": ["NVIDIA", "MSCI World", "Apple", "DAX"],
+    "watchlist": [],
+}
+
+# Defaults up to v0.2.21 that are dead or carry neither photos nor text -> id of the default that replaces them.
+_OLD_DEFAULT_SOURCES = {
+    ("src-lc", "https://blog.langchain.dev/rss/"): "src-decoder",
+    ("src-gn-fin", "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=de&gl=DE&ceid=DE:de"): "src-ts-wirtschaft",
+    ("src-gn-world", "https://news.google.com/rss/headlines/section/topic/WORLD?hl=de&gl=DE&ceid=DE:de"): "src-ts-ausland",
 }
 
 _SECTION_META = {
@@ -269,6 +276,20 @@ def _clean_source(s: dict[str, Any], valid_sections: set[str], default_section: 
     return out
 
 
+def _replace_old_defaults(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Swap untouched old default sources; a source with its own id or address is never changed."""
+    defaults = {s["id"]: s for s in DEFAULT_NEWSLETTER_CONFIG["sources"]}
+    urls = {s["url"] for s in sources}
+    out: list[dict[str, Any]] = []
+    for source in sources:
+        new = defaults.get(_OLD_DEFAULT_SOURCES.get((source["id"], source["url"]), ""))
+        if new is None:
+            out.append(source)
+        elif new["url"] not in urls:
+            out.append({**new, "section": source["section"]})
+    return out
+
+
 def _normalize_custom_editions(raw: Any) -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         return []
@@ -331,7 +352,7 @@ def get_config(store: Store) -> dict[str, Any]:
                     item = _clean_source(s, valid_secs, default_sec)
                     if item:
                         cleaned.append(item)
-            cfg["sources"] = cleaned
+            cfg["sources"] = _replace_old_defaults(cleaned)
         if isinstance(raw.get("watchlist"), list):
             cfg["watchlist"] = [str(x).strip() for x in raw["watchlist"] if str(x).strip()]
     return cfg
@@ -903,7 +924,7 @@ async def build_evening_edition(
                 "headline": ai_lead["headline"],
                 "byline": f"Kuratiert aus {ai_lead.get('sourceLabel', 'deinen Quellen')} · {moment.strftime('%H:%M')}",
                 "paragraphs": [ai_lead["text"]],
-                "takeaway": "Spannende Impulse für Tandem-Workflows, Context Engineering & Studium.",
+                "takeaway": "Spannende Impulse für Tandem-Workflows, Context Engineering & Automatisierung.",
                 "sourceLabel": ai_lead.get("sourceLabel") or "Quelle",
                 "url": ai_lead.get("url") or "#",
                 "imageUrl": ai_lead.get("imageUrl") or "",

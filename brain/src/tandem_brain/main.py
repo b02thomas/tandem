@@ -569,7 +569,6 @@ _NEWSLETTER_AUTOMATIONS = (
 
 _STARTER_SUGGESTIONS = (
     {"id": "sug-nl-cleanup", "title": "Newsletter cleanup", "category": "mail", "why": "Archive newsletters in bulk and ask before every move.", "ev": ["12 archived", "3 senders"], "tl": "Fri 17:00", "tk": "schedule", "act": "Run skill newsletter-cleanup"},
-    {"id": "sug-member-replies", "title": "Member questions", "category": "mail", "why": "Draft replies for recurring club member fee questions using your docs.", "ev": ["4 replies", "Satzung §7"], "tl": "Mail from a club member", "tk": "mail", "act": "Draft a reply with antwort-mitglied"},
     {"id": "sug-tax-export", "title": "Monthly tax export", "category": "finance", "why": "Group and export receipts into research/exports/ on a regular cadence.", "ev": ["2 exports", "42 receipts"], "tl": "Mon 09:00", "tk": "schedule", "act": "Export receipts to research/exports/"},
 )
 

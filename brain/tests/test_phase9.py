@@ -65,7 +65,7 @@ def test_m38_offload_and_thread_compression(tmp_path: Path):
 
 def test_m39_open_loops_and_briefing_integration(tmp_path: Path):
     now = datetime(2026, 12, 21, 9, 0).astimezone()
-    lp = add_loop(tmp_path, "Warten auf Angebot von Handwerker", waiting_on="Markus", due_date="2026-12-24", project="BMV Weichs", now=now - timedelta(days=4))
+    lp = add_loop(tmp_path, "Warten auf Angebot von Handwerker", waiting_on="Markus", due_date="2026-12-24", project="Musterverein", now=now - timedelta(days=4))
     assert len(list_loops(tmp_path, status="open")) == 1
     stale = list_loops(tmp_path, stale_days=3, today=date(2026, 12, 21))
     assert len(stale) == 1 and stale[0]["id"] == lp["id"]
@@ -129,7 +129,14 @@ def test_m40_event_bus_downloads_watcher_and_research(tmp_path: Path):
     assert len(found) == 1
     assert found[0]["project"] == "Finanzen"
     assert found[0]["kind"] == "invoice"
-    assert suggest_file_target("BMV_Vorstand.docx")["project"] == "BMV Weichs"
+    assert suggest_file_target("Musterverein_Vorstand.docx")["project"] == "Inbox"
+    names = ["Uni", "Musterverein", "Musterverein Fest"]
+    assert suggest_file_target("Musterverein_Vorstand.docx", names)["project"] == "Musterverein"
+    assert suggest_file_target("musterverein-fest-plan.pdf", names)["project"] == "Musterverein Fest"
+    assert suggest_file_target("Universum.pdf", names)["project"] == "Inbox"
+    (dl / "Musterverein_Satzung.pdf").write_bytes(b"%PDF-club")
+    watcher.projects = names
+    assert watcher.scan_new()[0]["project"] == "Musterverein"
 
     seen = []
     bus = EventTriggerBus()

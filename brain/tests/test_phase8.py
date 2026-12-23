@@ -19,6 +19,7 @@ from tandem_brain.newsletter import (
     NewsletterService,
     build_edition,
     build_evening_edition,
+    get_config,
     build_podcast_script,
     build_pre_meeting_dossier,
     parse_feed_xml,
@@ -184,12 +185,12 @@ def test_newsletter_multipage_dossier_save_and_podcast(tmp_path: Path, monkeypat
         assert listed[0]["edition"]["id"] == ed["id"]
 
         # Pre-Meeting Dossier reuses same editorial structure
-        dos = svc.dossier_now({"event": {"title": "Vorstandssitzung BMV Weichs", "start": "14:00"}})
+        dos = svc.dossier_now({"event": {"title": "Vorstandssitzung Musterverein", "start": "14:00"}})
         assert dos["kind"] == "dossier"
         assert len(dos["bullets"]) == 3
 
         # Save edition into chosen project context folder
-        saved = save_edition_to_project(store, tmp_path, ed, "BMV Weichs")
+        saved = save_edition_to_project(store, tmp_path, ed, "Musterverein")
         assert saved["ok"] is True
         assert Path(saved["path"]).is_file()
         assert "context" in Path(saved["path"]).parts
@@ -206,7 +207,7 @@ def test_newsletter_multipage_dossier_save_and_podcast(tmp_path: Path, monkeypat
         assert pod_depot["sections"] == ["Aktien & Depot"]
 
         # Check source updates status metadata
-        chk = asyncio.run(svc.check_source({"id": "src-lc"}))
+        chk = asyncio.run(svc.check_source({"id": "src-decoder"}))
         assert chk["ok"] is True
         assert chk["source"]["status"] == "ok"
         assert chk["source"]["storyCount"] == 2
@@ -228,7 +229,41 @@ def test_newsletter_never_invents_fake_headlines_when_sources_fail(tmp_path: Pat
         raw = str(ed).lower()
         assert "handelsblatt" not in raw
         assert "faz.net" not in raw
-        assert "tagesschau" not in raw
+        assert ed["bullets"] == []
+    finally:
+        store.close()
+
+
+def test_newsletter_defaults_carry_no_personal_choices(tmp_path: Path):
+    store = _make_store(tmp_path)
+    try:
+        cfg = get_config(store)
+        assert cfg["watchlist"] == []
+        assert cfg["project"] == ""
+        assert {s["section"] for s in cfg["sources"]} == {"ai", "depot", "world"}
+        assert all("news.google.com" not in s["url"] and "blog.langchain.dev" not in s["url"] for s in cfg["sources"])
+    finally:
+        store.close()
+
+
+def test_newsletter_replaces_only_untouched_old_default_sources(tmp_path: Path):
+    store = _make_store(tmp_path)
+    try:
+        store.settings_set({"newsletter.config": {"sources": [
+            {"id": "src-lc", "section": "world", "label": "LangChain Blog", "url": "https://blog.langchain.dev/rss/"},
+            {"id": "src-gn-fin", "section": "depot", "label": "Meins", "url": "https://example.org/finance.xml"},
+            {"id": "src-own", "section": "world", "label": "Welt", "url": "https://news.google.com/rss/headlines/section/topic/WORLD?hl=de&gl=DE&ceid=DE:de"},
+            {"id": "src-cc", "section": "ai", "label": "Claude Code Releases", "url": "https://github.com/anthropics/claude-code/releases.atom"},
+        ], "watchlist": ["DAX"], "project": "Reisen"}}, by="you")
+        cfg = get_config(store)
+        assert [(s["id"], s["section"], s["url"]) for s in cfg["sources"]] == [
+            ("src-decoder", "world", "https://the-decoder.de/feed/"),
+            ("src-gn-fin", "depot", "https://example.org/finance.xml"),
+            ("src-own", "world", "https://news.google.com/rss/headlines/section/topic/WORLD?hl=de&gl=DE&ceid=DE:de"),
+            ("src-cc", "ai", "https://github.com/anthropics/claude-code/releases.atom"),
+        ]
+        assert cfg["watchlist"] == ["DAX"]
+        assert cfg["project"] == "Reisen"
     finally:
         store.close()
 

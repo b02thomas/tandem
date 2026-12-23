@@ -308,7 +308,7 @@ def test_prepare_mail_card_skips_automated_newsletter_and_cleans_html(tmp_path: 
         # Newsletter / noreply mail must NOT create a reply card
         _prepare_mail_card(
             cards, store, rid="gmail:acc:news1", provider_message_id="m1", src="gmail", account="acc",
-            data={"from": "Kansas City Chiefs <chiefs@dach.nfl.com>", "subj": "Weihnachten mit den Chiefs",
+            data={"from": "Beispiel Club <newsletter@club.example>", "subj": "Weihnachten mit dem Club",
                   "body": "<html><body><style>.x{color:red}</style><p>Jetzt sichern</p></body></html>"},
             triage={"score": 45, "route": "project:Second Brain", "reasons": []},
         )
