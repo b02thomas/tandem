@@ -32,7 +32,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 
 use supervisor::spawn_sidecar;
-use voice::{init_hotkeys, set_esc, set_hotkey, start_voice, stop_voice, to_voice, voice_binary};
+use voice::{init_hotkeys, live_capture, set_esc, set_hotkey, start_voice, stop_voice, to_voice, voice_binary};
 
 static GENERATION: AtomicUsize = AtomicUsize::new(0);
 /// The overlay window the sidekick lives in. It moves to whichever screen the cursor is on.
@@ -1990,7 +1990,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         }
         // Live mode (a Gemini Live call, switched on by voice_config's live): live_capture streams the open call's mic
         // (echo-cancelled 16 kHz PCM, back as live_pcm). macOS helper only.
-        Some("live_capture") => to_voice(app, &json!({ "cmd": "live_capture", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
+        Some("live_capture") => to_voice(app, &live_capture(&msg)),
         // `jarvis --talk` (Linux): start a take, or send the one under way.
         Some("talk_toggle") => to_voice(app, &json!({ "cmd": "toggle" })),
         // Jarvis is answering or speaking: the wake word waits, so it can't wake itself.

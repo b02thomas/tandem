@@ -53,8 +53,8 @@ const setup = ({ tools = [], key = 'k', answer = null, newTurn, now } = {}) => {
   await until(() => t.calls.length === 1);
   assert.equal(call.open, true);
   assert.deepEqual(sends.filter((m) => m.type === 'live_capture'), [{ type: 'live_capture', on: true }]);
-  assert.ok(uis.some((m) => m.kind === 'live' && m.state === 'listening' && /Live/.test(m.hint) && /hang up/.test(m.hint)));
   call.pcm('AQACAA==');
+  assert.ok(uis.some((m) => m.kind === 'live' && m.state === 'listening' && /Live/.test(m.hint) && /hang up/.test(m.hint)));
   assert.deepEqual(t.calls[0].sent.at(-1), { realtime: { audio: { data: 'AQACAA==', mimeType: 'audio/pcm;rate=16000' } } });
   await call.toggle();
   assert.equal(call.open, false);

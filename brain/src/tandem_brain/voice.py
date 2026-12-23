@@ -19,7 +19,7 @@ from tandem_brain.harness.runner import approval_tools
 from tandem_brain.memory import TOOL_SCHEMAS as MEMORY_TOOL_SCHEMAS
 from tandem_brain.workspace.onboarding import load_profile
 
-VOICE_STATES = frozenset({"listening", "thinking", "executing", "speaking", "idle"})
+VOICE_STATES = frozenset({"connecting", "listening", "thinking", "executing", "speaking", "idle"})
 
 DELEGATE_SCHEMA: dict[str, Any] = {
     "name": "tandem.delegate",

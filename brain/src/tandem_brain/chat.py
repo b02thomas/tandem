@@ -10,6 +10,7 @@ import uuid
 
 from tandem_brain.errors import CommandError
 from tandem_brain import workspace
+from tandem_brain.voice import VOICE_STATES
 
 
 class Chat:
@@ -269,8 +270,8 @@ class Chat:
 
     def voice_state(self, args: dict[str, Any]) -> dict[str, Any]:
         state = str(args.get("state") or "").strip().lower()
-        if state not in {"listening", "thinking", "executing", "speaking", "idle"}:
-            raise CommandError("bad_args", "state must be listening, thinking, executing, speaking, or idle")
+        if state not in VOICE_STATES:
+            raise CommandError("bad_args", f"state must be one of {sorted(VOICE_STATES)}")
         payload: dict[str, Any] = {"state": state}
         for key in ("via", "runId", "agent", "step", "text"):
             if args.get(key) is not None:

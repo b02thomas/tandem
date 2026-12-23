@@ -574,7 +574,7 @@
     if (m.heard != null) { liveFresh = false; if (notchOn()) N().heard(m.heard); else { open(); listen?.set(m.heard); } return; }
     if (m.state === 'connecting' || (m.state === 'listening' && (liveFresh || !listen))) {
       liveFresh = m.state === 'connecting';
-      if (notchOn()) { N().listen(); return; }
+      if (notchOn()) { if (m.state === 'connecting') N().connect(liveHint); else N().listen(); return; }
       listen?.close(); listen = null; open();
     } else if (m.state === 'thinking') { if (notchOn()) N().think(); else listen?.processing(); }
   }

@@ -3,10 +3,12 @@
 // player as speech chunks, cutting in stops it at once, captions become bubbles (yours in the listening bubble, hers
 // as a reply in the agent stream, the same one Classic uses), and the tool tags show as in Classic. A failure hangs up
 // and shows one card offering Classic. Overlay messages (through ui):
-//   {kind:'live', state, hint}  connecting | listening | thinking | closed; hint: the listening bubble's words
+//   {kind:'live', state, hint}  connecting | listening | thinking | closed; hint: the listening bubble's words.
+//                               listening: the call is up and its mic delivers sound (connecting until then)
 //   {kind:'live', heard}        what they're saying, so far
 //   {kind:'live', turn:true}    she's answering: the listening bubble makes way for her reply
-// The helper hears {type:'live_capture', on} (through send) to start and stop the call's mic.
+// The helper hears {type:'live_capture', on, builtIn} (through send) to start and stop the call's mic; builtIn: the
+// Mac's own one, whatever is picked. It answers through mic() once that mic is open.
 import { toolLog } from './safety.mjs';
 
 const ERRORS = {
@@ -19,6 +21,24 @@ const ERRORS = {
 };
 export const liveErrorText = (reason) => ERRORS[reason] ?? ERRORS.dropped;
 export const SWITCH_TO_CLASSIC = 'Switch to Classic';
+export const MIC_TEXT = {
+  en: {
+    silent: "Your microphone isn't sending any sound. Check that it isn't muted.",
+    ask: "The microphone you picked isn't sending any sound. Use the Mac's own one for this call?",
+    use: "Use the Mac's microphone", keep: 'Keep mine',
+  },
+  de: {
+    silent: 'Dein Mikrofon liefert keinen Ton. Prüf, ob es stumm geschaltet ist.',
+    ask: 'Das gewählte Mikrofon liefert keinen Ton. Für diesen Anruf das Mikrofon des Mac nehmen?',
+    use: 'Mikrofon des Mac nehmen', keep: 'Meins behalten',
+  },
+};
+// How long a mic may deliver nothing but zeros before the call acts, in ms: from the helper's report that it opened,
+// and from asking for it when that report never comes (it includes answering macOS's permission prompt).
+// Measured: AirPods take up to 3.7 s to open and then send zeros for up to 2.4 s more; other mics send sound at once.
+export const MIC_WAIT = { opened: 4000, never: 8000 };
+// What they say while the call connects waits for it; more than this much is the oldest dropped.
+const HOLD_AUDIO_MS = 30000;
 // ponytail: how long held draw marks wait for her voice before drawing anyway (a walkthrough step waiting for a click
 // gets no voice until after it). A guess: needs a calibration pass on a real call, with a real mic and speakers.
 export const DRAW_HOLD_MS = 5000;
@@ -47,11 +67,14 @@ const frameLevel = (data) => {
  * the way Classic starts one per message (per-turn Allows, freshness and the hold after send_agent). onEnd(messages,
  * why): at hang-up, what was said in the call as conversation messages (brain.mjs transcript's shape: his words, hers,
  * the tools and what they returned), for the memory pass Classic runs when a conversation ends; only when he said
- * enough (MIN_LEARN_CHARS), and never when the app quits.
+ * enough (MIN_LEARN_CHARS), and never when the app quits. lang: their language, a locale (a function), for what the
+ * call says about the mic.
  */
-export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, onTurn = () => {}, onState = () => {}, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now }) {
+export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, onTurn = () => {}, onState = () => {}, lang = () => 'en', holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, micWait = MIC_WAIT, now = Date.now }) {
   let brain = null, call = 0, capturing = false, opening = false;
   let ready = false, pending = []; // ready: the call is up; pending: crops waiting for it
+  // The call's mic. sounding: it has delivered sound in this call; early: what they said before the call was up.
+  let sounding = false, early = [], earlyMs = 0, mic = null, micTimer = null, micSwitched = false, silent = false, micAsk = null;
   let turn = null; // her reply on screen: { shown, speech }
   let request; // the request their turn started (newTurn's), for the log
   let speechId = null; // the reply audio playing now
@@ -86,7 +109,47 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
   const flushDraws = () => { for (const id of [...held.keys()]) release(id, false); };
   const holdTimer = (id) => { const h = held.get(id); clearTimeout(h.timer); h.timer = setTimeout(() => release(id, false), holdMs); };
 
-  const capture = (on) => { if (capturing !== on) { capturing = on; send({ type: 'live_capture', on }); } };
+  const state = (s, extra) => { try { onState(s, extra); } catch {} };
+  const micText = () => (String(lang()).toLowerCase().startsWith('de') ? MIC_TEXT.de : MIC_TEXT.en);
+  const watchMic = (ms) => { clearTimeout(micTimer); micTimer = setTimeout(micSilent, ms); };
+  const micSettled = () => { clearTimeout(micTimer); micAsk?.abort(); micAsk = null; }; // also takes the question away
+  const capture = (on) => {
+    if (capturing === on) return;
+    capturing = on;
+    send({ type: 'live_capture', on });
+    if (on) watchMic(micWait.never);
+    else { micSettled(); sounding = false; early = []; earlyMs = 0; }
+  };
+  const showListening = () => {
+    ui({ kind: 'live', state: 'listening', hint: `Live · Listening… ${typeof hangUpHint === 'function' ? hangUpHint() : hangUpHint}`.trim() });
+    state('listening');
+  };
+  const showWaiting = () => {
+    ui({ kind: 'live', state: 'connecting', hint: silent ? micText().silent : 'Live · Connecting…' });
+    state('connecting', silent ? { step: 'silent' } : undefined);
+  };
+  // Nothing but zeros so far: some mics open and stay silent (AirPods handing over, a muted headset). The Mac's own one
+  // takes over; one they picked is only swapped with their yes. With no other mic left, the call says so and stays open.
+  async function micSilent() {
+    const me = call;
+    if (mic?.fallback && !micSwitched) {
+      const t = micText();
+      let yes = true;
+      if (mic.picked) {
+        micAsk = new AbortController();
+        yes = (await ask({ placeholder: t.ask, choices: [t.use, t.keep] }, micAsk.signal)) === t.use;
+      }
+      if (me !== call || !capturing || sounding) return;
+      if (yes) {
+        micSwitched = true;
+        send({ type: 'live_capture', on: true, builtIn: true });
+        return watchMic(micWait.never);
+      }
+    }
+    log('live_mic_silent', { mic: mic?.device ?? 'none', switched: micSwitched });
+    silent = true;
+    if (!ready || brain.state === 'listening') showWaiting(); // else once she's done
+  }
   const startTurn = () => {
     if (turn) return;
     turn = { shown: '', speech: speechId };
@@ -107,7 +170,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     endTurn();
     speechId = null;
     ui({ kind: 'live', state: 'closed' });
-    try { onState('idle'); } catch {}
+    state('idle');
   };
 
   function onEvent(me, e) {
@@ -119,10 +182,16 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
         return;
       case 'state':
         if (e.state === 'closed') return; // closed() runs once, from hangUp or the error
-        if (e.state !== 'connecting') { ready = true; for (const [d, m] of pending.splice(0)) brain?.pushImage(d, m); }
-        if (e.state === 'listening') { capture(true); flushDraws(); if (turn && !speechId) endTurn(); }
-        if (e.state !== 'speaking') ui({ kind: 'live', state: e.state, hint: e.state === 'listening' ? `Live · Listening… ${typeof hangUpHint === 'function' ? hangUpHint() : hangUpHint}`.trim() : undefined });
-        if (e.state === 'listening' || e.state === 'thinking' || e.state === 'speaking') { try { onState(e.state); } catch {} }
+        if (e.state === 'connecting') return; // shown since the tap
+        const opened = !ready;
+        if (opened) {
+          ready = true; stats.connectMs = now() - openedAt;
+          for (const [d, m] of pending.splice(0)) brain?.pushImage(d, m);
+          for (const [data] of early.splice(0)) brain?.pushAudio(data);
+        }
+        if (e.state === 'listening') { flushDraws(); if (turn && !speechId) endTurn(); if (sounding) showListening(); else if (!opened) showWaiting(); return; }
+        if (e.state !== 'speaking') ui({ kind: 'live', state: e.state });
+        state(e.state);
         return;
       case 'audio':
         stats.voice++;
@@ -164,7 +233,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
         keepAll();
         messages.push({ role: 'assistant', content: [{ type: 'tool_call', name: e.name, args: e.args }] });
         startTurn();
-        try { onState('executing', { tool: e.name }); } catch {}
+        state('executing', { tool: e.name });
         ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim(e.name) } });
         return;
       case 'toolEnd':
@@ -179,14 +248,16 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
   }
 
   // A call still being made: dropped before it opens (whatever it makes is stopped), and its crops with it.
-  const dropOpening = () => { opening = false; call++; pending = []; ui({ kind: 'live', state: 'closed' }); };
+  const dropOpening = () => { opening = false; call++; pending = []; capture(false); ui({ kind: 'live', state: 'closed' }); state('idle'); };
 
   // What each call heard, for the log (no words, only counts and levels): mic seconds and level, Gemini's turns,
-  // how many characters it transcribed from him, and how many chunks of her voice came back.
-  const newStats = () => ({ ms: 0, sq: 0, peak: 0, turns: 0, heard: 0, voice: 0 });
-  let stats = newStats();
+  // how many characters it transcribed from him, and how many chunks of her voice came back. The start, in ms from the
+  // tap: the call up, the mic's first frame, its first sound; micOpenMs: what opening the mic took the helper.
+  const newStats = () => ({ ms: 0, sq: 0, peak: 0, turns: 0, heard: 0, voice: 0, connectMs: null, frameMs: null, soundMs: null });
+  let stats = newStats(), openedAt = 0;
   const callStats = () => ({ micSecs: +(stats.ms / 1000).toFixed(1), micRms: +(stats.ms ? Math.sqrt(stats.sq / stats.ms) : 0).toFixed(4),
-    micPeak: +stats.peak.toFixed(4), turns: stats.turns, heardChars: stats.heard, voiceChunks: stats.voice });
+    micPeak: +stats.peak.toFixed(4), turns: stats.turns, heardChars: stats.heard, voiceChunks: stats.voice,
+    connectMs: stats.connectMs, frameMs: stats.frameMs, soundMs: stats.soundMs, mic: mic?.device ?? 'none', micOpenMs: mic?.ms ?? null, micSwitched });
 
   function hangUp(why = 'tap') {
     if (opening) { dropOpening(); return true; }
@@ -209,7 +280,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
   }
 
   async function fail(reason, message) {
-    if (brain) { hangUp(reason); log('live_error', { reason, message: String(message ?? '').slice(0, 200) }); }
+    if (brain || opening) { hangUp(reason); log('live_error', { reason, message: String(message ?? '').slice(0, 200) }); }
     const yes = await ask({ placeholder: liveErrorText(reason), choices: [SWITCH_TO_CLASSIC, 'Not now'] });
     if (yes) toClassic();
   }
@@ -225,7 +296,9 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
       if (opening) return hangUp('tap');
       const me = ++call;
       opening = true;
-      ui({ kind: 'live', state: 'connecting', hint: 'Live · Connecting…' });
+      stats = newStats(); openedAt = now(); mic = null; micSwitched = silent = false;
+      showWaiting();
+      capture(true); // now, not once the call is up: a Bluetooth mic takes seconds to open, and they start talking at once
       let b;
       try { b = await makeBrain((e) => onEvent(me, e)); } catch (err) {
         if (me !== call) return;
@@ -235,7 +308,6 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
       if (me !== call) return b.stop(); // hung up (a mode switch, sleep) while it was being made
       opening = false;
       brain = b;
-      stats = newStats();
       messages = []; words = { user: { text: '', kept: 0 }, jarvis: { text: '', kept: 0 } };
       log('live_start', {});
       await b.start();
@@ -244,9 +316,19 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     /** A problem outside the call itself (the helper's mic): hang up and show the card. */
     fail,
     pcm(data) {
-      if (!brain) return;
-      brain.pushAudio(data);
+      if (!capturing) return;
       const { rms, ms } = frameLevel(data);
+      stats.frameMs ??= now() - openedAt;
+      if (rms > 0 && !sounding) {
+        sounding = true; micSettled();
+        stats.soundMs = now() - openedAt;
+        if (ready && brain.state === 'listening') showListening();
+      }
+      if (ready) brain.pushAudio(data);
+      else if (sounding) {
+        early.push([data, ms]); earlyMs += ms;
+        while (earlyMs > HOLD_AUDIO_MS) earlyMs -= early.shift()[1];
+      }
       stats.ms += ms; stats.sq += rms * rms * ms; stats.peak = Math.max(stats.peak, rms);
       if (!speechId) { loudMs = 0; return; }
       loudMs = rms >= cutIn.rms ? loudMs + ms : 0;
@@ -255,6 +337,8 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
       loudMs = 0; cutId = speechId; speechId = null;
       ui({ kind: 'speech', stop: true });
     },
+    /** The helper opened the call's mic: { device, picked (they chose it), fallback (the Mac's own one is another), ms }. */
+    mic(info) { if (capturing) { mic = info; if (!sounding) watchMic(micWait.opened); } },
     pushImage(data, mimeType) { brain?.pushImage(data, mimeType); },
     /** A crop for the call: straight in when it is up, held until it is listening while it connects, and it opens a call when there is none. */
     async look(data, mimeType) {

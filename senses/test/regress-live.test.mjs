@@ -69,8 +69,9 @@ await cp('CP-1 Live call opens, answers a text turn with text and voice, and han
   const s = await open();
   assert.equal(call.open, true);
   assert.deepEqual(uis[0], { kind: 'live', state: 'connecting', hint: 'Live · Connecting…' });
+  call.pcm('AQACAA=='); // listening shows once the mic delivers sound
   assert.deepEqual(uis.find((m) => m.state === 'listening'), { kind: 'live', state: 'listening', hint: 'Live · Listening… Tap to hang up' });
-  assert.deepEqual(sends, [{ type: 'live_capture', on: true }], 'the mic starts once the call is listening');
+  assert.deepEqual(sends, [{ type: 'live_capture', on: true }], 'the mic is started once');
   assert.equal(s.params.config.systemInstruction.startsWith('You are Jarvis.'), true, 'her prompt is Jarvis\'s');
   // Their turn (typed as text into the call), then her reply: caption text and a chunk of voice, then turn complete.
   s.server({ serverContent: { inputTranscription: { text: 'what time is it' } } });
