@@ -31,8 +31,10 @@ There is no linter configured yet.
 Releases: bump the version in `tauri.conf.json`, `Cargo.toml` and `Cargo.lock`, then push a matching `v*` tag (or run
 `.github/workflows/release.yml` by hand). It builds a macOS DMG and updater archive (Apple silicon and Intel), an unsigned
 Windows installer and the Linux beta (AppImage, .deb, built on Ubuntu 24.04 because ONNX Runtime needs glibc 2.38) into a
-published GitHub release. Mac builds are signed and notarized only when the Apple secrets are set, and ad-hoc signed
-otherwise. A failed macOS arm64 build blocks the release; a failed Windows or Linux leg is left out of it and does not
+published GitHub release. Mac builds are signed with Tandem's own certificate (secrets `MAC_SIGNING_P12` and
+`MAC_SIGNING_PASSWORD`, `scripts/import-signing.sh`) and notarized only when the Apple secrets are set. Never change
+that certificate or release without it: macOS ties Accessibility and Screen Recording to it, so every user would have to
+allow both again. A failed macOS arm64 build blocks the release; a failed Windows or Linux leg is left out of it and does not
 stop the release. Asset names carry no version (`Tandem-macos-arm64.dmg`, `Tandem-windows-x64-setup.exe`, ...) because
 the one-line installers `get.sh` (macOS, Linux) and `get.ps1` (Windows, stock PowerShell 5.1) download
 `releases/latest/download/<name>`. Keep the names in those scripts and in release.yml in step. The release job writes

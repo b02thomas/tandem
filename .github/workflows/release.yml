@@ -77,9 +77,16 @@ jobs:
             exit 1
           fi
 
+      - name: Unlock the signing certificate
+        env:
+          MAC_SIGNING_P12: ${{ secrets.MAC_SIGNING_P12 }}
+          MAC_SIGNING_PASSWORD: ${{ secrets.MAC_SIGNING_PASSWORD }}
+        run: |
+          identity="$(./scripts/import-signing.sh)"
+          echo "APPLE_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+
       - name: Build macOS Tandem.app and DMG
         env:
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -101,7 +108,11 @@ jobs:
           set -euo pipefail
           APP="desktop/target/release/bundle/macos/Tandem.app"
           DMG="$(ls desktop/target/release/bundle/dmg/Tandem_*_${{ matrix.tauri_arch }}.dmg | head -1)"
-          codesign --verify --deep --strict "$APP"
+          ./scripts/check-signature.sh "$APP"
+          # The updater installs this archive, so check what's inside it too.
+          mkdir "$RUNNER_TEMP/updated"
+          tar -xzf "$APP.tar.gz" -C "$RUNNER_TEMP/updated"
+          ./scripts/check-signature.sh "$RUNNER_TEMP/updated/Tandem.app"
           hdiutil verify "$DMG"
           du -sh "$APP" "$DMG"
 
