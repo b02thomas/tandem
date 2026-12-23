@@ -264,7 +264,7 @@ def test_live_call_waits_for_the_owner_before_a_tool_on_the_approval_list_runs(t
             assert gate.asked == [("create_event", EVENT)]
             assert len(store.read({"entity": "event"})) == before
 
-            gate.answer.set_result({"approved": True})
+            gate.answer.set_result(_approved({"id": "c1", "tool": "create_event", "fields": {"args": EVENT}}))
             await _others_done()
             assert len(store.read({"entity": "event"})) == before + 1
             assert any(event == "notify" and data["kind"] == "ok" for event, data in published)

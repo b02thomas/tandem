@@ -597,3 +597,51 @@ async def test_main_wires_voice_cards_and_the_calendar_together(tmp_path):
     with pytest.raises(CommandError):
         prepare({"kind": "action", "title": "Antwort an Markus", "tool": "calendar.delete"})
     store.close()
+
+
+async def test_a_live_call_moves_and_deletes_only_after_the_card(tmp_path):
+    from tandem_brain.config import Config
+    from tandem_brain.events import Hub
+    from tandem_brain.main import compose_modules
+    from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates, ensure_approval_tools
+
+    copy_missing_templates(TEMPLATE_ROOT, tmp_path)
+    ensure_approval_tools(tmp_path, sorted(WRITE_TOOLS - {"create_event"}), "calendar")  # as main() does
+    store = Store(":memory:")
+    modules = compose_modules(Config(token="ab" * 32, home=tmp_path, brain_port=4110, senses_port=0), store, Hub())
+    modules.cards.clock = clock = FakeClock()
+    box = SimpleNamespace(cards=modules.cards, clock=clock)
+
+    async def said(tool, args):
+        assert (await modules.voice.execute_tool(tool, args))["waitingApproval"] is True
+        [card] = modules.cards.list({"status": "open"})
+        assert card["kind"] == "calendar_change" and card["tool"].replace(".", "_") == tool.replace(".", "_")
+        return card["id"]
+
+    async def finished(card):
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if not modules.voice._asked and not modules.cards.list({"status": "open"}):
+                return
+        raise AssertionError(modules.cards.list({}))
+
+    card = await said("create_event", REVIEW)
+    assert store.read({"entity": "event"}) == []
+    await approve(box, card)
+    await finished(card)
+    [event] = store.read({"entity": "event"})
+    card = await said("calendar.update", {"event_id": event["id"], "start": "16:00"})
+    assert store.read({"entity": "event"}) == [event]
+    await approve(box, card)
+    await finished(card)
+    [moved] = store.read({"entity": "event"})
+    assert moved["start"] == 16.0
+    with pytest.raises(CommandError):
+        await modules.voice.execute_tool("calendar.delete", {"event_id": "nowhere"})
+    assert modules.cards.list({"status": "open"}) == []
+    card = await said("calendar.delete", {"event_id": event["id"]})
+    assert store.read({"entity": "event"}) == [moved]
+    await approve(box, card)
+    await finished(card)
+    assert store.read({"entity": "event"}) == []
+    store.close()
