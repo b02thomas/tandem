@@ -256,6 +256,22 @@ async def test_the_command_answers_at_once_and_the_end_comes_as_an_event(store, 
     assert bool(store.read({"entity": "message"})) is not broken
 
 
+async def test_a_window_that_lost_the_connection_can_ask_how_it_went(store, tmp_path):
+    def thread():
+        raise RuntimeError("disk full")
+
+    briefing = service(store, tmp_path, thread=thread)[0]
+    commands = briefing.commands()
+    assert commands["briefing.get"]({})["run"] is None
+    await commands["briefing.generate"]({})
+    assert commands["briefing.get"]({})["run"] == {"status": "running"}
+    for _ in range(100):
+        await asyncio.sleep(0.01)
+        if not briefing._announced:
+            break
+    assert commands["briefing.get"]({})["run"] == {"status": "failed", "message": "disk full"}
+
+
 async def test_a_failing_fetch_does_not_stop_it(store, tmp_path):
     made, _ = service(store, tmp_path, '{"text": "Eins."}')
 
@@ -389,6 +405,57 @@ async def test_a_first_start_in_the_evening_has_missed_nothing(store, tmp_path):
     late = {run["automation"] for run in store.read({"entity": "automation_run"})}
     now = datetime.now()
     assert ("auto-morning-brief" in late) == ((now.hour, now.minute) < (7, 30)), "only what is still to come today can be missed today"
+
+
+@pytest.mark.parametrize("broken", [
+    {"automation.planned_since": ["x"]}, {"automation.planned_since": {"auto-morning-brief": 5}},
+    {"automation.planned_since": {"auto-morning-brief": "soon"}}, {"automation.planned_since": {"auto-morning-brief": "2026-12-21T10:00:00"}},
+    {"automation.last_run_dates": ["x"]}, {"automation.last_run_dates": {"auto-morning-brief": 7}},
+])
+async def test_a_damaged_setting_stops_neither_catching_up_nor_planning(store, tmp_path, broken):
+    old_row(store, tk="schedule", tl="every day 07:30")
+    store.settings_set(broken)
+    fired, planned = [], []
+    auto = automations(store, tmp_path, fired)
+    auto.schedule = lambda due, _payload: planned.append(due)
+    await auto.on_schedule({"catchUp": True})
+    await auto.drain()
+    assert fired == [True]
+    store.settings_set(broken)
+    store.subscribe(auto.on_store_change)
+    save_config(store, {"time": "18:00"})
+    assert [due.hour for due in planned] == [18]
+
+
+async def test_a_run_before_todays_time_does_not_stand_for_it(store, tmp_path):
+    old_row(store, tk="schedule", tl="every day 07:30")
+    fired = []
+    auto = automations(store, tmp_path, fired)
+    auto.now = lambda: NOW.replace(hour=7, minute=30)
+    await auto.on_schedule({"catchUp": True})
+    await auto.drain()
+    store.apply({"entity": "automation", "op": "update", "id": "auto-morning-brief", "data": {"tl": "every day 20:00"}})
+    auto.now = lambda: NOW.replace(hour=21)
+    for _ in range(2):
+        await auto.on_schedule({"catchUp": True})
+        await auto.drain()
+    assert fired == [True, True], "20:00 was missed, and is caught up once"
+
+
+async def test_a_day_noted_by_the_old_version_still_counts(store, tmp_path):
+    old_row(store, tk="schedule", tl="every day 07:30")
+    store.settings_set({"automation.last_run_dates": {"auto-morning-brief": NOW.date().isoformat()}})
+    fired = []
+    auto = automations(store, tmp_path, fired)
+    await auto.on_schedule({"catchUp": True})
+    await auto.drain()
+    assert fired == []
+
+
+def test_the_upgrade_does_not_count_as_a_missed_run(store):
+    old_row(store)
+    _ensure_starter_automations(store)
+    assert "auto-morning-brief" in store.settings_get()["automation.planned_since"], "it had never been planned before"
 
 
 def test_a_run_cut_off_by_a_restart_is_not_running_any_more(store, tmp_path):

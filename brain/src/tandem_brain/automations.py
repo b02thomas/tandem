@@ -25,6 +25,7 @@ from tandem_brain.workspace import load as load_workspace
 CATEGORIES = ("mail", "fitness", "health", "finance", "projects", "system")
 CODE = "code"  # a run without a model, e.g. a wearable sync
 DISMISSED = "automation.dismissed"  # setting: patterns the user dismissed, never suggested again
+LAST_RUNS = "automation.last_run_dates"  # setting: automation id -> when its last finished run began
 PLANNED_SINCE = "automation.planned_since"  # setting: automation id -> when it was made, switched on or given its time
 NO_FOLDER = "No folder"
 TIMED = ("schedule", "heartbeat")  # triggers that run by the clock; every other trigger waits for its event
@@ -106,9 +107,23 @@ def _today_scheduled_time(text: str, now: datetime) -> datetime | None:
     return _wall_clock(now.date(), hour, minute, now.tzinfo)
 
 
+def _by_id(settings: dict[str, Any], key: str) -> dict[str, Any]:
+    """A setting that maps automation ids; one that got damaged counts as empty."""
+    value = settings.get(key)
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _moment(value: Any, now: datetime) -> datetime | None:
+    try:
+        found = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return found if found.tzinfo else found.replace(tzinfo=now.tzinfo)
+
+
 def planned_now(store: Any, automation_id: str, moment: datetime | None = None) -> None:
     """Notes that this automation exists, or has its present time, only since now: an earlier time today was not missed."""
-    since = dict(store.settings_get().get(PLANNED_SINCE) or {})
+    since = _by_id(store.settings_get(), PLANNED_SINCE)
     since[automation_id] = (moment or datetime.now().astimezone()).isoformat(timespec="seconds")
     store.settings_set({PLANNED_SINCE: since}, by="system")
 
@@ -117,11 +132,14 @@ def is_catchup_due(row: dict[str, Any], now: datetime) -> bool:
     """True when an enabled timed automation missed today's run (e.g. Mac booted late) and has catch-up enabled."""
     if not row.get("on") or row.get("tk") not in TIMED or not row.get("catchUp", True):
         return False
-    today_iso = now.date().isoformat()
-    if str(row.get("lastRunDate") or "") == today_iso:
+    last = row.get("lastRunDate")
+    if last == now.date().isoformat():  # up to v0.2.21 only the day was noted
         return False
     due_today = _today_scheduled_time(str(row.get("tl") or ""), now)
-    return due_today is not None and due_today <= now
+    if due_today is None or due_today > now:
+        return False
+    ran, planned = _moment(last, now), _moment(row.get("plannedSince"), now)
+    return not (ran and ran >= due_today) and not (planned and planned > due_today)
 
 
 def _pattern(row: dict[str, Any]) -> str:
@@ -305,8 +323,7 @@ class Automations:
         now = self.now()
         started = 0
         settings = self.store.settings_get()
-        last_dates = dict(settings.get("automation.last_run_dates") or {})
-        since = settings.get(PLANNED_SINCE) or {}
+        last_runs, since = _by_id(settings, LAST_RUNS), _by_id(settings, PLANNED_SINCE)
         nl_cfg = settings.get("newsletter.config") if isinstance(settings.get("newsletter.config"), dict) else {}
         br_cfg = settings.get("briefing.config") if isinstance(settings.get("briefing.config"), dict) else {}
         for row in self.store.read({"entity": "automation"}):
@@ -315,10 +332,8 @@ class Automations:
                 catch_up = bool(nl_cfg.get("catchUp", True))
             elif row.get("id") == "auto-morning-brief":
                 catch_up = bool(br_cfg.get("catchUp", True))
-            effective = {**row, "catchUp": catch_up, "lastRunDate": row.get("lastRunDate") or last_dates.get(row["id"])}
+            effective = {**row, "catchUp": catch_up, "lastRunDate": last_runs.get(row["id"]), "plannedSince": since.get(row["id"])}
             if not is_catchup_due(effective, now):
-                continue
-            if row["id"] in since and datetime.fromisoformat(since[row["id"]]) > _today_scheduled_time(str(row.get("tl") or ""), now):
                 continue
             if not row.get("model") or self.busy(row["id"]):
                 continue
@@ -407,7 +422,7 @@ class Automations:
         return {"id": run_id, "status": "running"}
 
     async def _execute(self, row: dict[str, Any], run_id: str) -> None:
-        clock = time.monotonic()
+        clock, began = time.monotonic(), self.now()
         harness_run: str | None = None
         try:
             status, detail, harness_run = await self._outcome(row)
@@ -429,9 +444,9 @@ class Automations:
             now = self.now()
             self.store.apply({"entity": "automation", "op": "update", "id": row["id"],
                               "data": {"last": _stamp(now)}}, by="system")
-            last_dates = dict(self.store.settings_get().get("automation.last_run_dates") or {})
-            last_dates[row["id"]] = now.date().isoformat()
-            self.store.settings_set({"automation.last_run_dates": last_dates}, by="system")
+            last_runs = _by_id(self.store.settings_get(), LAST_RUNS)
+            last_runs[row["id"]] = began.isoformat(timespec="seconds")
+            self.store.settings_set({LAST_RUNS: last_runs}, by="system")
         if status == "waiting" and harness_run:
             self._waiting_runs()[harness_run] = (run_id, row)
         if status == "failed":

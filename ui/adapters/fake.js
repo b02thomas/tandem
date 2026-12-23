@@ -140,7 +140,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     'updates.cleanup': () => { const rows = table('notification'); const before = rows.length; for (let i = rows.length - 1; i >= 0; i--) { if (rows[i].read && !rows[i].pinned) rows.splice(i, 1); } changed('notification', '*'); return { removed: before - rows.length }; },
     'updates.get_retention': () => ({ days: Number(saved['updates.retention_days'] || 3), allowed: [2, 3, 7] }),
     'updates.set_retention': ({ days }) => { saved['updates.retention_days'] = Number(days) || 3; return { days: saved['updates.retention_days'], pruned: 0 }; },
-    'briefing.get': () => ({ config: { enabled: true, time: '07:30', catchUp: true, style: 'assessed', ...saved['briefing.config'] }, latest: saved['briefing.latest'] || null }),
+    'briefing.get': () => ({ config: { enabled: true, time: '07:30', catchUp: true, style: 'assessed', ...saved['briefing.config'] }, latest: saved['briefing.latest'] || null, run: null }),
     'briefing.configure': (patch) => { saved['briefing.config'] = { ...(saved['briefing.config'] || {}), ...(patch || {}) }; return handlers['briefing.get']().config; },
     'briefing.generate': () => {
       const facts = saved['briefing.config']?.style === 'facts', rows = table('message'), id = 'briefmsg_20261222', at = rows.findIndex((m) => m.id === id);

@@ -690,6 +690,8 @@ def _ensure_starter_automations(store: Store) -> None:
             data |= {"tk": "schedule", "tl": chosen if valid else f"every day {old.group(1)}"}
         if data:
             store.apply({"entity": "automation", "op": "update", "id": brief["id"], "data": data}, by="system")
+        if old:
+            planned_now(store, brief["id"])
     for row in _NEWSLETTER_AUTOMATIONS:
         if row["id"] not in rows_by_id:
             store.apply({"entity": "automation", "op": "insert", "data": row}, by="system")

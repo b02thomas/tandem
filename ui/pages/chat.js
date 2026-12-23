@@ -410,7 +410,11 @@ async function briefingEnded({ status, message } = {}) {
   await refresh('message'); if (J.S.page === 'chat') J.renderStage(true);
 }
 on('briefing', briefingEnded);
-on('reconnect', () => briefingEnded()); // the event was missed; a card that got made is in the messages
+on('reconnect', async () => { // the event may have been missed; without a run the brain was restarted and it is lost
+  if (!CHAT_RUN_META[BRIEFING]) return;
+  const run = await request('briefing.get', {}).then((r) => r.run || { status: 'failed' }, () => null); // no answer: the next reconnect asks again
+  if (run && run.status !== 'running') briefingEnded(run);
+});
 function msgHtml(m) {
   if (m.day) return `<div class="daysep">${esc(m.day)}</div>`;
   const a = J.resolveAgent(m.who, m.agent || 'main');

@@ -352,11 +352,12 @@ class BriefingService:
         self.assess: Assess | None = None  # set once models can be reached
         self.publish = publish or (lambda _event, _data: None)
         self._running: asyncio.Task[dict[str, Any]] | None = None
+        self._asked: dict[str, str] | None = None  # how the last one asked for in the chat stands
         self._announced: set[asyncio.Task[None]] = set()
 
     def commands(self) -> dict[str, Any]:
         return {
-            "briefing.get": lambda _args: {"config": get_config(self.store), "latest": self.store.settings_get().get(STATE_KEY)},
+            "briefing.get": lambda _args: {"config": get_config(self.store), "latest": self.store.settings_get().get(STATE_KEY), "run": self._asked},
             "briefing.configure": lambda args: save_config(self.store, args or {}),
             "briefing.generate": self.start,
             "briefing.acknowledge": lambda args: acknowledge(self.store, (args or {}).get("id"), now=self.clock()),
@@ -364,7 +365,9 @@ class BriefingService:
 
     async def start(self, _args: dict[str, Any] | None = None) -> dict[str, str]:
         """For the chat. It can take over a minute and the bridge answers one frame after the other, so this only
-        starts it; the event `briefing` tells the end: {status: done} or {status: failed, message}."""
+        starts it; the event `briefing` tells the end: {status: done} or {status: failed, message}. A window that lost
+        the connection finds the same in `run` of briefing.get."""
+        self._asked = {"status": "running"}
         task = asyncio.create_task(self._announce())
         self._announced.add(task)
         task.add_done_callback(self._announced.discard)
@@ -375,9 +378,10 @@ class BriefingService:
             await self.run()
         except Exception as error:
             log.exception("briefing: failed")
-            self.publish("briefing", {"status": "failed", "message": str(error) or type(error).__name__})
+            self._asked = {"status": "failed", "message": str(error) or type(error).__name__}
         else:
-            self.publish("briefing", {"status": "done"})
+            self._asked = {"status": "done"}
+        self.publish("briefing", self._asked)
 
     async def run(self, *, catch_up: bool = False) -> dict[str, Any]:
         """Asked twice at once, both get the same one."""

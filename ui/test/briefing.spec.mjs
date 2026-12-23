@@ -88,6 +88,23 @@ test('while it is being made the app stays usable, and other agents keep their l
   await expect(line).toContainText('Liest Mails');
 });
 
+test('a lost connection does not end it: the line stays, and a failure meanwhile is told', async ({ page }) => {
+  await page.route('**/adapters/fake.js', async (route) => {
+    const response = await route.fetch(), head = "'briefing.generate': () => {";
+    const source = await response.text(); expect(source).toContain(head);
+    await route.fulfill({ response, body: source.replace(head, `'briefing.get': () => ({ config: {}, latest: null, run: globalThis.__run }), ${head} globalThis.__again = () => emit('reconnect', {}); return globalThis.__run = { status: 'running' };`).replace("'briefing.get': () => ({ config: { enabled", "'briefing.old': () => ({ config: { enabled") });
+  });
+  await chat(page);
+  await slash(page);
+  const line = page.locator('#msgs .thinking');
+  await expect(line).toContainText('Stellt dein Briefing zusammen');
+  await page.evaluate(async () => { globalThis.__again(); await new Promise((r) => setTimeout(r, 200)); });
+  await expect(line).toContainText('Stellt dein Briefing zusammen');
+  await page.evaluate(() => { globalThis.__run = { status: 'failed', message: 'Speicher voll' }; globalThis.__again(); });
+  await expect(page.getByText('Speicher voll').first()).toBeVisible();
+  await expect(line).toHaveCount(0);
+});
+
 test('text from mails and an older card are shown as plain text', async ({ page }) => {
   await chat(page);
   await put(page, { id: 'm_new', agent: 'main', who: 'main', t: '07:30', text: '', card: { kind: 'briefing', dateLabel: 'Dienstag, 22. Dezember', timeLabel: '07:52', catchUp: true, lang: 'de', summary: '<img src=x onerror=alert(1)>', cells: [{ k: 'Kalender', v: '<b>x</b>', d: 'd', go: 'calendar' }], assessment: null, source: 'Stand: 07:52 Uhr', speech: 's' } });
