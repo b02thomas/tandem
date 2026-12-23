@@ -41,7 +41,7 @@ from tandem_brain.remote_host import remote_commands
 from tandem_brain.scheduler import LoopClock, Scheduler
 from tandem_brain.senses import Senses, relay_commands
 from tandem_brain.server.app import create_app
-from tandem_brain.server.mcp import CliApprovalHub
+from tandem_brain.server.mcp import VOICE_RUN, CliApprovalHub
 from tandem_brain.server.run_tokens import RunTokens
 from tandem_brain.store import Store
 from tandem_brain.store.commands import store_commands
@@ -193,6 +193,8 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
             if card.get("kind") != "calendar_change":  # only the calendar's own card shows what it will do
                 raise CommandError("not_allowed", "This card does not show the calendar change it would make")
             return run_from_card(card, calendar_writes[card["tool"]])
+        if card.get("run") == VOICE_RUN:  # the call stopped waiting, or Tandem was restarted since
+            return run_from_card(card, voice.listed_tool(str(card.get("tool"))), cli_approvals.call_for(card))
         return resume_from_card(harness_runner, card, retry={**calendar_writes, **{fn.__name__: fn for fn in mail if fn.__name__ in MAIL_WRITE_TOOLS}})
 
     fitness = Fitness(config.home, store, None, start_run=lambda *args, **kwargs: harness_runner.start(*args, **kwargs))

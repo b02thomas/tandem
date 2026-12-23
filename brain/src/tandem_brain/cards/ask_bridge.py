@@ -143,14 +143,28 @@ async def resume_from_card(harness: Any, card: dict[str, Any], *, retry: Mapping
     return await run_from_card(card, tool, call)
 
 
+def _not_done(result: Any) -> str:
+    """Why a tool that answered did nothing, or "" when it did its job."""
+    if not isinstance(result, dict):
+        return ""
+    if result.get("status") == "not_connected":
+        return "not connected"
+    if result.get("error") or result.get("ok") is False:
+        return str(result.get("error") or "it did not work")
+    return ""
+
+
 async def run_from_card(card: dict[str, Any], tool: Callable[..., Any], call: ApprovedCall | None = None) -> str:
     """Carry the approved call out right here, with the arguments the owner sees on the card."""
     call = call or ApprovedCall(card, repeatable=True)
+    call.take(str(card.get("tool")))
     args = approved_args(card) or {}
     try:
         with running(call):
             result = tool(**args)
-            call.settle(str(await result if inspect.isawaitable(result) else result))
+            result = await result if inspect.isawaitable(result) else result
+            why = _not_done(result)
+            call.settle(why or str(result), failed=bool(why))
     except Exception:
         pass  # running() has recorded it; wait() tells it the way a first try does
     return await call.wait()

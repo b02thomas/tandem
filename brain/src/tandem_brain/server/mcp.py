@@ -24,6 +24,9 @@ INVALID_PARAMS = -32602
 ApprovalGate = Callable[[str, str, str, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
+VOICE_RUN = "voice"  # the run on cards of a live call; an agent cannot name a run on a card it prepares
+
+
 class CliApprovalHub:
     """Bridges blocking MCP approval waits to Tandem's Approval-Cards (T27.4)."""
 
@@ -81,12 +84,17 @@ class CliApprovalHub:
                 return card["id"]
         return None
 
+    def call_for(self, card: dict[str, Any]) -> ApprovedCall:
+        """No agent goes on after a live call, so there a card can always run its tool again."""
+        own = card.get("tool") in self.repeatable
+        return ApprovedCall(card, repeatable=own or card.get("run") == VOICE_RUN, claims=own)
+
     def approve(self, card: dict[str, Any]) -> Awaitable[str] | None:
         """Release the waiting call; the result is that call's outcome. None when no CLI waits for this card."""
         entry = self._waiters.get(str(card.get("id") or ""))
         if entry is None:
             return None
-        call = entry[1]["call"] = ApprovedCall(card, repeatable=card.get("tool") in self.repeatable)
+        call = entry[1]["call"] = self.call_for(card)
         self.resolve(card, approved=True)
         return call.wait()
 
