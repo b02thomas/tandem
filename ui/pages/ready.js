@@ -6,13 +6,33 @@ import { REASONS as CALENDAR_REASONS, actionName, cardBody, editedArgs } from '.
 const { ic, esc, $ } = J;
 const th = (id) => J.inbox.threads.find((t) => t.id === id);
 const UNDO_MS = 5000;
-const edits = {}; // draft edits and ask-bar rewrites stay on this page until you send: {card id: {edited, updated}}
-Object.defineProperty(J, 'cards', { get: () => read('card').map((c) => ({ ...c, ...edits[c.id] })) });
+const edits = {}; // draft edits and ask-bar rewrites until the brain has saved them: {card id: {edited, updated}}
+const own = (c) => (typeof c.fields?.original === 'string' ? { edited: c.draft, draft: c.fields.original } : {});
+Object.defineProperty(J, 'cards', { get: () => read('card').map((c) => ({ ...c, ...own(c), ...edits[c.id] })) });
 const card = (id) => J.cards.find((x) => x.id === id);
-const edit = (id, data) => { edits[id] = { ...edits[id], ...data }; };
+const unsaved = {}, saving = new Set();
+// Saved from the first key on, so that no newer draft takes the card meanwhile. Then the brain has the only copy.
+async function save(id) {
+  if (saving.has(id)) return;
+  saving.add(id);
+  try {
+    while (id in unsaved) {
+      const text = unsaved[id];
+      delete unsaved[id];
+      await request('cards.typed', { id, text });
+      await refresh('card');
+      if (edits[id]?.edited === text) delete edits[id].edited;
+      await new Promise((next) => setTimeout(next, 300));
+    }
+  } catch { /* it stays on the page, and sending passes it on */ } finally { saving.delete(id); }
+}
+const edit = (id, data) => {
+  edits[id] = { ...edits[id], ...data };
+  if (typeof data.edited === 'string') { unsaved[id] = data.edited; save(id); }
+};
 const decided = async (call) => { const result = await call; await refresh('card'); return result; }; // re-read after a cards.* command
 const appName = (id) => J.APPS[id]?.name || id || 'Tandem';
-const orig = (c) => { const t = c.thread && th(c.thread); return t ? { from: t.from, meta: `${appName(t.src)}${t.acct ? ' · ' + t.acct : ''}${t.time ? ' · ' + J.fmtMailTime(t.time, { full: true }) : ''}`, text: t.body } : null; };
+const orig = (c) => { const t = c.thread && th(c.thread); return t ? { from: t.from, meta: `${appName(t.src)}${t.acct ? ' · ' + t.acct : ''}${t.time ? ' · ' + J.fmtMailTime(t.time, { full: true }) : ''}`, text: J.mailText(t.body) } : null; };
 const actionError = (title, e) => J.toast({ kind: 'warn', title, body: e?.message || 'The brain did not confirm this action. Try again.' });
 // Use the local calendar at picker time, including after the window stays open overnight.
 const weekday = (date) => date.toLocaleDateString('en-US', { weekday: 'short' });
@@ -77,7 +97,7 @@ function draftBlock(c) {
 }
 const changeBlock = (c) => c.change ? `<div class="ac-blk"><div class="ac-bh">${ic('calendar', 14)}<b>${esc(c.change.what)}</b><span class="sp"></span><span class="ac-tag">Change</span></div>
   <div class="ac-diff"><span class="old">${esc(c.change.from)}</span>${ic('arrow', 14)}<span class="new">${esc(c.change.to)}</span></div><div class="tiny muted">${esc(c.change.note)}</div></div>` : '';
-const _INTERNAL_FIELD_KEYS = new Set(['thread', 'provider_message_id', 'ask_id', 'mcp_approval', 'draft_arg', 'draft_state', 'cites', 'styleNotes', 'outcome']);
+const _INTERNAL_FIELD_KEYS = new Set(['thread', 'provider_message_id', 'ask_id', 'mcp_approval', 'draft_arg', 'draft_state', 'cites', 'styleNotes', 'outcome', 'mail_time', 'written', 'original']);
 const visibleFields = (fields) => (Array.isArray(fields) ? fields : Object.entries(fields || {})).filter(([k, v]) => !_INTERNAL_FIELD_KEYS.has(String(k)) && v !== undefined && v !== null && v !== '');
 // Only show an Invoice/File block for real invoice/file cards — never on plain email reply cards (M28 T28.2).
 const fileBlock = (c) => {
@@ -189,7 +209,8 @@ J.page('ready', {
   badge: () => { const n = J.cards.filter((c) => c.status === 'open').length; return n ? { v: n, hot: true } : null; },
   askPh: 'Tell Tandem how to change this card… e.g. “shorter” or “add that the form is attached”',
   render() {
-    const l = live(), c = cur();
+    const l = live(), c = cur(), field = document.activeElement;
+    R.caret = field?.matches('.ac-ta') && field.closest('.acard')?.dataset.card === c?.id ? [field.selectionStart, field.selectionEnd] : null; // saving redraws the page
     J.setCtx({ activeView: 'ready', selection: c ? { type: 'action_card', id: c.id, kind: c.kind, title: c.title, draft: c.edited ?? c.draft ?? null } : null });
     const srcs = [...new Set(J.cards.filter((x) => x.status === 'open').map((x) => x.src))];
     const bubble = (id, label, n, tileHtml) => `<button class="bub ${R.filter === id ? 'on' : ''}" data-act="ac-filter" data-v="${id}"><span class="bub-i">${tileHtml}${n ? `<i>${n}</i>` : ''}</span><span>${label}</span></button>`;
@@ -205,7 +226,7 @@ J.page('ready', {
       <div class="ac-stage">${behind.map((b, k) => `<div class="ac-ghost g${k + 1}"></div>`).reverse().join('')}${cardHtml(c, R.anim || '')}</div>
       <div class="ac-nav"><button class="ib sm" data-act="ac-prev" ${R.i === 0 ? 'disabled' : ''}>${ic('chevl', 14)}</button><span class="tiny muted">${R.i + 1} of ${l.length}</span><button class="ib sm" data-act="ac-next" ${R.i >= l.length - 1 ? 'disabled' : ''}>${ic('chev', 14)}</button><span class="tiny muted" style="margin-left:10px"><span class="kbd">←</span> <span class="kbd">→</span> browse · <span class="kbd">E</span> edit · <span class="kbd">⌫</span> dismiss</span></div></div>`;
   },
-  after(st) { if (R.anim) st.scrollTop = 0; R.anim = ''; const ta = $('.ac-ta'); if (ta && document.activeElement !== ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); ta.style.height = ta.scrollHeight + 'px'; } },
+  after(st) { if (R.anim) st.scrollTop = 0; R.anim = ''; const ta = $('.ac-ta'); if (ta && document.activeElement !== ta) { ta.focus(); ta.setSelectionRange(...(R.caret || [ta.value.length, ta.value.length])); ta.style.height = ta.scrollHeight + 'px'; } },
   context: () => { const done = J.cards.filter((c) => c.status === 'done').length, notes = J.cards.filter((c) => c.styleNote); return `<div class="card"><div class="lbl" style="margin-bottom:8px">How action cards work</div><div class="col tiny sub" style="gap:6px;line-height:1.5"><span>1. A workflow stops at its approval step and parks the run.</span><span>2. Tandem shows what it prepared and why.</span><span>3. Send, edit or dismiss. Sends wait 5 s so you can undo.</span><span>4. Edits and dismiss reasons are saved as notes; dreaming turns them into style notes.</span></div></div>
     <div class="card"><div class="lbl" style="margin-bottom:8px">Today</div><div class="col small" style="gap:6px"><div class="row"><span class="dot a"></span>${J.cards.filter((c) => c.status === 'open').length} waiting</div><div class="row"><span class="dot g"></span>${done} done</div><div class="row"><span class="dot m"></span>${J.cards.filter((c) => c.status === 'dismissed').length} dismissed · ${J.cards.filter((c) => c.status === 'snoozed').length} snoozed</div></div></div>
     ${notes.length ? `<div class="card"><div class="lbl" style="margin-bottom:8px">Learned from your edits</div><div class="col tiny sub" style="gap:6px">${notes.map((c) => `<span>${ic('brain', 11)} ${esc(c.styleNote)}</span>`).join('')}</div></div>` : ''}`; },
@@ -287,7 +308,7 @@ J.act['ac-chat'] = async (el) => {
     J.toast({ kind: 'warn', title: 'Konnte nicht an Tandem senden', body: e?.message || String(e) });
   }
 };
-J.inp['ac-edit'] = (el) => { edit(el.dataset.c, { edited: el.value }); el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; };
+J.inp['ac-edit'] = (el) => { J.hold(500); edit(el.dataset.c, { edited: el.value }); el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; };
 
 function undoBar(c, label, kind) {
   R.bar?.close();
@@ -328,6 +349,7 @@ const needsText = (c) => {
 J.act['ac-send'] = (el) => {
   const c = card(el.dataset.c); if (!c || c.status !== 'open') return;
   if (isReply(c) && !replyText(c).trim()) return needsText(c);
+  delete unsaved[c.id];
   leave(c, 'out-up', async () => {
     R.edit = null;
     try {

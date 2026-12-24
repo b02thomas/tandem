@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from tandem_brain.calc.calendar import calendar_week
+from tandem_brain.connectors.composio import html_to_markdown
 from tandem_brain.errors import CommandError
 from tandem_brain.store import Store
 from tandem_brain.tasks import AGENT, RULES, SendChat, Tasks, add_task, language
@@ -167,7 +168,7 @@ class Suggestions:
 
     def _mail_deadlines(self, now: datetime, de: bool) -> Iterator[Item]:
         for m in self._mails(now):
-            text = f"{m.get('subj', '')}\n{m.get('body') or m.get('snip') or ''}"[:6000]
+            text = f"{m.get('subj', '')}\n{html_to_markdown(m.get('body') or m.get('snip') or '')}"[:6000]
             if not _DEADLINE.search(text):
                 continue
             due = deadline_in(text, now.date())

@@ -699,6 +699,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       pending.delete(id);
       return setCard(c, { status: 'open' });
     },
+    'cards.typed': ({ id, text }) => { const c = card(id, ['open', 'snoozed']), { original = c.draft || '', ...fields } = c.fields || {}; return setCard(c, { draft: text, fields: text === original ? fields : { ...fields, original } }); },
     'cards.note': ({ id, reason }) => setCard(card(id), { reason }),
     'connectors.poll_mail': () => ({ changed: 0 }),
     'connectors.file_mail': () => ({ path: 'Demo · no file written' }),
@@ -792,14 +793,14 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
   function finish(id) {
     pending.delete(id);
     const c = card(id);
-    const edited = c.sent_draft && c.draft && c.sent_draft !== c.draft;
+    const before = c.fields?.original ?? c.draft, edited = c.sent_draft && before && c.sent_draft !== before;
     if (c.thread && c.draft) update('thread', c.thread, { sent: now(), ...(edited ? { edit: c.sent_draft } : {}) });
     if (c.thread && c.change) update('thread', c.thread, { cal: null });
     if (c.invoice) update('invoice', c.invoice, { status: 'filed' });
     finishCalendar(c);
     if (c.suggestion) update('automation_suggestion', c.suggestion, { gone: true });
     if (fitness.finish(c) === false) { setCard(c, { status: 'open' }, 'agent'); return; } // the brain's bad_card
-    const styleNote = edited ? `${c.sent_draft.length < c.draft.length ? 'Shorter replies' : 'More detail'} for ${c.to}` : undefined;
+    const styleNote = edited ? `${c.sent_draft.length < before.length ? 'Shorter replies' : 'More detail'} for ${c.to}` : undefined;
     setCard(c, { status: 'done', ...(styleNote ? { styleNote } : {}) }, 'agent');
   }
 

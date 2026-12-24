@@ -822,6 +822,8 @@ async def test_the_page_place_and_the_lookups_reach_the_provider():
     await client.outlook_message("ca", "mid")
     await client.outlook_listing("ca", None)
     assert sent[0] == ("GMAIL_FETCH_EMAILS", {"include_payload": True, "max_results": 12, "query": f"before:{int(NOW.timestamp()) + 1}"})
+    select = sent[1][1].pop("select")
+    assert "body" in select and "parentFolderId" in select  # without it Outlook gives only the first 255 characters
     assert sent[1] == ("OUTLOOK_LIST_MESSAGES", {"folder": "inbox", "top": 15, "received_date_time_le": "2026-12-22T12:00:00Z"})
     assert sent[2] == ("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", {"thread_id": "th"})
     assert sent[3][0] == "OUTLOOK_LIST_MESSAGES" and sent[3][1]["folder"] == "inbox" and sent[3][1]["conversation_id"] == "conv"

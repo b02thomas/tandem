@@ -8,6 +8,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from datetime import date, datetime, time as clock_time, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from functools import lru_cache
 import asyncio
 import hashlib
 import html as html_mod
@@ -21,11 +22,14 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from tandem_brain.calc.calendar import calendar_week, event_date
-from tandem_brain.cards import CHECK_FIRST, DRAFT_PLACEHOLDERS, require_finished_reply
+from tandem_brain.cards import CHECK_FIRST, DRAFT_PLACEHOLDERS, card_mark, require_finished_reply, unsendable_reply
 from tandem_brain.errors import CommandError
 from tandem_brain.store import Store
 
 log = logging.getLogger(__name__)
+
+
+log = logging.getLogger("tandem_brain.connectors")
 
 
 class SensesComposioClient:
@@ -77,7 +81,8 @@ class SensesComposioClient:
         return await self.execute("GMAIL_FETCH_EMAILS", account, args)
 
     async def outlook_inbox(self, account: str, page: str | None, before: datetime | None = None) -> dict[str, Any]:
-        args: dict[str, Any] = {"page_token": page} if page else {"folder": "inbox", "top": 15}
+        # Without `select` Outlook leaves the text out and gives only its first 255 characters.
+        args: dict[str, Any] = {"page_token": page} if page else {"folder": "inbox", "top": 15, "select": OUTLOOK_MAIL}
         if before and not page:  # an Outlook page token carries the whole request
             args["received_date_time_le"] = before.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         return await self.execute("OUTLOOK_LIST_MESSAGES", account, args)
@@ -105,6 +110,12 @@ class SensesComposioClient:
 
     async def outlook_message(self, account: str, message: str) -> dict[str, Any]:
         return await self.execute("OUTLOOK_GET_MESSAGE", account, {"message_id": message, "select": ["id", "parentFolderId"]})
+
+    async def outlook_text(self, account: str, message: str) -> str:
+        result = await self.execute("OUTLOOK_GET_MESSAGE", account, {"message_id": message, "select": ["id", "body"]})
+        payload = result.get("response_data") if isinstance(result.get("response_data"), dict) else result
+        body = payload.get("body")
+        return str(body.get("content") or "") if isinstance(body, dict) else ""
 
     async def calendar_events(
         self, toolkit: str, account: str, time_min: str | None = None, time_max: str | None = None, page: str | None = None,
@@ -156,6 +167,7 @@ _PROMO_TEXT_RE = re.compile(
     r"bitte\s+antworten\s+sie\s+nicht)",
     re.IGNORECASE,
 )
+_UNSUBSCRIBE_RE = re.compile(r"unsubscribe|abbestellen", re.IGNORECASE)
 DEFAULT_MAIL_AUTO_PREPARE: dict[str, Any] = {
     "enabled": True,
     "minScore": 70,
@@ -163,8 +175,15 @@ DEFAULT_MAIL_AUTO_PREPARE: dict[str, Any] = {
     "includeFinance": False,
     "llmDraft": True,
 }
-_BG_DRAFT_TASKS: set[asyncio.Task[Any]] = set()
-DRAFT_SECONDS = 180
+OUTLOOK_MAIL = ["id", "conversationId", "subject", "from", "receivedDateTime", "isRead", "bodyPreview", "body", "parentFolderId"]
+OUTLOOK_PREVIEW = 255
+DRAFT_WITHIN = timedelta(days=2)  # older mail comes from an import; nobody waits for that answer now
+DRAFT_ROOM = 6000
+MAIL_ROOM = 200_000
+DRAFT_PAUSE = timedelta(minutes=10)  # after a second failure in a row; each further one doubles it
+SCORED = 20_000  # characters of a mail that count for its score
+WAITING = "mailDrafts"  # setting: {_job_key: {card, text, project, score, at, tries, next}}, so a restart loses none
+_DRAFTING: dict[tuple[int, str], asyncio.Task[None]] = {}
 
 
 def mail_auto_prepare_config(store: Store) -> dict[str, Any]:
@@ -243,17 +262,12 @@ def _load_style_notes(home: Any) -> list[str]:
 
 
 async def _ask_for_draft(draft_fn: Any, **mail: Any) -> tuple[str, str]:
-    """The model's reply text, or "" and why there is none: no_model or no_answer."""
+    """`(reply, why the model could not be asked)`: no_model or no_answer. Without either, it answered with nothing."""
     try:
-        text = str(await asyncio.wait_for(draft_fn(**mail), DRAFT_SECONDS) or "").strip()
-        if text:
-            return text, ""
-        log.warning("mail draft: the model returned no text")
+        return str(await draft_fn(**mail) or "").strip(), ""
     except Exception as error:
-        log.warning("mail draft failed", exc_info=True)
-        if isinstance(error, CommandError) and error.code == "model_required":
-            return "", "no_model"
-    return "", "no_answer"
+        log.warning("mail draft failed (%s)", type(error).__name__)
+        return "", "no_model" if isinstance(error, CommandError) and error.code == "model_required" else "no_answer"
 
 
 def close_unfinished_drafts(cards: Any) -> int:
@@ -268,60 +282,228 @@ def close_unfinished_drafts(cards: Any) -> int:
     return closed
 
 
-def _schedule_bg_draft(
-    *,
-    cards: Any,
-    card_id: str,
-    draft_fn: Any,
-    sender: str,
-    subj: str,
-    body: str,
-    project_name: str | None,
-    project_context: str,
-    style_notes: list[str],
-    cites: list[str],
-    base_why: str,
-) -> None:
-    """Draft a real reply in the background without blocking mail sync; updates the card in place."""
-    async def _run() -> None:
-        text, state = await _ask_for_draft(
-            draft_fn,
-            sender=sender,
-            subject=subj,
-            body=_clean_preview(body, 3500),
-            project_name=project_name,
-            project_context=project_context,
-            style_notes=style_notes,
-        )
-        card = next((c for c in cards.list() if c["id"] == card_id), None)
-        if card is None or card.get("status") not in ("open", "snoozed") or card.get("draft"):
-            return  # decided, deleted or answered by the owner in the meantime
-        if not text:
-            cards.update(card_id, {"fields": {**(card.get("fields") or {}), "draft_state": state}})
-            return
-        why = f"{base_why} · " + (f"KI-Entwurf ({project_name})" if project_name else "KI-Entwurf")
-        if cites:
-            why += f" · Quellen: {', '.join(cites[:2])}"
-        fields = {key: value for key, value in (card.get("fields") or {}).items() if key != "draft_state"}
-        cards.update(card_id, {"draft": text, "why": why, "fields": fields})
-
-    task = asyncio.get_running_loop().create_task(_run())
-    _BG_DRAFT_TASKS.add(task)
-    task.add_done_callback(_BG_DRAFT_TASKS.discard)
+def _reply_card(store: Store, rid: str) -> tuple[str, dict[str, Any] | None]:
+    """Where a reply to this thread goes: its undecided card, or the id for a new one."""
+    key, number = rid, 0
+    while True:
+        card_id = "mail_" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+        rows = store.read({"entity": "card", "id": card_id})
+        if not rows:
+            return card_id, None
+        if rows[0]["status"] not in ("done", "dismissed"):
+            return card_id, rows[0]
+        number += 1
+        key = f"{rid}#{number}"
 
 
-def _html_to_markdown(raw: str) -> str:
-    """Convert HTML email bodies into clean readable Markdown (no <!DOCTYPE>, <style>, <head>, or layout tags)."""
+def _busy(card: dict[str, Any] | None, kind: str) -> bool:
+    """Does something else, is on its way out, or the owner still has to say what became of it: nothing may take its place."""
+    return card is not None and (card["kind"] != kind or card["status"] not in ("open", "snoozed") or bool((card.get("fields") or {}).get("outcome")))
+
+
+def _taken(cards: Any, card: dict[str, Any] | None, kind: str) -> bool:
+    """Busy, or the owner worked on it: what is new for this thread waits until that card is decided. Every invoice needs its own."""
+    return card is not None and (kind != "email" or _busy(card, kind) or cards.touched(card["id"]))
+
+
+def _fixed_reply(subject: str) -> str:
+    return f"Hallo,\n\nvielen Dank für die Nachricht zu „{subject}“. Ich melde mich kurzfristig dazu.\n\nViele Grüße"
+
+
+def _better(card: dict[str, Any] | None) -> bool:
+    """Has a text of its own; the fixed one must not replace it."""
+    return bool(card and card.get("draft") and card["draft"] != _fixed_reply(card["title"]))
+
+
+def _has_card(store: Store, rid: str, message: str, at: Any) -> bool:
+    """Whether this very message has a card, decided or not. Outlook gives a moved mail a new id; its time stays.
+    A card the model still owes its text does not count."""
+    when = _instant(at)
+    for card in store.read({"entity": "card"}):
+        fields = card.get("fields") or {}
+        if fields.get("draft_state") and card["status"] in ("open", "snoozed"):
+            continue
+        if card.get("thread") == rid and (fields.get("provider_message_id") == message or (when and _instant(fields.get("mail_time")) == when)):
+            return True
+    return False
+
+
+def _save_reply_card(cards: Any, store: Store, card: dict[str, Any]) -> tuple[str, bool]:
+    """`(card id, whether this text is on it)`. What the owner changed stays."""
+    card_id, there = _reply_card(store, card["thread"])
+    card = {**card, "fields": {**card["fields"], "written": card_mark(card)}}
+    if there is None:
+        cards.prepare({**card, "id": card_id})
+        return card_id, True
+    try:
+        before = {key: value for key, value in (there.get("fields") or {}).items() if key != "draft_state"}
+        cards.revise(card_id, {**card, "fields": {**before, **card["fields"]}})
+    except CommandError as error:
+        if error.code not in ("edited", "bad_state"):
+            raise
+        return card_id, False
+    return card_id, True
+
+
+def _waiting(store: Store) -> dict[str, Any]:
+    found = store.settings_get().get(WAITING)
+    return dict(found) if isinstance(found, dict) else {}
+
+
+def _put_waiting(store: Store, key: str, job: dict[str, Any] | None) -> None:
+    waiting = _waiting(store)
+    waiting.pop(key, None)
+    store.settings_set({WAITING: waiting | ({key: job} if job else {})}, by="agent")
+
+
+def _job_key(card: dict[str, Any]) -> str:
+    """One reply per thread, to its newest message; every invoice to file waits for itself."""
+    return card["thread"] if card["kind"] == "email" else f"{card['thread']}#{card['fields']['provider_message_id']}"
+
+
+def _message(job: dict[str, Any]) -> str:
+    return job["card"]["fields"]["provider_message_id"]
+
+
+def _start_drafting(cards: Any, store: Store, mailbox: str, home: Any, draft_fn: Any) -> None:
+    """Finish the cards that wait for this mailbox, one after the other, unless that is already going on."""
+    if cards is None or not any(key.startswith(mailbox) for key in _waiting(store)):
+        return
+    running = (id(store), mailbox)
+    if running in _DRAFTING:
+        return
+    try:
+        task = asyncio.get_running_loop().create_task(_write_waiting(cards, store, mailbox, home, draft_fn))
+    except RuntimeError:
+        return
+    _DRAFTING[running] = task
+    task.add_done_callback(lambda _task: _DRAFTING.pop(running, None))
+
+
+async def _write_waiting(cards: Any, store: Store, mailbox: str, home: Any, draft_fn: Any) -> None:
+    tried: set[tuple[str, str]] = set()
+    while found := next(((key, job) for key, job in _waiting(store).items() if key.startswith(mailbox) and (key, _message(job)) not in tried), None):
+        key, job = found
+        tried.add((key, _message(job)))
+        try:
+            finished = await _write_reply(cards, store, key, job, home, draft_fn)
+        except Exception:  # a card file that cannot be read, for one; the next sync tries again
+            log.exception("mail: a reply could not be prepared")
+            finished = False
+        now = _waiting(store).get(key)
+        if finished and now and _message(now) == _message(job):
+            _put_waiting(store, key, None)
+
+
+async def _write_reply(cards: Any, store: Store, key: str, job: dict[str, Any], home: Any, draft_fn: Any) -> bool:
+    """True when nothing is left to do for this message. The card appears once its text is written, so nobody can send an
+    unfinished one. Everything is looked at again after the model: by then the owner may have written or decided."""
+    card, project, rid = job["card"], job["project"], job["card"]["thread"]
+    message = _message(job)
+    filing = card["kind"] != "email"
+
+    def current() -> bool:
+        now = _waiting(store).get(key)
+        return now is not None and _message(now) == message
+
+    def settled() -> bool:
+        cfg = mail_auto_prepare_config(store)
+        rows = store.read({"entity": "thread", "id": rid})
+        return not rows or not cfg["enabled"] or _has_card(store, rid, message, job["at"]) or not (filing or project or not cfg["requireProject"])
+
+    if settled():
+        return True
+    cfg = mail_auto_prepare_config(store)
+    ask = not filing and draft_fn is not None and cfg["llmDraft"]
+    certain = filing or job["score"] >= int(cfg["minScore"])
+    if not ask and not certain:
+        return True
+    there = _reply_card(store, rid)[1]
+    if _taken(cards, there, card["kind"]):
+        _put_waiting(store, key, {**job, "held": True})
+        return False
+    # Read is not answered: that only counts as long as nothing was tried yet.
+    unread = store.read({"entity": "thread", "id": rid})[0].get("unread") or job["tries"]
+    if ask and not job.get("held") and not _fresh(unread, job["at"]):
+        if not certain or there:
+            return True
+        ask = False
+    reply, failed = job.get("reply") or "", ""
+    if ask and not reply:
+        after = _instant(job.get("next"))
+        if after and datetime.now(timezone.utc) < after:
+            return False
+        so_far = (there or {}).get("draft") or ""
+        context = _load_project_context_text(home, store, project)[0] if project else ""
+        reply, failed = await _ask_for_draft(draft_fn, sender=card["to"], subject=card["title"], body=job["text"], project_name=project, project_context=context,
+                                             style_notes=_load_style_notes(home), so_far="" if unsendable_reply(so_far) else so_far,
+                                             **({} if certain else {"only_if_expected": True}))
+        if not current() or settled():
+            return True
+        if failed:  # until nobody waits for this answer any more
+            pause = DRAFT_PAUSE * (2 ** job["tries"] - 1)
+            _put_waiting(store, key, {**job, "tries": job["tries"] + 1, "next": (datetime.now(timezone.utc) + pause).isoformat()})
+        if not reply:
+            if not certain:
+                return not failed
+            card = {**card, "draft": "", "fields": {**card["fields"], "draft_state": failed or "no_answer"}}  # says why it has no text
+    try:
+        there = _reply_card(store, rid)[1]
+        if _taken(cards, there, card["kind"]):
+            return False
+        if not filing and not reply and _better(there):
+            return not failed
+        if reply:
+            cites = card["fields"].get("cites")
+            note = (f" · KI-Entwurf ({project})" if project else " · KI-Entwurf") + (f" · Quellen: {', '.join(cites[:2])}" if cites else "")
+            card = {**card, "draft": reply, "why": card["why"] + note}
+        return _save_reply_card(cards, store, card)[1] and not failed
+    except Exception:
+        if reply:
+            _put_waiting(store, key, {**job, "reply": reply})  # written already, so the model need not be asked again
+        raise
+
+
+def _fresh(unread: Any, at: Any) -> bool:
+    """New and unread: only for such mail does anybody wait for an answer, so only such mail goes to the model."""
+    received = _instant(at)
+    return bool(unread and received and datetime.now(timezone.utc) - received <= DRAFT_WITHIN)
+
+
+def _without_comments(text: str) -> str:
+    """Not a pattern: many comments that never end would make it search the rest of the mail again for each."""
+    parts, at = [], 0
+    while (start := text.find("<!--", at)) >= 0:
+        parts.append(text[at:start])
+        end = text.find("-->", start + 4)
+        if end < 0:
+            return "".join(parts)
+        at = end + 3
+    return "".join([*parts, text[at:]])
+
+
+_DATA_URL = re.compile(r"data:[^\s\"'<>)]{200,}")  # a picture inside the mail
+
+
+def html_to_markdown(raw: str, *, marks: bool = True, room: int | None = MAIL_ROOM) -> str:
+    """Convert HTML email bodies into clean readable Markdown (no <!DOCTYPE>, <style>, <head>, or layout tags).
+    Without `marks` only the words stay: no headings, emphasis, bullets or link addresses. `room` None reads all of it."""
+    text = str(raw or "")
+    if not re.search(r"<(?:!doctype|html|body|div|table|style|script|head|meta|p|br)(?=[\s/>])", text, re.IGNORECASE):
+        return text[:room].strip()
+    text = _DATA_URL.sub("data:", text)[:room]
+    return _markdown.__wrapped__(text, marks) if room is None else _markdown(text, marks)
+
+
+@lru_cache(maxsize=128)  # one sync reads the same mail for its preview, its score and its reply
+def _markdown(text: str, marks: bool) -> str:
     from html.parser import HTMLParser
 
-    text = str(raw or "")
-    if not re.search(r"<(?:!doctype|html|body|div|table|style|script|head|meta|p|br)\b", text, re.IGNORECASE):
-        return text.strip()
     # Remove HTML comments including Outlook conditional comments (<!--[if !mso]>...<![endif]-->).
-    text = re.sub(r"<!--[\s\S]*?-->", "", text)
+    text = _without_comments(text)
 
     class _MDParser(HTMLParser):
-        _SKIP = frozenset({"style", "script", "head", "title", "noscript", "svg"})
+        _SKIP = frozenset({"style", "script", "title", "noscript", "svg"})
         _BLOCK = frozenset({"p", "div", "section", "article", "header", "footer", "tr", "table", "blockquote", "ul", "ol"})
 
         def __init__(self) -> None:
@@ -341,14 +523,14 @@ def _html_to_markdown(raw: str) -> str:
             if t == "br":
                 self.parts.append("\n")
             elif t in {"h1", "h2", "h3", "h4", "h5", "h6"}:
-                self.parts.append("\n\n" + "#" * int(t[1]) + " ")
+                self.parts.append("\n\n" + ("#" * int(t[1]) + " " if marks else ""))
             elif t == "li":
-                self.parts.append("\n- ")
+                self.parts.append("\n- " if marks else "\n")
             elif t in {"strong", "b"}:
-                self.parts.append("**")
+                self.parts.append("**" if marks else "")
             elif t in {"em", "i"}:
-                self.parts.append("*")
-            elif t == "a":
+                self.parts.append("*" if marks else "")
+            elif t == "a" and marks:
                 href = dict(attrs).get("href") or ""
                 if href.startswith(("http://", "https://", "mailto:")) and len(href) <= 200:
                     self.link_href = href
@@ -366,9 +548,9 @@ def _html_to_markdown(raw: str) -> str:
             if self.skip_depth:
                 return
             if t in {"strong", "b"}:
-                self.parts.append("**")
+                self.parts.append("**" if marks else "")
             elif t in {"em", "i"}:
-                self.parts.append("*")
+                self.parts.append("*" if marks else "")
             elif t == "a" and self.link_href is not None:
                 label = re.sub(r"\s+", " ", "".join(self.link_text)).strip()
                 href = self.link_href
@@ -395,7 +577,7 @@ def _html_to_markdown(raw: str) -> str:
         parser.close()
         out = "".join(parser.parts)
     except Exception:
-        return _clean_preview(text, limit=50_000)
+        return html_mod.unescape(re.sub(r"<[^<>]*>", " ", text)).strip()
 
     out = re.sub(r"\*\*\s*\*\*", "", out)
     out = re.sub(r"[ \t\u00a0]+", " ", out)
@@ -406,16 +588,15 @@ def _html_to_markdown(raw: str) -> str:
 
 def _clean_preview(raw: str, limit: int = 220) -> str:
     """Turn HTML mail bodies into clean readable preview text without tags, styles, or comments."""
-    text = str(raw or "")
-    if re.search(r"<(html|body|div|table|style|script|!doctype|head|meta)\b", text, re.IGNORECASE):
-        text = re.sub(r"<!--[\s\S]*?-->", " ", text)
-        text = re.sub(r"<(style|script|head|title)[^>]*>[\s\S]*?</\1>", " ", text, flags=re.IGNORECASE)
-        text = re.sub(r"<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", text, flags=re.IGNORECASE)
-        text = re.sub(r"<[^>]+>", " ", text)
-        text = html_mod.unescape(text)
+    text = html_to_markdown(raw, marks=False)
     text = re.sub(r"[ \t\u00a0]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text[:limit]
+
+
+def _mass_mail(sender: str, raw: str, text: str) -> bool:
+    """`raw` too: the address behind a link gives a newsletter away, and the readable text leaves long ones out."""
+    return _is_automated_or_promo(sender, text) or bool(_UNSUBSCRIBE_RE.search(raw))
 
 
 def _is_automated_or_promo(sender: str, body: str) -> bool:
@@ -439,12 +620,15 @@ def _prepare_mail_card(
     triage: dict[str, Any],
     home: Any = None,
     draft_fn: Any = None,
+    earlier: list[str] | None = None,
 ) -> None:
-    """Create an idempotent Prepared card only for genuinely actionable emails (configurable Option B + C).
+    """A Prepared card for a mail that needs the owner, at most one per message (`mailAutoPrepare` settings).
 
-    - Respects `mailAutoPrepare` settings (`enabled`, `minScore`, `requireProject`, `includeFinance`, `llmDraft`).
-    - Automated / noreply / newsletter / transactional mails -> NEVER create a reply card.
-    - When `llmDraft` is enabled and `draft_fn` is provided, runs a background LLM draft grounded in project context.
+    - Automated, newsletter and transactional mail never gets one, and never reaches the model.
+    - From `minScore` on a mail always gets one; invoices only with `includeFinance`, as a filing card.
+    - With `llmDraft` the model writes the reply to new, unread mail; below `minScore` it also decides whether one is expected.
+
+    `earlier`: unread messages of the thread that came with this one, oldest first.
     """
     if cards is None:
         return
@@ -456,80 +640,57 @@ def _prepare_mail_card(
     is_finance = route == "finance"
     project_name = route.removeprefix("project:") if route.startswith("project:") else None
     sender = str(data.get("from") or "")
-    body = str(data.get("body") or data.get("snip") or "")
+    subject = str(data.get("subj") or "(No subject)")
+    body = html_to_markdown(data.get("body") or data.get("snip") or "")
     reasons_raw = [str(r) for r in (triage.get("reasons") or [])]
-    automated = _is_automated_or_promo(sender, body) or any("bulk/newsletter" in r.lower() for r in reasons_raw)
-    if automated:
+    if _mass_mail(sender, str(data.get("body") or ""), body) or any("bulk/newsletter" in r.lower() for r in reasons_raw):
         return
-    if is_finance:
-        actionable = bool(cfg["includeFinance"])
-    elif cfg["requireProject"] and not project_name:
-        actionable = False
-    else:
-        actionable = score >= int(cfg["minScore"])
-    if not actionable:
+    filing = is_finance and cfg["includeFinance"]
+    wanted = project_name is not None or not cfg["requireProject"]
+    certain = filing or (not is_finance and wanted and score >= int(cfg["minScore"]))
+    use_llm = cfg["llmDraft"] and draft_fn is not None and not filing and _fresh(data.get("unread"), data.get("time"))
+    if not (certain or (use_llm and wanted)):
         return
-    card_id = "mail_" + hashlib.sha256(rid.encode("utf-8")).hexdigest()[:16]
-    if store.read({"entity": "card", "id": card_id}):
+    if _has_card(store, rid, provider_message_id, data.get("time")):
         return
-    reasons = [str(r) for r in (triage.get("reasons") or [])[:3]]
+    reasons = reasons_raw[:3]
     bucket = str(triage.get("bucket") or ("priority" if score >= 70 else "reply" if score >= 40 else "fyi"))
     why = f"Neue {src.capitalize()}-E-Mail ({bucket}, Score {score})" + (f": {', '.join(reasons)}" if reasons else "")
-    project_context, cites = ("", [])
-    if not is_finance and project_name:
-        project_context, cites = _load_project_context_text(home, store, project_name)
-    use_bg_llm = bool(not is_finance and cfg["llmDraft"] and draft_fn is not None)
-    initial_draft = (
-        ""
-        if is_finance or use_bg_llm
-        else f"Hallo,\n\nvielen Dank für die Nachricht zu „{data.get('subj') or ''}“. Ich melde mich kurzfristig dazu.\n\nViele Grüße"
-    )
-    fields: dict[str, Any] = (
-        {"folder": "Finance", "thread": rid, "provider_message_id": provider_message_id}
-        if is_finance
-        else {
-            "thread": rid,
-            "provider_message_id": provider_message_id,
-            **({"cites": cites} if cites else {}),
-            **({"draft_state": "writing"} if use_bg_llm else {}),
-        }
-    )
-    cards.prepare({
-        "id": card_id,
-        "kind": "file" if is_finance else "email",
+    if not certain:
+        why = f"Neue {src.capitalize()}-E-Mail, die eine Antwort erwartet"
+    cites = _load_project_context_text(home, store, project_name)[1] if project_name else []
+    card: dict[str, Any] = {
+        "kind": "file" if filing else "email",
         "app": src,
         "src": src,
         "acct": account,
         "agent": "main",
         "thread": rid,
-        "provider_message_id": provider_message_id,
         "to": sender,
-        "title": str(data.get("subj") or "(No subject)"),
+        "title": subject,
         "why": why,
-        "cta": "In Finance ablegen" if is_finance else "Antwort senden",
-        "tool": "connectors.file_mail" if is_finance else "mail_reply",
-        "draft": initial_draft,
-        "fields": fields,
-        "orig": {
-            "from": sender,
-            "meta": f"{src.capitalize()} · {data.get('time') or ''}",
-            "text": _clean_preview(body, 1200),
-        },
-    })
-    if use_bg_llm:
-        _schedule_bg_draft(
-            cards=cards,
-            card_id=card_id,
-            draft_fn=draft_fn,
-            sender=sender,
-            subj=str(data.get("subj") or "(No subject)"),
-            body=body,
-            project_name=project_name,
-            project_context=project_context,
-            style_notes=_load_style_notes(home),
-            cites=cites,
-            base_why=why,
-        )
+        "cta": "In Finance ablegen" if filing else "Antwort senden",
+        "tool": "connectors.file_mail" if filing else "mail_reply",
+        "draft": "" if filing else _fixed_reply(subject),
+        "fields": {"thread": rid, "provider_message_id": provider_message_id, "mail_time": str(data.get("time") or ""),
+                   **({"folder": "Finance"} if filing else {}), **({"cites": cites} if cites else {})},
+    }
+    if not use_llm:
+        try:
+            there = _reply_card(store, rid)[1]
+            if not _taken(cards, there, card["kind"]):
+                if not filing and _better(there):
+                    return
+                _save_reply_card(cards, store, card)
+                return
+        except Exception:
+            log.exception("mail: a card could not be prepared")  # it waits like the others
+    key = _job_key(card)
+    before = _waiting(store).get(key)  # not written yet: its question is still open
+    older = [*(earlier or []), *([before["text"]] if before and before["text"] not in (earlier or []) else [])]
+    text = "\n\n".join([body[:DRAFT_ROOM], *(f"Before that, not answered yet:\n{text[:2000]}" for text in reversed(older[-3:]))])
+    _put_waiting(store, key, {"card": card, "text": text, "project": project_name, "score": score, "at": data.get("time"), "tries": 0})
+    _start_drafting(cards, store, rid.rsplit(":", 1)[0] + ":", home, draft_fn)
 
 
 def _load_project_docs(home: Any, store: Any = None) -> dict[str, str] | None:
@@ -627,6 +788,10 @@ class _MailSync:
         """None when the answer does not say."""
         raise NotImplementedError
 
+    def _own(self, _msg: dict[str, Any]) -> bool:
+        """Sent by the owner; a provider that lists only received mail has none."""
+        return False
+
     def _content(self, msg: dict[str, Any]) -> dict[str, Any]:
         raise NotImplementedError
 
@@ -654,6 +819,7 @@ class _MailSync:
             self.store.settings_set(changed)
 
     async def sync(self, account: str, *, max_pages: int = IMPORT_PAGES, page_token: str | None = None, backfill: bool = False) -> list[dict[str, Any]]:
+        _start_drafting(self.cards, self.store, f"{self.toolkit}:{account}:", self.home, self.draft_fn)  # left from last time
         settings = self.store.settings_get()
         previous = None if backfill else settings.get(f"{self.toolkit}.latest.{account}")
         if previous:
@@ -683,7 +849,8 @@ class _MailSync:
             used.add(token)
             page = token
 
-        changes = self._keep(account, messages, set())
+        await self._read_texts(messages)
+        changes = await self._keep(account, messages, set())
         updates: dict[str, Any] = {}
         if messages and not backfill:
             updates[f"{self.toolkit}.latest.{account}"] = self._ids(messages[0])[0]
@@ -717,7 +884,8 @@ class _MailSync:
             if not number and found:
                 newest, newest_at = self._ids(found[0])[0], self._time(found[0]) or None
             fresh, reached = self._newer_than(found or [], (part["stop"], _instant(part["stopAt"])))
-            changes += self._keep(account, fresh, kept)
+            await self._read_texts(fresh)
+            changes += await self._keep(account, fresh, kept)
             if reached or not (token or more):
                 parts.pop(0)
                 if not parts:
@@ -775,7 +943,7 @@ class _MailSync:
                 return rows[key.removeprefix("mailMsgId.")]
         return max((at for at in rows.values() if at), default=None)
 
-    def _keep(self, account: str, messages: list[dict[str, Any]], kept: set[str]) -> list[dict[str, Any]]:
+    async def _keep(self, account: str, messages: list[dict[str, Any]], kept: set[str]) -> list[dict[str, Any]]:
         """Store the newest message of every thread (messages come newest first); `kept` spans the pages of one run."""
         threads: dict[str, dict[str, Any]] = {}
         for msg in messages:
@@ -789,12 +957,20 @@ class _MailSync:
             self._docs = (_load_project_docs(self.home, self.store),)
         settings = self.store.settings_get()
         rules = self.store.read({"entity": "triage_rule"})
-        changes, message_ids = [], {}
+        for msg in messages:
+            rid = f"{self.toolkit}:{account}:{self._ids(msg)[1]}"
+            job = _waiting(self.store).get(rid) if self._own(msg) else None
+            sent, received = _instant(self._time(msg)), _instant(job["at"]) if job else None
+            if sent and received and sent >= received:
+                _put_waiting(self.store, rid, None)  # answered
+        changes = []
         for conv, msg in reversed(threads.items()):
+            await asyncio.sleep(0)  # a page of large mails takes a while; the brain goes on in between
             rid = f"{self.toolkit}:{account}:{conv}"
             mid = self._ids(msg)[0]
             data = {"src": self.toolkit, "acct": account, "time": self._time(msg), "unread": bool(self._unread(msg)), **self._content(msg)}
             rows = self.store.read({"entity": "thread", "id": rid})
+            same = False
             if rows:
                 known_mid = settings.get(f"mailMsgId.{rid}")
                 here, there = _instant(rows[0].get("time")), _instant(data["time"])
@@ -804,19 +980,47 @@ class _MailSync:
                     continue  # an older message of a thread whose newer one is already here
                 if same and not rows[0].get("unread"):
                     data["unread"] = False  # read in Tandem; only a new message makes it news again
-            message_ids[f"mailMsgId.{rid}"] = mid
+            self._set_changed({f"mailMsgId.{rid}": mid})
             if rows and all(rows[0].get(k) == v for k, v in data.items()):
                 continue
-            triage = route_message(data, rules=rules, project_docs=self._docs[0])
+            # Scored on what a person reads: markup and styles would match keywords too.
+            text = html_to_markdown(data["body"])
+            if len(text) > SCORED:
+                text = f"{text[:SCORED]}\n{text[-SCORED // 4:]}"  # the end too: a newsletter says there how to leave it
+            triage = route_message({**data, "body": text}, rules=rules, project_docs=self._docs[0])
             route = triage["route"]
             data.update(score=triage["score"], why=triage["reasons"], route=None if route == "inbox" else route)
             changes.append(self.store.apply({
                 "entity": "thread", "op": "update" if rows else "insert", "id": rid, "data": data,
             }, by="agent"))
-            if not rows:
-                _prepare_mail_card(self.cards, self.store, rid=rid, provider_message_id=mid, src=self.toolkit, account=account, data=data, triage=triage, home=self.home, draft_fn=self.draft_fn)
-        self._set_changed(message_ids)
+            if not same and not self._own(msg):
+                _prepare_mail_card(self.cards, self.store, rid=rid, provider_message_id=mid, src=self.toolkit, account=account, data=data, triage=triage, home=self.home, draft_fn=self.draft_fn,
+                                   earlier=self._unanswered(messages, msg))
         return changes
+
+    def _unanswered(self, messages: list[dict[str, Any]], newest: dict[str, Any]) -> list[str]:
+        """Unread messages that came with the newest one of their thread, oldest first; the same mail may go to the model as alone."""
+        found: list[str] = []
+        for msg in reversed(messages):
+            if msg is newest or self._ids(msg)[1] != self._ids(newest)[1]:
+                continue
+            if self._own(msg):
+                found.clear()  # answered up to here
+            if self._own(msg) or not _fresh(self._unread(msg), self._time(msg)):
+                continue
+            data = self._content(msg)
+            text = html_to_markdown(data["body"])
+            if not _mass_mail(str(data.get("from") or ""), str(data["body"]), text):
+                found.append(text)
+        return found
+
+    async def _read_texts(self, messages: list[dict[str, Any]]) -> None:
+        """Large mails take a while to turn into text. Done here first and kept, so that the brain can go on meanwhile."""
+        def read() -> None:
+            for msg in messages:
+                html_to_markdown(self._content(msg)["body"])
+
+        await asyncio.to_thread(read)
 
     async def reconcile(self, account: str) -> dict[str, int]:
         """Mirror the inbox: mail read there becomes read here, mail that left it leaves Tandem too.
@@ -927,7 +1131,7 @@ class Outlook(_MailSync):
     def _content(self, msg: dict[str, Any]) -> dict[str, Any]:
         sender_obj = msg.get("from", {}).get("emailAddress", {}) if isinstance(msg.get("from"), dict) else {}
         body_obj = msg.get("body")
-        full_body = body_obj.get("content") if isinstance(body_obj, dict) else (msg.get("bodyPreview") or msg.get("snippet") or "")
+        full_body = (body_obj.get("content") if isinstance(body_obj, dict) else "") or msg.get("bodyPreview") or msg.get("snippet") or ""
         snippet = _clean_preview(msg.get("bodyPreview") or str(full_body), 220)
         return {
             "from": sender_obj.get("address") or sender_obj.get("name") or str(msg.get("sender") or ""),
@@ -940,8 +1144,8 @@ class Outlook(_MailSync):
         account, card_id = _require_approval(card, "Sending Outlook mail")
         require_finished_reply(card.get("draft") or card.get("body"))
         slug = "OUTLOOK_REPLY_EMAIL" if card.get("thread") else "OUTLOOK_SEND_EMAIL"
-        grant = await self.client.request_grant(slug, account, card_id)
         body = card.get("draft") or card.get("body") or ""
+        grant = await self.client.request_grant(slug, account, card_id)
         if card.get("thread"):
             fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
             raw_mid = card.get("provider_message_id") or fields.get("provider_message_id") or str(card["thread"]).split(":")[-1]
@@ -984,6 +1188,9 @@ class Gmail(_MailSync):
     def _unread(self, msg: dict[str, Any]) -> bool | None:
         return "UNREAD" in msg["labelIds"] if isinstance(msg.get("labelIds"), list) else None
 
+    def _own(self, msg: dict[str, Any]) -> bool:
+        return "SENT" in (msg.get("labelIds") or [])
+
     def _content(self, msg: dict[str, Any]) -> dict[str, Any]:
         full_body = msg.get("messageText") or msg.get("body") or msg.get("snippet") or ""
         return {
@@ -1004,8 +1211,8 @@ class Gmail(_MailSync):
         account, card_id = _require_approval(card, "Sending Gmail")
         require_finished_reply(card.get("draft") or card.get("body"))
         slug = "GMAIL_REPLY_TO_THREAD" if card.get("thread") else "GMAIL_SEND_EMAIL"
-        grant = await self.client.request_grant(slug, account, card_id)
         body = card.get("draft") or card.get("body") or ""
+        grant = await self.client.request_grant(slug, account, card_id)
         if card.get("thread"):
             raw_thread = str(card["thread"]).split(":")[-1]
             args = {"thread_id": raw_thread, "message_body": body, **({"recipient_email": card["to"]} if card.get("to") else {})}
@@ -1295,8 +1502,9 @@ def gmail_commands(store: Store, senses: Any, *, sync_mail=None) -> dict[str, An
     return {"gmail.sync": sync}
 
 
-def file_mail(home, store, args):
-    """Save an independent local copy into Archive/Finance or a project's sources/context/research folder."""
+def file_mail(home, store, args, row=None):
+    """Save an independent local copy into Archive/Finance or a project's sources/context/research folder.
+    `row`: the mail itself, when it is not the newest of its thread."""
     import hashlib
     import os
     import re
@@ -1312,7 +1520,7 @@ def file_mail(home, store, args):
     rows = store.read({"entity": "thread", "id": ident})
     if not rows or rows[0].get("src") not in ("gmail", "outlook"):
         raise CommandError("bad_args", "Select an imported email")
-    row = rows[0]
+    row = row or rows[0]
 
     if project_id:
         if subfolder not in ("sources", "context", "research"):
@@ -1341,7 +1549,7 @@ def file_mail(home, store, args):
         date_prefix = str(row.get("time") or "")[:10]
         if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_prefix):
             date_prefix = datetime.now().strftime("%Y-%m-%d")
-        clean_body = _html_to_markdown(row.get("body") or row.get("snip") or "")
+        clean_body = html_to_markdown(row.get("body") or row.get("snip") or "", room=None)
         content = (
             f"# {row.get('subj') or '(No subject)'}\n\n"
             f"- **From:** {row.get('from') or ''}\n"
@@ -1372,7 +1580,7 @@ def file_mail(home, store, args):
         str(row.get("from") or ""),
         str(row.get("time") or ""),
         str(row.get("subj") or ""),
-        _html_to_markdown(row.get("body") or row.get("snip") or ""),
+        html_to_markdown(row.get("body") or row.get("snip") or "", room=None),
     ])
     name = hashlib.sha256((ident + "\0" + content).encode()).hexdigest() + ".txt"
     dest = Path(home).resolve()
@@ -1801,6 +2009,29 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
         sender = str(row.get("from") or "")
         subj = str(row.get("subj") or "(No subject)")
         body = str(row.get("body") or row.get("snip") or "")
+        def message() -> str:
+            return str(store.settings_get().get(f"mailMsgId.{tid}") or "")
+
+        def free_card() -> dict[str, Any] | None:
+            there = _reply_card(store, tid)[1]
+            if _busy(there, "email"):
+                raise CommandError("card_busy", "Another card for this mail is waiting or being carried out. Decide it in Prepared for you first.")
+            return there
+
+        def kept(there: dict[str, Any]) -> dict[str, Any]:
+            return {"ok": True, "cardId": there["id"], "threadId": tid, "cites": [], "styleNotes": [], "priorCount": 0, "aiDrafted": False, "kept": True}
+
+        there = free_card()
+        if there and cards is not None and cards.touched(there["id"]):
+            return kept(there)
+        provider_mid = message()
+        if row.get("src") == "outlook" and len(body) <= OUTLOOK_PREVIEW and provider_mid:  # saved before the whole text was fetched
+            try:
+                body = await client.outlook_text(str(row.get("acct") or ""), provider_mid) or body
+                if message() == provider_mid and store.read({"entity": "thread", "id": tid}):
+                    store.apply({"entity": "thread", "op": "update", "id": tid, "data": {"body": body}}, by="agent")
+            except CommandError as error:
+                log.warning("mail: the whole text could not be fetched (%s)", error.code)
         route = str(row.get("route") or "")
         project_name = route.removeprefix("project:") if route.startswith("project:") else None
         if not project_name and route and route not in {"finance", "calendar", "inbox"}:
@@ -1816,7 +2047,6 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
         for other in store.read({"entity": "thread"}):
             if other.get("id") != tid and sender_domain and sender_domain in str(other.get("from") or "").lower():
                 prior_count += 1
-        card_id = "mail_" + hashlib.sha256(tid.encode("utf-8")).hexdigest()[:16]
         why_parts = [f"Kontext-Entwurf für „{subj}“"]
         if cites:
             why_parts.append(f"Quellen: {', '.join(cites[:2])}")
@@ -1824,63 +2054,41 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
             why_parts.append("Stil-Notizen aktiv")
         if prior_count:
             why_parts.append(f"{prior_count} frühere Mail(s) von {sender_domain}")
-        draft_body, draft_state = "", ""
+        draft_body, failed = "", ""
         if draft_fn is not None:
-            draft_body, draft_state = await _ask_for_draft(
-                draft_fn,
-                sender=sender,
-                subject=subj,
-                body=_clean_preview(body, 3500),
-                project_name=project_name,
-                project_context=project_context,
-                style_notes=style_notes,
+            draft_body, failed = await _ask_for_draft(
+                draft_fn, sender=sender, subject=subj, body=html_to_markdown(body)[:DRAFT_ROOM],
+                project_name=project_name, project_context=project_context, style_notes=style_notes,
             )
+            if draft_body:
+                why_parts.append(f"KI-Entwurf ({project_name})" if project_name else "KI-Entwurf")
+        if not store.read({"entity": "thread", "id": tid}):
+            raise CommandError("not_found", "This mail is no longer in the inbox")
+        there = free_card()
+        if there and not draft_body and not there.get("draft"):
+            raise CommandError("draft_failed", "The chat model wrote no text. Try again, or write the reply yourself.")
+        if there and (not draft_body or message() != provider_mid):  # what is there is better, or answers a newer message
+            return kept(there)
         ai_drafted = bool(draft_body)
-        if ai_drafted:
-            why_parts.append(f"KI-Entwurf ({project_name})" if project_name else "KI-Entwurf")
-        if not draft_body:
-            draft_body = (
-                f"Hallo,\n\n"
-                f"danke für Ihre Nachricht zu „{subj}“."
-                + (f" Ich habe die Unterlagen aus {', '.join(cites[:2])} dazu geprüft." if cites else "")
-                + f"\n\n{CHECK_FIRST}\n\nViele Grüße"
-            )
-        provider_mid = str(store.settings_get().get(f"mailMsgId.{tid}") or "")
-        fields = {"thread": tid, "provider_message_id": provider_mid, "cites": cites, "styleNotes": style_notes, **({"draft_state": draft_state} if draft_state else {})}
-        if cards is not None:
-            mine = [c for c in cards.list() if c.get("thread") == tid and str(c.get("id")).startswith(card_id)]
-            existing = next((c for c in mine if c.get("status") != "done"), None)
-            if existing:
-                card_id = existing["id"]
-            elif mine:  # the earlier reply was sent, and its card stays in the archive
-                card_id = f"{card_id}_{len(mine) + 1}"
-            if not existing:
-                cards.prepare({
-                    "id": card_id,
-                    "kind": "email",
-                    "app": str(row.get("src") or "gmail"),
-                    "src": str(row.get("src") or "gmail"),
-                    "acct": str(row.get("acct") or ""),
-                    "agent": "main",
-                    "thread": tid,
-                    "provider_message_id": provider_mid,
-                    "to": sender,
-                    "title": subj,
-                    "why": " · ".join(why_parts),
-                    "cta": "Antwort senden",
-                    "tool": "mail_reply",
-                    "draft": draft_body,
-                    "fields": fields,
-                    "orig": {
-                        "from": sender,
-                        "meta": f"{str(row.get('src') or '').capitalize()} · {row.get('time') or ''}",
-                        "text": _clean_preview(body, 1200),
-                    },
-                })
-            elif existing.get("status") != "pending" and (ai_drafted or existing.get("status") != "open"):
-                kept = {key: value for key, value in (existing.get("fields") or {}).items() if key != "draft_state"}
-                cards.update(card_id, {"status": "open", "snooze_until": None, "draft": draft_body, "why": " · ".join(why_parts), "fields": {**kept, **fields}})
-        return {"ok": True, "cardId": card_id, "threadId": tid, "cites": cites, "styleNotes": style_notes, "priorCount": prior_count, "aiDrafted": ai_drafted}
+        if not ai_drafted:
+            draft_body = f"Hallo,\n\ndanke für Ihre Nachricht zu „{subj}“.\n\n{CHECK_FIRST}\n\nViele Grüße"
+        card_id, saved = _save_reply_card(cards, store, {
+            "kind": "email",
+            "app": str(row.get("src") or "gmail"),
+            "src": str(row.get("src") or "gmail"),
+            "acct": str(row.get("acct") or ""),
+            "agent": "main",
+            "thread": tid,
+            "to": sender,
+            "title": subj,
+            "why": " · ".join(why_parts),
+            "cta": "Antwort senden",
+            "tool": "mail_reply",
+            "draft": draft_body,
+            "fields": {"thread": tid, "provider_message_id": provider_mid, "mail_time": str(row.get("time") or ""), "cites": cites, "styleNotes": style_notes,
+                       **({} if ai_drafted else {"draft_state": failed or "no_answer"})},
+        }) if cards is not None else (None, False)
+        return {"ok": True, "cardId": card_id, "threadId": tid, "cites": cites, "styleNotes": style_notes, "priorCount": prior_count, "aiDrafted": ai_drafted and saved, "kept": not saved}
 
     async def _resolve_message_id(tid: str, src: str, account: str) -> tuple[str, bool]:
         """Resolve provider message id for a synced thread. Returns (message_id, already_gone)."""
@@ -1946,12 +2154,29 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
             raise CommandError("folder_failed", f"Could not create Outlook folder {want}")
         return fid
 
+    async def _older_mail(src: str, account: str, message: str) -> dict[str, Any]:
+        """A mail that is not the newest of its thread; only that one is kept here."""
+        if src == "gmail":
+            found = await client.execute("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", account, {"message_id": message, "format": "full"})
+        else:
+            found = await client.execute("OUTLOOK_GET_MESSAGE", account, {"message_id": message, "select": ["id", "subject", "from", "receivedDateTime", "body"]})
+        found = found.get("response_data") if isinstance(found.get("response_data"), dict) else found
+        box = (Gmail if src == "gmail" else Outlook)(store, client)
+        mail = {**box._content(found), "time": box._time(found)}
+        if not mail["body"]:
+            raise CommandError("mail_fetch_failed", "This mail could not be read again, so nothing was filed")
+        return mail
+
     async def file_and_move_mail(args: dict[str, Any]) -> dict[str, Any]:
         """Save a local copy (project/Finance/Archive), move the email into a matching folder out of Inbox, and remove it from local Inbox."""
         tid = str(args.get("id") or "").strip()
         rows = store.read({"entity": "thread", "id": tid})
         row = rows[0] if rows else None
-        saved = file_mail(home, store, args)
+        newest = str(store.settings_get().get(f"mailMsgId.{tid}") or "")
+        message = str(args.get("message") or "") or newest  # a card names its mail; meanwhile a newer one may be here
+        if row and newest and message != newest:
+            row = {**row, **await _older_mail(str(row.get("src") or ""), str(row.get("acct") or ""), message)}
+        saved = file_mail(home, store, args, row)
         if not row or args.get("move") is False:
             return {**saved, "moved": False}
 
@@ -1970,7 +2195,7 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
 
         already_moved = False
         try:
-            raw_mid, already_gone = await _resolve_message_id(tid, src, account)
+            raw_mid, already_gone = (message, False) if message else await _resolve_message_id(tid, src, account)
             if already_gone:
                 already_moved = True
             else:
@@ -1998,8 +2223,12 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
                 return {**saved, "moved": False, "removedFromInbox": False, "folderName": folder_name, "moveError": str(exc),
                         "moveErrorCode": exc.code if isinstance(exc, CommandError) else "outcome_unknown"}
 
-        _delete_thread_local(tid)
-        return {**saved, "moved": True, "removedFromInbox": True, "folderName": folder_name, "alreadyMoved": already_moved}
+        # Another mail of this thread stays in the inbox, or its reply is still to be written.
+        waits = any(job["card"]["thread"] == tid and _message(job) != message for job in _waiting(store).values())
+        stays = waits or str(store.settings_get().get(f"mailMsgId.{tid}") or "") not in ("", message)
+        if not stays:
+            _delete_thread_local(tid)
+        return {**saved, "moved": True, "removedFromInbox": not stays, "folderName": folder_name, "alreadyMoved": already_moved}
 
     async def drive_search(args: dict[str, Any]) -> dict[str, Any]:
         toolkit = str(args.get("toolkit") or "googledrive").strip().lower()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import inspect
 import re
 import threading
@@ -32,6 +33,7 @@ DRAFT_PLACEHOLDERS = (
     "Entwurf wird im Hintergrund erstellt…",
     "Entwurf wird im Hintergrund aus dem Projektkontext erstellt…",
 )
+REVISABLE = ("title", "why", "to", "draft", "fields")
 TOOL_SCHEMA = {
     "name": "cards.prepare",
     "title": "Prepare an action card",
@@ -164,6 +166,8 @@ class Cards:
             raise CommandError("bad_decision", "decision must be send, dismiss or done")
         if self.resume_run is None:
             raise CommandError("not_ready", "No run resumer is configured for this card")
+        if _named(card.get("fields") or {}).keys() & {"original", "draft"}:
+            edits = {"draft": card.get("draft"), **(edits or {})}  # a waiting run takes the text from the fields
         if edits:
             card["fields"] = {**(card.get("fields") or {}), **edits}
             if isinstance(edits.get("draft"), str):
@@ -178,6 +182,39 @@ class Cards:
         pending_token = card["pending_token"]
         self.clock.call_later(5.0, lambda: self._finish_send(card_id, pending_token))
         return card
+
+    def revise(self, card_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """New content for a card nobody has decided yet. The file leads: a change in the Store alone is gone at the next sync.
+        Only for cards made with `fields.written`, and only until the owner changes something; their words stay."""
+        with self._lock:
+            card, path = self._required(card_id)
+            if card.get("status") not in ("open", "snoozed"):
+                raise CommandError("bad_state", f"Card {card_id} is {card.get('status')}, not open")
+            if _touched(card, self._read(path)[1]):
+                raise CommandError("edited", f"The owner changed card {card_id}")
+            card.update({key: _plain(value) for key, value in changes.items() if key in REVISABLE})
+            added = _ADDED.search(self._read(path)[1])
+            self._write(path, card, _body_from_card(card) + (f"\n{added.group()}" if added else ""))
+            self._index(path)
+            return card
+
+    def typed(self, card_id: str, text: str) -> dict[str, Any]:
+        """The owner's own wording, saved while they write. `fields.original` keeps what was prepared, to look it up."""
+        with self._lock:
+            card, _path = self._required(card_id)
+            if card.get("status") not in ("open", "snoozed"):
+                raise CommandError("bad_state", f"Card {card_id} is {card.get('status')}, not open")
+            if not isinstance(text, str):
+                raise CommandError("bad_args", "text is required")
+            fields = dict(_named(card.get("fields") or {}))
+            original = fields.pop("original", card.get("draft") or "")
+            return self.update(card_id, {"draft": text, "fields": fields | ({} if text == original else {"original": original})})
+
+    def touched(self, card_id: str) -> bool:
+        """Whether the owner changed the card since `fields.written` was set, on the page or in the file."""
+        with self._lock:
+            card, path = self._required(card_id)
+            return _touched(card, self._read(path)[1])
 
     def undo(self, card_id: str) -> dict[str, Any]:
         with self._lock:
@@ -494,6 +531,23 @@ def create_tool(cards: Cards, reserved: Collection[str] = ()) -> Callable[..., A
         inspect.Parameter("card", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=dict[str, Any]),
     ], return_annotation=str)
     return prepare
+
+
+# What versions without `fields.written` left where a reply belongs. It is nobody's own text.
+_STAND_IN = re.compile("|".join(["", *map(re.escape, DRAFT_PLACEHOLDERS), rf"Hallo,\n\ndanke für Ihre Nachricht zu „[^\n]*\n\n{re.escape(CHECK_FIRST)}\n\nViele Grüße"]))
+_ADDED = re.compile(r"^## (?:Owner Note|Outcome)$.*", re.M | re.S)
+
+
+def card_mark(card: dict[str, Any]) -> str:
+    """Stands for what the owner can change about a prepared mail."""
+    return hashlib.sha256(json.dumps([str(card.get(key) or "") for key in ("to", "title", "draft")]).encode("utf-8")).hexdigest()[:16]
+
+
+def _touched(card: dict[str, Any], body: str) -> bool:
+    fields = card.get("fields")
+    written = fields.get("written") if isinstance(fields, dict) else None
+    known = _STAND_IN.fullmatch(str(card.get("draft") or "").strip()) if written is None else written == card_mark(card)
+    return not known or _ADDED.sub("", body).strip().splitlines() != _body_from_card(card).strip().splitlines()
 
 
 def _outcome(card: dict[str, Any]) -> dict[str, Any]:
