@@ -197,10 +197,6 @@ async def test_m26_shell_safety_web_ssrf_and_tasks_calendar(tmp_path: Path):
         assert done["status"] == "done"
         assert fns["tasks.list"](status="open")["count"] == 0
 
-        ev = fns["create_event"](title="Sync", day=1, start="10:00", duration_min=30, category="work")
-        upd = fns["calendar.update"](event_id=ev["id"], title="Sync Updated")
-        assert upd["title"] == "Sync Updated"
-        assert fns["calendar.delete"](event_id=ev["id"])["ok"] is True
         with pytest.raises(CommandError, match="blocked"):
             fns["app.open"](target="file:///etc/passwd")
     finally:

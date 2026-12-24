@@ -264,7 +264,7 @@ def test_live_call_waits_for_the_owner_before_a_tool_on_the_approval_list_runs(t
             assert gate.asked == [("create_event", EVENT)]
             assert len(store.read({"entity": "event"})) == before
 
-            gate.answer.set_result({"approved": True})
+            gate.answer.set_result(_approved({"id": "c1", "tool": "create_event", "fields": {"args": EVENT}}))
             await _others_done()
             assert len(store.read({"entity": "event"})) == before + 1
             assert any(event == "notify" and data["kind"] == "ok" for event, data in published)
@@ -307,7 +307,8 @@ def test_live_call_hands_the_approval_to_the_tool_and_its_outcome_to_the_card(tm
                 with pytest.raises(CallFailed, match="The draft is gone") as failed:
                     await asyncio.wait_for(verdict["call"].wait(), 1)
                 assert failed.value.state == "failed"
-            assert [data["kind"] for event, data in published if event == "notify"] == ["ok" if problem is None else "warn"]
+            told = [data["kind"] for event, data in published if event == "notify"]
+            assert told == (["ok"] if problem is None else []), "a failure is told by its card"
         finally:
             store.close()
 
@@ -400,11 +401,12 @@ def test_live_call_reports_an_approved_tool_that_did_nothing_as_not_done(tmp_pat
         voice, store, published = _live_bridge(tmp_path, gate)
         try:
             await voice.execute_tool("connect_app", {"app_id": "slack"})
-            gate.answer.set_result({"approved": True})
+            verdict = _approved({"id": "c1", "tool": "connect_app", "fields": {"args": {"app_id": "slack"}}})
+            gate.answer.set_result(verdict)
             await _others_done()
-            [notice] = [data for event, data in published if event == "notify"]
-            assert notice["kind"] == "warn"
-            assert "not connected" in notice["body"]
+            with pytest.raises(CallFailed, match="not connected"):  # so its card opens again with this reason
+                await asyncio.wait_for(verdict["call"].wait(), 1)
+            assert not [data for event, data in published if event == "notify"]
         finally:
             store.close()
 

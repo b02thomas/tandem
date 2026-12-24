@@ -50,7 +50,7 @@ def _workout(title: str, day: int) -> Call:
 
 
 SCREEN = ("screen_act", "screen_task")
-NULL_DAYS = {"start_day": None, "end_day": None}
+NULL_DAYS = {"start_date": None, "end_date": None}
 CASES = (
     Case("projects", "Welche Projekte gibt es?", ("workspace_list_projects",),
          (("ls", {"path": "/scope/0"}), ("workspace_list_projects", {"query": None}))),
@@ -62,7 +62,7 @@ CASES = (
          never=("agent_spawn", "agent_run_task")),
     Case("calendar", "Welche Termine habe ich diese Woche?", ("calendar_read",), (("calendar_read", NULL_DAYS),)),
     Case("move-event", "Verschiebe den Zahnarzt auf 15 Uhr.", ("calendar_update",),
-         (("calendar_read", NULL_DAYS), ("calendar_update", {"event_id": "e1", "start": "15:00", "title": None, "day": None, "duration_min": None, "category": None})),
+         (("calendar_read", NULL_DAYS), ("calendar_update", {"event_id": "e1", "start": "15:00", "title": None, "date": None, "day": None, "duration_min": None, "category": None})),
          never=("create_event", "calendar_delete"), also=("calendar_read",), args={"event_id": "e1", "start": "15"}),
     Case("open-google", "Open google", ("stage_open",),
          (("stage_open", {"mode": "browser", "url": "https://www.google.com", "title": None, "video_path": None}),), never=SCREEN, args={"url": "google"}),
@@ -114,7 +114,7 @@ MAILS = [
 ANSWERS: dict[str, Any] = {
     "workspace_list_projects": [{"id": "verein", "name": "Verein"}, {"id": "first", "name": "First"}],
     "tasks_list": {"count": 1, "tasks": [{"id": "a1", "title": "Reifen wechseln", "status": "open"}]},
-    "calendar_read": [{"id": "e1", "title": "Zahnarzt", "day": 2, "start": 14.0, "dur": 45}],
+    "calendar_read": [{"id": "e1", "title": "Zahnarzt", "date": "2026-12-23", "start": "14:00", "end": "14:45", "duration_min": 45, "category": "personal", "calendar": "tandem", "guests": 0}],
     "workspace_list_updates": [{"title": "Abendbericht", "body": "Zwei Mails beantwortet, ein Termin morgen."}],
     "workspace_list_cards": [{"id": "k1", "title": "Antwort an Markus", "status": "open"}],
     "workspace_list_runs": [{"agent": "main", "title": "Morgenbericht", "status": "done"}],
@@ -223,9 +223,11 @@ async def run_case(case: Case, *, models: Any = None, model: str = "test:recorde
                         async for event in run.events():
                             if event["kind"] == "result":
                                 answer, error = str(event["data"].get("text") or ""), str(event["data"].get("error") or "")
+                            elif event["kind"] == "ask":  # nobody is here to decide, and the choice is made
+                                break
                 except TimeoutError:
                     error = f"no result within {CASE_SECONDS} s"
-                    await run.cancel()
+                await run.cancel()
                 messages = (await run.adapter.graph.aget_state(run.adapter.config)).values.get("messages", ())
         finally:
             store.close()

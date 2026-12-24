@@ -3,9 +3,14 @@ counts from (ui/pages/week.js weekOf). Every producer of `event` rows uses it, s
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+from typing import Any
 
 WEEK_ZERO = date(2026, 12, 7)
+
+
+def event_date(row: dict[str, Any]) -> date:
+    return WEEK_ZERO + timedelta(weeks=int(row["wk"]), days=int(row["day"]))
 
 
 def calendar_week(day: date) -> int:

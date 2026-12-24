@@ -43,8 +43,10 @@ def _same_name(name: Any) -> str:
 
 
 class ApprovedCall:
-    def __init__(self, card: dict[str, Any], *, repeatable: bool = False):
+    def __init__(self, card: dict[str, Any], *, repeatable: bool = False, claims: bool | None = None):
+        """`claims`: the tool takes its approval with `claim`, so it is known whether it had begun to write."""
         self.card, self.repeatable = card, repeatable
+        self.claims = repeatable if claims is None else claims
         self.error: BaseException | None = None  # what the tool itself raised, before anybody turned it into text
         self.taken = self.claimed = False
         self._outcome: tuple[str, str] | None = None
@@ -65,8 +67,9 @@ class ApprovedCall:
                 self._outcome = ("done", text)
             else:
                 stopped = isinstance(error, asyncio.CancelledError)
-                began = self.claimed or (self.taken and not self.repeatable)
-                unknown = self.error is not None and (not isinstance(self.error, CommandError) or self.error.code in UNCLEAR_CODES)
+                began = self.claimed or (self.taken and not self.claims)
+                broke = self.error or (error if self.repeatable and not self.claims else None)
+                unknown = broke is not None and (not isinstance(broke, CommandError) or broke.code in UNCLEAR_CODES)
                 if isinstance(cause, CommandError):
                     reason = str(cause)
                 elif stopped:
@@ -107,11 +110,17 @@ def running(call: ApprovedCall | None, *, pauses: tuple[type[BaseException], ...
         _RUNNING.reset(token)
 
 
+def is_approved(tool: str) -> bool:
+    """Whether an approval released this very call and nothing has used it yet."""
+    call = _RUNNING.get()
+    return call is not None and not call.claimed and _same_name(call.card.get("tool")) == _same_name(tool)
+
+
 @contextmanager
 def claim(tool: str) -> Iterator[dict[str, Any]]:
     """The card that released this very call. Without one nothing may be written."""
     call = _RUNNING.get()
-    if call is None or call.claimed or _same_name(call.card.get("tool")) != _same_name(tool):
+    if call is None or not is_approved(tool):
         raise CommandError("not_approved", f"{tool} only runs from an approved Approval-Card")
     call.claimed = True
     try:

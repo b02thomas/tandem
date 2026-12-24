@@ -5,6 +5,7 @@ import { DATA, SETTINGS } from './fake-data.js';
 import { modelsHandlers } from './fake-models.js';
 import { automationHandlers } from './fake-automations.js';
 import { wearablesHandlers } from './fake-wearables.js';
+import { calendarHandlers } from './fake-calendar.js';
 import { fitnessHandlers } from './fake-fitness.js';
 import { updatesHandlers } from './fake-updates.js';
 import { tasksHandlers } from './fake-tasks.js';
@@ -108,7 +109,9 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
   }
 
   const fitness = fitnessHandlers({ table, insert: (...a) => insert(...a), changed, fail });
+  const { finish: finishCalendar, ...calendar } = calendarHandlers({ table, insert: (...a) => insert(...a), changed, fail, decide: (id) => handlers['cards.decide']({ id, decision: 'send' }) });
   const handlers = {
+    ...calendar,
     'agents.list': () => ({ agents: table('agent') }),
     'store.read': ({ entity }) => table(entity),
     'store.apply': ({ entity, op, id, data = {} }) => {
@@ -675,6 +678,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       if (decision !== 'send') fail('bad_args', `Unknown decision ${decision}`);
       if (c.kind === 'email' && !(edits?.draft ?? c.draft ?? '').trim()) fail('unfinished_reply', 'This reply has no finished text yet. Write or complete it, then send.');
       if (edits?.days) c.fields = { ...c.fields, days: edits.days }; // the week plan's edited days (§20)
+      if (edits?.edited_args) c.fields = { ...c.fields, edited_args: edits.edited_args }; // an event's edited time or calendar
       pending.set(id, setTimeout(() => finish(id), undo));
       return setCard(c, { status: 'pending', sent_draft: edits?.draft ?? draft ?? c.draft ?? null });
     },
@@ -781,6 +785,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     if (c.thread && c.draft) update('thread', c.thread, { sent: now(), ...(edited ? { edit: c.sent_draft } : {}) });
     if (c.thread && c.change) update('thread', c.thread, { cal: null });
     if (c.invoice) update('invoice', c.invoice, { status: 'filed' });
+    finishCalendar(c);
     if (c.suggestion) update('automation_suggestion', c.suggestion, { gone: true });
     if (fitness.finish(c) === false) { setCard(c, { status: 'open' }, 'agent'); return; } // the brain's bad_card
     const styleNote = edited ? `${c.sent_draft.length < c.draft.length ? 'Shorter replies' : 'More detail'} for ${c.to}` : undefined;

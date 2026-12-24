@@ -68,7 +68,7 @@ async def start(root, store, senses):
                   reject_run=lambda card: reject_from_card(holder["h"], card), clock=clock)
     mail = create_tools(store, Client(senses))
     harness = Harness(root, models=scripted_models(), tools=mail,
-                      on_event=ask_to_card(cards, lambda tool, args: describe_ask(store, tool, args)))
+                      on_event=ask_to_card(cards, lambda tool, args, _agent: describe_ask(store, tool, args)))
     holder["h"] = harness
     return harness, cards, clock
 
@@ -137,7 +137,7 @@ async def test_dismiss_sends_nothing_and_releases_the_run(env):
 def test_a_repeated_ask_event_does_not_duplicate_the_card(tmp_path):
     store = Store(":memory:")
     cards = Cards(tmp_path, store, resume_run=lambda card: None, clock=FakeClock())
-    handle = ask_to_card(cards, lambda tool, args: None)
+    handle = ask_to_card(cards, lambda *_call: None)
     event = {"runId": "r1", "agent": "main", "kind": "ask", "data": {"askId": "a1", "tool": "create_event", "args": {"title": "x"}, "question": "Approve?"}}
     handle(event)
     handle(event)

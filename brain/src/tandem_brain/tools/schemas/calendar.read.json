@@ -1,17 +1,17 @@
 {
   "name": "calendar.read",
   "title": "Read calendar",
-  "description": "Read this workspace's calendar events, all of them or a range of weekdays. Use it before you change or delete an event: it returns the event ids.",
+  "description": "Read the calendar events of a range of days, by default this week. It includes connected Google, Outlook and Apple calendars and returns the event ids you need to change or delete one.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "start_day": {
+      "start_date": {
         "type": "string",
-        "description": "First weekday as a digit. 0 = Monday, 1 = Tuesday, 2 = Wednesday, 3 = Thursday, 4 = Friday, 5 = Saturday, 6 = Sunday"
+        "description": "First day as YYYY-MM-DD. Default: Monday of this week"
       },
-      "end_day": {
+      "end_date": {
         "type": "string",
-        "description": "Last weekday as a digit, same numbering"
+        "description": "Last day as YYYY-MM-DD. Default: six days after the first"
       }
     },
     "required": [],

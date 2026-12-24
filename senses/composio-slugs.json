@@ -39,11 +39,27 @@
     "version": "20261207_00",
     "mode": "write"
   },
+  "GOOGLECALENDAR_PATCH_EVENT": {
+    "version": "20261207_00",
+    "mode": "write"
+  },
+  "GOOGLECALENDAR_DELETE_EVENT": {
+    "version": "20261207_00",
+    "mode": "write"
+  },
   "OUTLOOK_LIST_EVENTS": {
     "version": "20261211_00",
     "mode": "read"
   },
   "OUTLOOK_CALENDAR_CREATE_EVENT": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "OUTLOOK_UPDATE_CALENDAR_EVENT": {
+    "version": "20261211_00",
+    "mode": "write"
+  },
+  "OUTLOOK_DELETE_CALENDAR_EVENT": {
     "version": "20261211_00",
     "mode": "write"
   },

@@ -624,11 +624,14 @@ def _save_settings(path: Path, locations: dict[str, str]) -> None:
         raise CommandError("settings_write_failed", f"Could not save Second Brain locations: {error}") from error
 
 
-MAIL_APPROVALS_MARK = "<!-- tandem:mail-tools -->"
+APPROVAL_SECTIONS = {
+    "mail": ("Mail", "Sending, moving and deleting mail waits for an Approval-Card."),
+    "calendar": ("Calendar", "Changing and deleting events waits for an Approval-Card, also in Google and Outlook."),
+}
 
 
-def ensure_approval_tools(home: Path, names: list[str]) -> list[str]:
-    """Add the mail write tools to an existing `config/approvals.md` (or legacy `_config/`) once.
+def ensure_approval_tools(home: Path, names: list[str], section: str = "mail") -> list[str]:
+    """Add a section's write tools to an existing `config/approvals.md` (or legacy `_config/`) once.
 
     The marker records that Tandem offered them, so a tool the owner later removes is never added back.
     Returns the names that were added."""
@@ -636,10 +639,12 @@ def ensure_approval_tools(home: Path, names: list[str]) -> list[str]:
     if not path.is_file():
         return []
     text = path.read_text(encoding="utf-8")
-    if MAIL_APPROVALS_MARK in text:
+    mark = f"<!-- tandem:{section}-tools -->"
+    if mark in text:
         return []
     listed = set(re.findall(r"^\s*[-*]\s*`?([A-Za-z][A-Za-z0-9_.-]*)`?\s*$", text, re.M))
     missing = [name for name in names if name not in listed]
-    section = "\n\n## Mail\n\n" + MAIL_APPROVALS_MARK + "\nSending, moving and deleting mail waits for an Approval-Card.\n\n" + "".join(f"- `{name}`\n" for name in missing)
-    path.write_text(text.rstrip("\n") + section, encoding="utf-8")
+    heading, why = APPROVAL_SECTIONS[section]
+    added = f"\n\n## {heading}\n\n{mark}\n{why}\n\n" + "".join(f"- `{name}`\n" for name in missing)
+    path.write_text(text.rstrip("\n") + added, encoding="utf-8")
     return missing

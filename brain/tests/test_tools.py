@@ -20,7 +20,7 @@ def handlers(store):
 
 def test_all_committed_tool_schemas_are_valid_and_match_callable_inputs(store):
     registry = create_registry(store)
-    assert len(registry.schemas) == 56
+    assert len(registry.schemas) == 57
     assert {"workspace.list_projects", "workspace.list_cards", "workspace.list_updates", "workspace.list_runs",
             "workspace.search_files", "doc.create_pdf", "doc.create_docx", "doc.create_xlsx", "doc.create_pptx", "doc.read",
             "project.onboard",
@@ -62,7 +62,6 @@ WRITE_CASES = [
     ("add_supplement", {"name": "Zink", "dose": "25 mg", "time": "Morning"}, "supplement"),
     ("add_triage_rule", {"keyword": "urgent", "where": "subject", "weight": "40", "route": "Verein"}, "triage_rule"),
     ("create_automation", {"name": "Friday check", "trigger": "schedule", "action": "reminder", "approval": "Always ask", "sandbox_policy": "read-only"}, "automation"),
-    ("create_event", {"title": "Review", "day": 2, "start": "16:00", "duration_min": 60, "category": "work"}, "event"),
     ("create_file", {"project": "Steve", "path": "_research/note.md", "type": "md", "content": "Hello"}, "project_file"),
     ("create_folder", {"project": "Steve", "path": "_research/new/", "kind": "Markdown"}, "project_file"),
     ("create_project", {"name": "Demo", "path": "/tmp/demo", "keywords": ["demo"]}, "project"),

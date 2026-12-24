@@ -71,7 +71,7 @@ async def test_measure_rechecks_what_was_wrong_keeps_the_result_and_reports_a_st
 
 
 async def test_failed_calls_of_real_chats_become_cases_once(home):
-    chat = Case("chat", "Lösche den Termin am Freitag", (), (("calendar_delete", {}), ("tasks_list", {"status": "open"})))
+    chat = Case("chat", "Trag mein Gewicht ein", (), (("log_weight", {}), ("tasks_list", {"status": "open"})))
     store = Store(home / "Data" / "tandem.db")
     try:
         async with Harness(home, models=_RecordedModels(chat), tools=stand_ins(home, store), default_model="test:recorded", store=store) as harness:
@@ -83,7 +83,7 @@ async def test_failed_calls_of_real_chats_become_cases_once(home):
     before = (home / "Data" / "agent-state.db").read_bytes()
     [key] = benchmark.learn(home)
     found = benchmark.open_cases(home)[key]
-    assert "Lösche den Termin am Freitag" in found["prompt"] and found["failed"].startswith("calendar_delete:")
+    assert "Trag mein Gewicht ein" in found["prompt"] and found["failed"].startswith("log_weight:")
     assert benchmark.cases(home) == CASES, "an open case is not measured"
 
     benchmark.add(home, learned=key, tools=["calendar_read"], never=["tasks_complete"])

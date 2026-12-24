@@ -22,24 +22,26 @@ from tandem_brain import harness, logs, wearables
 from tandem_brain.automations import Automations
 from tandem_brain.fitness import Fitness
 from tandem_brain.updates import ROUTE as UPDATES_ROUTE, TICK as UPDATES_TICK, Updates
+from tandem_brain.calendar_service import WRITE_TOOLS as CALENDAR_WRITE_TOOLS, CalendarService
 from tandem_brain.connectors.composio import SensesComposioClient, close_unfinished_drafts, connector_commands
 from tandem_brain.evals import benchmark
 from tandem_brain.events import Hub
 from tandem_brain.folders import config_file
+from tandem_brain.harness.context import CURRENT_RUN
 from tandem_brain.harness.detection import detection_commands
 from tandem_brain.harness.fs_tools import create_tools as fs_tools, reach
 from tandem_brain.models import Models
 from tandem_brain.errors import CommandError
 from tandem_brain.models_settings import ModelSettings, VOICE_MODES
 from tandem_brain.cards import Cards, create_tool as cards_tool
-from tandem_brain.cards.ask_bridge import ask_to_card, reject_from_card, resume_from_card
+from tandem_brain.cards.ask_bridge import ask_to_card, refuse_ask, reject_from_card, resume_from_card, run_from_card
 from tandem_brain.memory import Memory, create_tools as memory_tools
 from tandem_brain.mcp_tools import create_tools as user_mcp_tools
 from tandem_brain.remote_host import remote_commands
 from tandem_brain.scheduler import LoopClock, Scheduler
 from tandem_brain.senses import Senses, relay_commands
 from tandem_brain.server.app import create_app
-from tandem_brain.server.mcp import CliApprovalHub
+from tandem_brain.server.mcp import VOICE_RUN, CliApprovalHub
 from tandem_brain.server.run_tokens import RunTokens
 from tandem_brain.store import Store
 from tandem_brain.store.commands import store_commands
@@ -74,6 +76,7 @@ class BrainModules:
     fitness: Fitness
     updates: Updates
     cli_approvals: CliApprovalHub | None = None
+    calendar: CalendarService | None = None
     card_commands: dict[str, Callable[..., Any]] = field(default_factory=dict)  # commands an approved card may run
 
 
@@ -93,7 +96,22 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
             chat_box[0].record_document_card(payload["card"])
         hub.publish(kind, payload)
 
-    tool_registry = create_registry(store, home=config.home, publish_event=publish_tool_event)
+    def reaches_network(agent_id: str) -> bool:
+        """The owner and the main agent may; a run kept to its folder and every other agent need the network right."""
+        run = harness_runner.runs.get(CURRENT_RUN.get())
+        record = run.agent if run else next((item for item in load_workspace(config.home).agents if item["id"] == agent_id), {"id": agent_id})
+        return record["id"] in ("main", "you") and record.get("sandboxed") is not True or (record.get("scope") or {}).get("network") is True
+
+    def calling_agent() -> str:
+        run = harness_runner.runs.get(CURRENT_RUN.get())
+        return run.agent["id"] if run else "main"
+
+    calendar = CalendarService(store, SensesComposioClient(store, senses) if senses else None, may_reach=reaches_network, caller=calling_agent)
+    tool_registry = create_registry(store, home=config.home, publish_event=publish_tool_event, calendar=calendar)
+    calendar_writes = {fn.__name__: fn for fn in tool_registry.functions if fn.__name__ in CALENDAR_WRITE_TOOLS}
+
+    def describe_call(tool: str, args: dict[str, Any], agent: str = "main") -> dict[str, Any] | None:
+        return describe_ask(store, tool, args) or describe_spawn_ask(tool, args) or calendar.describe(tool, args, agent)
     card_commands: dict[str, Callable[..., Any]] = {}
 
     def resume_card(card: dict[str, Any]) -> Any:
@@ -171,7 +189,13 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
             return {"status": "done", **payload}
         if (card.get("fields") or {}).get("mcp_approval") and (released := cli_approvals.approve(card)) is not None:
             return released
-        return resume_from_card(harness_runner, card, retry={fn.__name__: fn for fn in mail if fn.__name__ in MAIL_WRITE_TOOLS})
+        if not card.get("run") and card.get("tool") in calendar_writes:
+            if card.get("kind") != "calendar_change":  # only the calendar's own card shows what it will do
+                raise CommandError("not_allowed", "This card does not show the calendar change it would make")
+            return run_from_card(card, calendar_writes[card["tool"]])
+        if card.get("run") == VOICE_RUN:  # the call stopped waiting, or Tandem was restarted since
+            return run_from_card(card, voice.listed_tool(str(card.get("tool"))), cli_approvals.call_for(card))
+        return resume_from_card(harness_runner, card, retry={**calendar_writes, **{fn.__name__: fn for fn in mail if fn.__name__ in MAIL_WRITE_TOOLS}})
 
     fitness = Fitness(config.home, store, None, start_run=lambda *args, **kwargs: harness_runner.start(*args, **kwargs))
     cli_approvals_box: list[CliApprovalHub] = []
@@ -186,9 +210,10 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         resume_run=resume_card,
         reject_run=reject_card,
         on_notify=hub.publish,
+        verify=calendar.verify,
     )
-    cli_approvals = CliApprovalHub(cards, lambda tool, args: describe_ask(store, tool, args) or describe_spawn_ask(tool, args),
-                                    repeatable=MAIL_WRITE_TOOLS)
+    calendar.cards = cards
+    cli_approvals = CliApprovalHub(cards, describe_call, repeatable=MAIL_WRITE_TOOLS | CALENDAR_WRITE_TOOLS)
     cli_approvals_box.append(cli_approvals)
     from tandem_brain.tools.registry import _SCREEN_ENGINE
     _SCREEN_ENGINE.cards = cards
@@ -313,7 +338,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         notes_search_tool, notes_create_tool, reminders_create_tool,
     )
 
-    functions = (*registry_functions, *reach("local", (cards_tool(cards), news_podcast_tool, *phase9_local, *memory_tools(memory), *fs_tools(run_tokens))),
+    functions = (*registry_functions, *reach("local", (cards_tool(cards, CALENDAR_WRITE_TOOLS), news_podcast_tool, *phase9_local, *memory_tools(memory), *fs_tools(run_tokens))),
                  *reach("network", (*user_tools, *mail)))
     harness_runner = harness.Harness(
         config.home,
@@ -356,7 +381,14 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     )
     harness_runner.tools = functions
     harness_runner._agent_cmds_box = agent_cmds_box
-    ask_card = ask_to_card(cards, lambda tool, args: describe_ask(store, tool, args) or describe_spawn_ask(tool, args))
+    refusals: set[asyncio.Task[None]] = set()
+
+    def refuse(event: dict[str, Any], why: str) -> None:
+        task = asyncio.get_running_loop().create_task(refuse_ask(harness_runner, event, why))
+        refusals.add(task)  # the loop itself only keeps a weak reference
+        task.add_done_callback(refusals.discard)
+
+    ask_card = ask_to_card(cards, describe_call, refuse)
 
     def on_run_event(event: dict[str, Any]) -> None:
         chat.on_run_event(event)
@@ -441,7 +473,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         on_owner=lambda: _screen_control("reset"),
         approval_gate=cli_approvals.request,
     )
-    return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat, voice, automations, fitness, updates, cli_approvals, card_commands)
+    return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat, voice, automations, fitness, updates, cli_approvals, calendar, card_commands)
 
 
 async def _drain_run(run: Any) -> None:
@@ -696,12 +728,19 @@ def main() -> None:
     except Exception:
         log.exception("cards: pending recovery failed")
     commands["memory.dream"] = lambda _args: modules.memory.dream()
-    added = ensure_approval_tools(config.home, sorted(MAIL_WRITE_TOOLS))
-    if added:
-        log.info("approvals.md: added mail write tools %s", ", ".join(added))
-        hub.publish("notify", {"kind": "ok", "title": "Mail actions now ask first", "body": "Added to config/approvals.md: " + ", ".join(added)})
+    commands.update(modules.calendar.commands())
+    for section, names, title in (
+        ("mail", MAIL_WRITE_TOOLS, "Mail actions now ask first"),
+        # create_event has been in the list from the start: when it is missing, the owner took it out.
+        ("calendar", CALENDAR_WRITE_TOOLS - {"create_event"}, "Calendar changes now ask first"),
+    ):
+        added = ensure_approval_tools(config.home, sorted(names), section)
+        if added:
+            log.info("approvals.md: added %s write tools %s", section, ", ".join(added))
+            hub.publish("notify", {"kind": "ok", "title": title, "body": "Added to config/approvals.md: " + ", ".join(added)})
     if senses:
-        modules.card_commands.update(connector_commands(store, senses, cards=modules.cards, home=config.home, draft_fn=_mail_drafter(config)))
+        modules.card_commands.update(connector_commands(store, senses, cards=modules.cards, home=config.home, draft_fn=_mail_drafter(config),
+                                                       calendar_locks=modules.calendar.locks))
         commands.update(modules.card_commands)
         from datetime import datetime, timedelta
         from tandem_brain.connectors.composio import MailMonitor

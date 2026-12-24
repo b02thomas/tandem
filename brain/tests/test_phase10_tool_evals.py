@@ -15,7 +15,7 @@ async def test_every_recorded_call_reaches_its_tool(case):
 async def test_a_wrong_or_failed_choice_does_not_count():
     wrong = Case("wrong", "Open google", ("stage_open",), (("screen_act", {"action": "click", "target_label": "Google"}),), never=("screen_act",))
     assert not (await run_case(wrong))["right"]
-    failing = Case("failing", "Termin löschen", ("calendar_delete",), (("calendar_delete", {}),))
+    failing = Case("failing", "Gewicht eintragen", ("log_weight",), (("log_weight", {}),))
     result = await run_case(failing)
     assert result["failed"] and not result["right"]
     other = Case("other", "Codex-Agent anlegen", ("agent_spawn",), (("agent_spawn", {"name": "Scout", "role": "Code", "harness_id": "gemini-cli"}),), args={"harness_id": "codex"})

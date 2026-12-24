@@ -12,9 +12,9 @@ import re
 from typing import Any
 import uuid
 
-from tandem_brain.approval import running
+from tandem_brain.approval import CallFailed
 from tandem_brain.cards import TOOL_SCHEMA as CARDS_TOOL_SCHEMA
-from tandem_brain.cards.ask_bridge import approved_args
+from tandem_brain.cards.ask_bridge import run_from_card
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import config_file
 from tandem_brain.harness.runner import approval_tools
@@ -44,17 +44,6 @@ DELEGATE_SCHEMA: dict[str, Any] = {
 def _safe_alias(name: str) -> str:
     """Gemini Live function declarations require [A-Za-z_][A-Za-z0-9_.-]*; expose both canonical and underscore names."""
     return re.sub(r"[^A-Za-z0-9_]", "_", name)
-
-
-def _failure(result: Any) -> str:
-    """Why a tool that answered did nothing, or "" when it did its job."""
-    if not isinstance(result, dict):
-        return ""
-    if result.get("status") == "not_connected":
-        return "not connected"
-    if result.get("error") or result.get("ok") is False:
-        return str(result.get("error") or "it did not work")
-    return ""
 
 
 def _read_optional(path: Path) -> str:
@@ -103,7 +92,10 @@ class VoiceBridge:
 
         self._offered = {alias: name for name in seen for alias in (name, _safe_alias(name))}
 
-        self._tools: dict[str, Callable[..., Any]] = {}
+        def delegate(task: str, agent: str | None = None) -> Awaitable[dict[str, Any]]:
+            return self._delegate({"task": task, "agent": agent})
+
+        self._tools: dict[str, Callable[..., Any]] = {"tandem.delegate": delegate}
         for fn in tool_functions:
             raw_name = getattr(fn, "__name__", "")
             if not raw_name:
@@ -188,15 +180,11 @@ class VoiceBridge:
         clean_name = name.strip()
         call_args = dict(args or {})
 
-        if clean_name in {"tandem.delegate", "tandem_delegate"}:
-            return await self._delegate(call_args)
-
-        canonical = self._offered.get(clean_name)  # only what context() offers the call
-        fn = self._tools.get(canonical) or self._tools.get(_safe_alias(canonical)) if canonical else None
-        if fn is None:
-            raise CommandError("unknown_tool", f"Unknown voice tool {clean_name}")
+        canonical, fn = self._find(clean_name)
         if {canonical, _safe_alias(canonical)} & approval_tools(self.home):
             return await self._ask_owner(canonical, fn, call_args)
+        if canonical == "tandem.delegate":
+            return await self._delegate(call_args)
 
         self.set_state("executing", tool=clean_name, via="gemini-live")
         try:
@@ -205,6 +193,18 @@ class VoiceBridge:
             return {"ok": True, "tool": clean_name, "result": res, "output": text}
         finally:
             self.set_state("thinking", via="gemini-live")
+
+    def _find(self, name: str) -> tuple[str, Callable[..., Any]]:
+        canonical = self._offered.get(name)  # only what context() offers the call
+        fn = self._tools.get(canonical) or self._tools.get(_safe_alias(canonical)) if canonical else None
+        if canonical is None or fn is None:
+            raise CommandError("unknown_tool", f"Unknown voice tool {name}")
+        return canonical, fn
+
+    def listed_tool(self, name: str) -> Callable[..., Any]:
+        """What an approved card of a live call runs."""
+        canonical, fn = self._find(name)
+        return lambda **args: self._call(canonical, fn, args)
 
     async def _call(self, name: str, fn: Callable[..., Any], args: dict[str, Any]) -> Any:
         # A screen action takes seconds: on the loop it would hold up the whole brain, Esc Esc included.
@@ -228,23 +228,11 @@ class VoiceBridge:
             verdict = await gate("voice", "main", name, args)
             if not verdict.get("approved"):
                 return str(verdict.get("reason") or "")
-            approval = verdict.get("call")
-            given = args
-            if approval is not None:
-                approval.take(name)
-                given = approved_args(approval.card) or args  # the owner may have changed them on the card
             try:
-                with running(approval):
-                    result = await self._call(name, fn, given)
-                failed = _failure(result)
-                if approval is not None:
-                    approval.settle(failed or str(result), failed=bool(failed))
-            except Exception as error:
-                failed = str(error) or type(error).__name__
-            if failed:
-                self.publish_event("notify", {"kind": "warn", "title": f"{name} failed", "body": failed[:200]})
-            else:
-                self.publish_event("notify", {"kind": "ok", "title": "Done after your approval", "body": name})
+                await run_from_card(verdict["card"], self.listed_tool(name), verdict["call"])
+            except CallFailed:
+                return ""  # the card says so and asks what to do
+            self.publish_event("notify", {"kind": "ok", "title": "Done after your approval", "body": name})
             return ""
 
         task = asyncio.create_task(wait())

@@ -1,7 +1,7 @@
 {
   "name": "calendar.delete",
   "title": "Delete calendar event",
-  "description": "Delete a calendar event by its id.",
+  "description": "Delete a calendar event by its id, also in Google or Outlook. The owner sees an Approval-Card first; nothing changes before that.",
   "inputSchema": {
     "type": "object",
     "properties": {

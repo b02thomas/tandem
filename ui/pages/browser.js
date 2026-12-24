@@ -115,6 +115,8 @@ async function openExternal(url) {
   catch { empty.textContent = 'Could not open this address externally.'; empty.hidden = false; }
 }
 
+J.openLink = (url) => { if (/^https?:\/\//.test(url || '')) return openExternal(new URL(url)); };
+
 function select(tab) {
   active = tab;
   input.value = tab.draft;

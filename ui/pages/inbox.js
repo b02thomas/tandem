@@ -1,6 +1,7 @@
 // Inbox: threads scored by code (entity `thread`), triage rules (entity `triage_rule`), thresholds in settings.
 import { J } from '../core.js';
 import { apply, read, refresh, request, setSettings, setting } from '../brain.js';
+import { openPop } from './calendar-popup.js';
 
 const { ic, esc, $ } = J;
 
@@ -247,10 +248,11 @@ function detail(t) {
     <div class="row" style="gap:6px;flex-wrap:wrap">
       ${linkedCard ? `<button class="btn sm a" data-go="ready" data-card="${esc(linkedCard.id)}">${ic('sparkles', 12)}In Prepared öffnen</button>` : `<button class="btn sm a" data-act="ib-draft-ctx" data-t="${esc(t.id)}">${ic('sparkles', 12)}Mit Kontext entwerfen</button>`}
       <button class="btn sm" data-act="ib-chat" data-t="${esc(t.id)}">${ic('chat', 12)}Mit Tandem besprechen</button>
+      <button class="btn sm" data-act="ib-cal" data-t="${esc(t.id)}">${ic('calendar', 12)}${J.t('Termin anlegen', 'Create event')}</button>
       ${canFile ? `<button class="btn sm" data-act="ib-file" data-t="${esc(t.id)}" data-folder="${t.route === 'finance' ? 'Finance' : 'Archive'}">${ic('archive', 12)}Save in ${t.route === 'finance' ? 'Finance' : 'Archive'}</button>${projects.length ? `<select id="ib-proj-sel" class="inp" style="height:30px;padding:0 8px;width:auto;min-width:140px;font-size:12px" aria-label="Choose project">${projects.map((p) => `<option value="${esc(p.id)}" ${p.id === t.route ? 'selected' : ''}>${esc(p.name)} / sources</option>`).join('')}</select><button class="btn sm" data-act="ib-file-proj" data-t="${esc(t.id)}">${ic('folder', 12)}Save to project</button>` : ''}<button class="btn sm ghost danger" data-act="ib-trash" data-t="${esc(t.id)}" title="In Gmail/Outlook in den Papierkorb verschieben">${ic('trash', 12)}Löschen</button>` : ''}
     </div>
     <div class="card flat" style="padding:8px"><div class="row" style="justify-content:flex-end;margin-bottom:6px"><button class="btn xs ghost" data-act="ib-mail-theme" title="Ansicht hell/dunkel umschalten">${IB.mailTheme === 'dark' ? '☀ Hell' : '☾ Dunkel'}</button></div><iframe class="mail-frame ${IB.mailTheme === 'dark' ? 'dark' : ''}" sandbox="" referrerpolicy="no-referrer" title="${esc(t.subj)}" srcdoc="${esc(buildMailSrcdoc(t.body, IB.mailTheme))}"></iframe>${t.attach ? `<div class="row" style="margin-top:10px;padding:0 6px"><span class="chip">${ic('doc', 12)}${esc(t.attach)}</span></div>` : ''}</div>
-    ${t.cal ? `<div class="card" style="box-shadow:0 0 0 1px var(--accent)"><div class="card-h"><h3>${ic('calendar', 14)}Calendar proposal</h3><span class="pill a">needs approval</span></div><div class="small" style="margin-bottom:10px">${esc(t.cal)}</div><div class="row"><button class="btn sm a" data-act="ib-cal" data-t="${t.id}">Approve change</button><button class="btn sm" data-go="calendar">Open Calendar</button></div></div>` : ''}
+    ${t.cal ? `<div class="card" style="box-shadow:0 0 0 1px var(--accent)"><div class="card-h"><h3>${ic('calendar', 14)}${J.t('Termin in dieser Mail', 'Event in this mail')}</h3></div><div class="small" style="margin-bottom:10px">${esc(t.cal)}</div><div class="row"><button class="btn sm" data-go="calendar">${J.t('Kalender öffnen', 'Open calendar')}</button></div></div>` : ''}
     ${t.fin ? `<div class="card"><div class="card-h"><h3>${ic('receipt', 14)}Finance & Admin</h3><span class="pill y">Needs review</span></div><div class="small" style="margin-bottom:10px">${esc(t.fin)}</div><button class="btn sm" data-go="finance">Review in Finance ${ic('arrow', 11)}</button></div>` : ''}
     ${t.draft && !J.isLive ? (t.sent ? `<div class="card"><div class="row grn">${ic('check', 15, 2.4)}<b>Sent via ${J.APPS[t.src].name} at ${t.sent}</b></div>${t.styleNote ? `<div class="small sub" style="margin-top:6px">${ic('brain', 12)} Style note saved for the drafting agent: “${esc(t.styleNote)}”</div>` : ''}</div>`
       : `<div class="card draft" id="draft"><div class="card-h"><h3>${ic('sparkles', 14)}Draft reply</h3><span class="tiny muted">${t.skill ? `skill: ${esc(t.skill)}` : 'Tandem'}</span></div>
@@ -392,8 +394,11 @@ J.act['ib-send'] = (el) => {
 J.act['ib-regen'] = () => J.toast({ kind: 'ok', title: 'Regenerating', body: 'New draft from the same folder context.' });
 J.act['ib-discard'] = async (el) => { await apply({ entity: 'thread', op: 'update', id: el.dataset.t, data: { draft: null } }); J.refresh(); J.toast({ kind: 'ok', title: 'Draft discarded' }); };
 J.act['ib-cal'] = (el) => {
-  const t = J.inbox.threads.find((x) => x.id === el.dataset.t);
-  J.confirm({ title: 'Approve calendar change?', body: esc(t.cal) + '. Attendees get an update from your account.', tool: 'update_event(id, start, notify_attendees=true)', async ok() { await apply({ entity: 'thread', op: 'update', id: t.id, data: { cal: null } }); if (t.id === 't3') await apply({ entity: 'event', op: 'update', id: 'e3', data: { start: 10.5 } }); J.refresh(); J.toast({ kind: 'ok', title: 'Calendar updated', body: 'Change saved and attendees notified.', go: 'calendar' }); } });
+  const t = J.inbox.threads.find((x) => x.id === el.dataset.t), text = new DOMParser().parseFromString(t.body || '', 'text/html').body.textContent.replace(/\s*\n\s*/g, '\n').trim();
+  openPop({
+    title: t.subj, notes: [t.cal, text.slice(0, 1500)].filter(Boolean).join('\n\n'), cat: 'work', anchor: () => el,
+    onSaved: async () => { if (t.cal) { await apply({ entity: 'thread', op: 'update', id: t.id, data: { cal: null } }); J.refresh(); } },
+  });
 };
 J.dlg('compose', {
   page: 'inbox', title: 'Compose', sub: 'Write yourself or let Tandem draft from a project folder. Sending always needs your approval.',
