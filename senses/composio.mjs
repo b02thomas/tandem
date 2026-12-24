@@ -43,6 +43,7 @@ function sanitizeArgs(slug, args) {
       max_results: Number.isInteger(a.max_results) ? Math.min(cap, Math.max(1, a.max_results)) : (includePayload ? 12 : 25),
       include_payload: includePayload,
       page_token: typeof a.page_token === 'string' ? a.page_token : undefined,
+      query: typeof a.query === 'string' ? a.query : undefined,
     };
   }
   return a;

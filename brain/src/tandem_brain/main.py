@@ -694,7 +694,7 @@ def main() -> None:
         modules.card_commands["connectors.file_mail"] = commands["connectors.file_mail"]
         from datetime import datetime, timedelta
         from tandem_brain.connectors.composio import MailMonitor
-        monitor = MailMonitor(store, commands["connectors.sync"])
+        monitor = MailMonitor(store, commands["connectors.sync"], notify=hub.publish)
         modules.scheduler.routes["connectors.poll_mail"] = monitor.poll
         modules.scheduler.at(datetime.now().astimezone() + timedelta(seconds=10), "connectors.poll_mail")
         modules.scheduler.every(300, "connectors.poll_mail")
