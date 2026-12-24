@@ -72,11 +72,17 @@ def test_morning_brief_and_newsletter_automations_arm_and_catchup_once(tmp_path:
         assert rows["auto-newsletter-morning"]["tl"] == "every day 07:45"
         assert rows["auto-newsletter-evening"]["tl"] == "every day 19:30"
 
+        store.settings_set({"automation.planned_since": {}})  # set up before today; what is made today has missed nothing
         # Morning briefing automation executes via code action and catch-up fires only once per day
         fired: list[str] = []
 
         async def _run_test():
             svc = BriefingService(tmp_path, store, clock=lambda: datetime(2026, 12, 22, 10, 0).astimezone())
+
+            async def morning(row):
+                fired.append(f"brief:{bool(row.get('_catchUp'))}")
+                return (await svc.run(catch_up=bool(row.get("_catchUp"))))["id"]
+
             auto = Automations(
                 tmp_path,
                 store,
@@ -84,7 +90,7 @@ def test_morning_brief_and_newsletter_automations_arm_and_catchup_once(tmp_path:
                 models=lambda: asyncio.sleep(0, result=[]),
                 now=lambda: datetime(2026, 12, 22, 10, 0).astimezone(),
                 code_actions={
-                    "auto-morning-brief": lambda r: (fired.append(f"brief:{bool(r.get('_catchUp'))}"), svc.run(catch_up=bool(r.get("_catchUp")))["id"])[1],
+                    "auto-morning-brief": morning,
                     "auto-newsletter-morning": lambda _r: (fired.append("nl-morning"), "ok")[1],
                     "auto-newsletter-evening": lambda _r: (fired.append("nl-evening"), "ok")[1],
                 },
@@ -111,11 +117,12 @@ def test_morning_brief_and_newsletter_automations_arm_and_catchup_once(tmp_path:
 def test_morning_briefing_config_generate_and_ack(tmp_path: Path):
     store = _make_store(tmp_path)
     try:
-        cfg = save_brief_cfg(store, {"time": "08:15", "depth": "detailed", "catchUp": True})
+        cfg = save_brief_cfg(store, {"time": "08:15", "catchUp": True})
+        store.settings_set({"ui.lang": "de"})
         assert cfg["time"] == "08:15"
         assert cfg["schedule"] == "every day 08:15"
         svc = BriefingService(tmp_path, store, clock=lambda: datetime(2026, 12, 21, 11, 50).astimezone())
-        brief = svc.run(catch_up=True)
+        brief = asyncio.run(svc.run(catch_up=True))
         assert brief["catchUp"] is True
         assert brief["seen"] is False
         assert "nachgeholt" in brief["speechScript"].lower()

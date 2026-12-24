@@ -13,6 +13,7 @@ from typing import Any
 import uuid
 
 from tandem_brain.approval import CallFailed
+from tandem_brain.briefing import prompt_block
 from tandem_brain.cards import TOOL_SCHEMA as CARDS_TOOL_SCHEMA
 from tandem_brain.cards.ask_bridge import run_from_card
 from tandem_brain.errors import CommandError
@@ -150,6 +151,10 @@ class VoiceBridge:
             if content:
                 sections.append(f"## {label}\n{content}")
 
+        briefing = prompt_block(self.store, datetime.now().astimezone().date()) if self.store is not None else ""
+        if briefing:
+            sections.append(briefing)
+
         if self.memory is not None:
             recent = _read_optional(self.home / "Memory" / "buffer.md")
             if recent:
@@ -168,6 +173,7 @@ class VoiceBridge:
         ]
         return {
             "system": "\n\n".join(sections),
+            "briefing": briefing,
             "profile": profile,
             "tools": exported_tools,
         }

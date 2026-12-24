@@ -141,15 +141,19 @@ const nameOf = (id, fallbackAgentId) => J.resolveAgent(id, fallbackAgentId).name
 const current = () => J.allAgents.find((x) => x.id === J.S.agent) || J.agents[0] || J.allAgents[0];
 // The run each agent's DM has open (chat.send answers with its runId), for Stop (runs.cancel).
 J.agentRuns = Object.create(null);
-const browserButton = `<button class="btn sm" data-act="open-browser">${ic('globe', 14)}Browser</button>`;
-function briefingCardHtml(b) {
-  const cells = (b.cells || []).map((c) => `<div class="tcard-cell"><span class="k">${esc(c.k)}</span><span class="v">${esc(c.v)}</span><span class="d">${esc(c.d)}</span></div>`).join('');
-  return `<div class="tcard">
-    <div class="tcard-h"><span class="tcard-ic">${ic('sparkles', 16)}</span><div class="meta"><small>${esc(b.eyebrow || 'Morning Briefing · Automation')}</small><b>${esc(b.title || 'Dein Tagesüberblick')}</b></div><span class="pill">Briefing</span></div>
-    <div class="tcard-sum"><div class="box">${esc(b.summary || '')}</div></div>
-    ${cells ? `<div class="tcard-grid-wrap"><div class="row" style="justify-content:space-between"><span class="small semi">${esc(b.gridTitle || 'Heute im Überblick')}</span><span class="pill">BRIEFING</span></div><div class="tcard-grid">${cells}</div></div>` : ''}
-    <div class="tcard-act">${browserButton}<button class="btn" data-act="brief-dismiss" title="Schließen">${ic('x', 14)}</button><button class="btn" data-go="ready">${ic('sparkles', 13)}Prepared</button><button class="tcard-cta" data-act="brief-speak" data-text="${esc(b.speech || b.summary || '')}">${ic('play', 14)}Briefing anhören <span class="kbd" style="background:rgba(0,0,0,.12);color:inherit;box-shadow:none">⌘↵</span></button></div>
-    <div class="tcard-foot"><span>${ic('shield', 11)} Read-only Update · Schreibaktionen warten in Prepared for you</span><span class="mono">${esc(b.file || 'Workflows/daily-brief')}</span></div>
+const browserButton = `<button class="btn sm" data-act="open-browser">${ic('browser', 14)}Browser</button>`;
+// `eyebrow`, `title` and `file` are on cards older versions have left in the chat; new ones carry `dateLabel` and `source`.
+function briefingCardHtml(b, id) {
+  const cells = (b.cells || []).map((c) => { const text = `<span class="k">${esc(c.k)}</span><span class="v">${esc(c.v)}</span><span class="d">${esc(c.d)}</span>`; return c.go ? `<button class="tcard-cell" data-go="${esc(c.go)}">${text}</button>` : `<div class="tcard-cell">${text}</div>`; }).join('');
+  const when = b.dateLabel ? [b.dateLabel, b.timeLabel, b.catchUp && J.t('nachgeholt', 'caught up')].filter(Boolean).join(' · ') : b.eyebrow || '';
+  const said = b.assessment;
+  const body = said ? `<p>${esc(said.text)}</p>${said.steps?.length ? `<ol>${said.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>` : ''}` : esc(b.summary || '');
+  return `<div class="tcard brief-card">
+    <div class="tcard-h"><span class="tcard-ic">${ic('sparkles', 16)}</span><div class="meta"><small>${esc(when)}</small><b>${esc(b.title || 'Morning Briefing')}</b></div><button class="ib sm" data-act="brief-dismiss" ${id ? `data-m="${esc(id)}"` : ''} aria-label="${J.t('Schließen', 'Close')}" title="${J.t('Schließen', 'Close')}">${ic('x', 14)}</button></div>
+    <div class="tcard-sum"><div class="box">${body}</div></div>
+    ${cells ? `<div class="tcard-grid">${cells}</div>` : ''}
+    <div class="tcard-act"><button class="btn" data-go="ready">${ic('sparkles', 13)}${J.t('Vorbereitet', 'Prepared')}</button><button class="tcard-cta" data-act="brief-speak" data-lang="${esc(b.lang || 'de')}" data-text="${esc(b.speech || b.summary || '')}">${ic('play', 14)}${J.t('Briefing anhören', 'Listen to the briefing')}</button></div>
+    ${b.source ? `<div class="tcard-foot"><span>${esc(b.source)}</span></div>` : ''}
   </div>`;
 }
 function videoInlineHtml(v) {
@@ -397,6 +401,20 @@ J.act['doc-revise'] = (el) => {
     inp.focus();
   }
 };
+// A briefing being made has its own thinking line, under this key in CHAT_RUN_META: no agent works on it.
+const BRIEFING = '/briefing';
+async function briefingEnded({ status, message } = {}) {
+  if (!CHAT_RUN_META[BRIEFING]) return;
+  clearChatMeta(BRIEFING);
+  if (status === 'failed') J.toast({ kind: 'warn', title: J.t('Das Briefing hat nicht geklappt', 'The briefing did not work'), body: message || J.t('Bitte versuch es noch einmal.', 'Please try again.') });
+  await refresh('message'); if (J.S.page === 'chat') J.renderStage(true);
+}
+on('briefing', briefingEnded);
+on('reconnect', async () => { // the event may have been missed; without a run the brain was restarted and it is lost
+  if (!CHAT_RUN_META[BRIEFING]) return;
+  const run = await request('briefing.get', {}).then((r) => r.run || { status: 'failed' }, () => null); // no answer: the next reconnect asks again
+  if (run && run.status !== 'running') briefingEnded(run);
+});
 function msgHtml(m) {
   if (m.day) return `<div class="daysep">${esc(m.day)}</div>`;
   const a = J.resolveAgent(m.who, m.agent || 'main');
@@ -407,7 +425,7 @@ function msgHtml(m) {
   let card = '';
   if (m.card) {
     if (m.card.kind === 'briefing') {
-      card = briefingCardHtml(m.card);
+      card = briefingCardHtml(m.card, m.id);
     } else if (m.card.kind === 'live_session') {
       card = liveSessionCardHtml(m.card);
     } else if (m.card.kind === 'context_handoff') {
@@ -462,7 +480,7 @@ const SLASH_COMMANDS = [
   { cmd: '/new', desc: 'Verlauf archivieren und neuen Chat mit Kontext starten' },
   { cmd: '/model ', desc: 'Modell dieses Agents wechseln (z.B. /model gpt-6.3-astra)' },
   { cmd: '/skill ', desc: 'Skills anzeigen oder direkt als /<name> starten (z.B. /grill-me)' },
-  { cmd: '/briefing', desc: 'Morning Briefing im Chat anzeigen' },
+  { cmd: '/briefing', desc: 'Morning Briefing neu zusammenstellen' },
   { cmd: '/cleanup', desc: 'E-Mail-Aufräumkarte (Gmail & Outlook) öffnen' },
   { cmd: '/browser ', desc: 'Webseite im integrierten Browser öffnen (z.B. /browser https://…)' },
   { cmd: '/clear', desc: 'Chat-Verlauf dieses Agents leeren' },
@@ -533,35 +551,10 @@ async function runSlashCommand(id, raw) {
   const [cmd, ...rest] = trimmed.split(/\s+/);
   const arg = rest.join(' ').trim();
   if (cmd === '/briefing') {
-    const events = read('event').length;
-    const threads = read('thread').filter((t) => t.unread).length;
-    const cards = read('card').filter((c) => !c.done).length;
-    const autos = read('automation').filter((a) => a.on).length;
-    const now = new Date().toTimeString().slice(0, 5);
-    const summary = `${greetingText()} — ${events} Termine im Kalender, ${threads} ungelesene Nachrichten und ${cards} vorbereitete Karten warten auf dich.`;
-    const tid = THREAD_STATE.active[id];
-    await apply({
-      entity: 'message', op: 'insert',
-      data: {
-        id: 'msg_' + J.uid(), agent: id, who: id, t: now, text: '',
-        ...(tid ? { thread_id: tid } : {}),
-        card: {
-          kind: 'briefing',
-          eyebrow: `Morning Briefing · ${now}`,
-          title: `${events} Termine · ${threads} ungelesen · ${cards} Prepared`,
-          summary,
-          speech: summary,
-          gridTitle: 'Heute im Überblick',
-          cells: [
-            { k: 'Kalender', v: `${events} Termine`, d: 'Synchronisiert aus deinen Konten' },
-            { k: 'Unified Inbox', v: `${threads} Ungelesen`, d: 'Deterministische Triage aktiv' },
-            { k: 'Automations', v: `${autos} Aktiv`, d: 'Inkl. Morning Brief & Dreaming' },
-          ],
-          file: 'Workflows/daily-brief',
-        },
-      },
-    });
-    await refresh('message'); J.renderStage(true);
+    if (id !== 'main') J.go('chat', { agent: 'main' }); // it always lands in Tandem's own chat
+    ensureChatMeta(BRIEFING, J.t('Stellt dein Briefing zusammen', 'Putting your briefing together'));
+    chatStickBottom = true; J.renderStage(true);
+    request('briefing.generate', {}).catch((e) => briefingEnded({ status: 'failed', message: e?.message })); // the end comes as an event
     return true;
   }
   if (cmd === '/cleanup') {
@@ -840,7 +833,8 @@ J.page('chat', {
         <div class="m-text md">${renderMarkdownHtml(stream.text, { streaming: true })}</div>
       </div>
     </div>`).join('');
-    const thinkingHtml = (J.typing === a.id && !liveStreams.length) ? `<div class="msg thinking">
+    const briefing = a.id === 'main' && J.typing !== 'main' && CHAT_RUN_META[BRIEFING];
+    const thinkingHtml = briefing ? `<div class="msg thinking"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>${J.t('arbeitet', 'working')}</span></div>${renderFokuszeileHtml(BRIEFING, briefing)}</div></div>` : (J.typing === a.id && !liveStreams.length) ? `<div class="msg thinking">
       <div class="m-av">${J.avatar(a, 34)}</div>
       <div class="m-body">
         <div class="m-meta"><b>${esc(a.name)}</b><span>${J.t('arbeitet', 'working')}</span></div>
@@ -849,7 +843,7 @@ J.page('chat', {
       </div>
     </div>` : '';
     return `<div class="chat">
-      ${a.archived ? archiveBanner(a) : ''}<div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${liveHtml}${thinkingHtml}${!th.length && J.typing !== a.id && !a.archived ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}
+      ${a.archived ? archiveBanner(a) : ''}<div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${liveHtml}${thinkingHtml}${!th.length && !thinkingHtml && !a.archived ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}
       </div>
       <button type="button" class="btn sm chat-jump" id="chat-jump" data-act="chat-jump-end" hidden>${ic('chevd', 13)}${J.t('Zum Ende', 'Jump to end')}</button></div>`;
   },
@@ -893,10 +887,14 @@ J.act['brief-speak'] = (el) => {
   const txt = el.dataset.text || '';
   if (!txt || !('speechSynthesis' in window)) return;
   window.speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(txt); u.lang = 'de-DE'; u.rate = 1.04;
+  const u = new SpeechSynthesisUtterance(txt); u.lang = el.dataset.lang === 'en' ? 'en-US' : 'de-DE'; u.rate = 1.04;
   window.speechSynthesis.speak(u);
 };
-J.act['brief-dismiss'] = (el) => { el.closest('.tcard')?.remove(); };
+J.act['brief-dismiss'] = async (el) => {
+  const id = el.dataset.m; window.speechSynthesis?.cancel();
+  if (!id) { el.closest('.tcard')?.remove(); return; }
+  await apply({ entity: 'message', op: 'delete', id }); J.renderStage(true);
+};
 function chatHeader() {
   const a = current();
   const create = `<button class="btn sm" data-dlg="agent" ${J.canCreateAgents ? '' : 'disabled'}>${ic('plus', 13)}${J.t('Neuer Agent', 'New agent')}</button>`;

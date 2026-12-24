@@ -1406,6 +1406,7 @@ class MailMonitor:
         self.clock = clock or (lambda: datetime.now().astimezone())
         self.lock = asyncio.Lock()
         self._last: dict[str, datetime] = {}  # in memory: an app start mirrors and fetches at once
+        self._fetch: asyncio.Task[None] | None = None  # the briefing's own fetch, kept so it can finish in the background
 
     def _due(self, key: str, every: timedelta, now: datetime) -> bool:
         return key not in self._last or now - self._last[key] >= every - POLL_SLACK
@@ -1416,26 +1417,49 @@ class MailMonitor:
             if item.get("connectedAccountId") and item.get("on") and not item.get("lost"):
                 yield item["connectedAccountId"], str(item.get("n") or "")
 
-    async def poll(self, _payload=None):
-        if self.lock.locked():
+    def _watched(self) -> list[tuple[str, str, str, str]]:
+        """Every account that is fetched on its own: (settings key, toolkit, account, name)."""
+        settings = self.store.settings_get()
+        mail = [(f"mailWatch.{toolkit}.{account}", toolkit, account, name)
+                for toolkit in ("gmail", "outlook") for account, name in self._accounts(toolkit)]
+        return [item for item in mail if settings.get(item[0]) is True] + [
+            (f"calendarWatch.{toolkit}.{account}", toolkit, account, name)
+            for conn, toolkit in CALENDAR_CONNECTIONS.items() for account, name in self._accounts(conn)]
+
+    async def refresh(self, seconds: float) -> list[dict[str, Any]]:
+        """Brings mail and calendars up to date for the briefing. What takes longer goes on in the background; each
+        source comes back with its last success and whether that is from this fetch."""
+        started = datetime.now().astimezone().replace(microsecond=0)
+        self._fetch = asyncio.create_task(self.poll(everything=True))
+        await asyncio.wait({self._fetch}, timeout=seconds)
+        settings = self.store.settings_get()
+        found: dict[str, dict[str, Any]] = {}
+        for key, toolkit, _account, _name in self._watched():
+            success = (settings.get(key + ".status") or {}).get("success")
+            if not success and toolkit.endswith("calendar"):
+                continue  # never answered: most likely not part of what was granted, the Apps page says so
+            item = {"name": SOURCE_NAMES[toolkit], "success": success, "fresh": bool(success) and datetime.fromisoformat(success) >= started}
+            known = found.get(item["name"])
+            if known is None or known["success"] and (not success or datetime.fromisoformat(success) < datetime.fromisoformat(known["success"])):
+                found[item["name"]] = item  # of several accounts, the one that is furthest behind
+        return list(found.values())
+
+    async def poll(self, _payload=None, *, everything: bool = False):
+        if self.lock.locked() and not everything:
             return
         async with self.lock:
             now = self.clock()
-            for toolkit in ("gmail", "outlook"):
-                for account, name in self._accounts(toolkit):
-                    key = f"mailWatch.{toolkit}.{account}"
-                    if self.store.settings_get().get(key) is not True:
-                        continue
-                    mirror = self._due(key, MIRROR_EVERY, now)
+            for key, toolkit, account, name in self._watched():
+                if (key, toolkit, account, name) not in self._watched():
+                    continue  # switched off while another account was being fetched
+                if toolkit in ("gmail", "outlook"):
+                    mirror = everything or self._due(key, MIRROR_EVERY, now)
                     result = await self._run(key, toolkit, account, name, mirror=mirror)
                     if mirror and result and not (result.get("mirror") or {}).get("error"):
                         self._last[key] = now
-            for conn, toolkit in CALENDAR_CONNECTIONS.items():
-                for account, name in self._accounts(conn):
-                    key = f"calendarWatch.{toolkit}.{account}"
-                    if self._due(key, CALENDAR_EVERY, now):
-                        self._last[key] = now
-                        await self._run(key, toolkit, account, name)
+                elif everything or self._due(key, CALENDAR_EVERY, now):
+                    self._last[key] = now
+                    await self._run(key, toolkit, account, name)
 
     async def _run(self, key: str, toolkit: str, account: str, name: str, *, mirror: bool = False) -> dict[str, Any] | None:
         status = dict(self.store.settings_get().get(key + ".status") or {})

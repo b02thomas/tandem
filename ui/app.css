@@ -171,6 +171,9 @@ html[data-theme="light"] .ask { background:rgba(255,255,255,.90); box-shadow:0 0
 .tcard-cell .k { font-family:var(--mono); font-size:9.5px; color:var(--muted); text-transform:uppercase; }
 .tcard-cell .v { font-size:13px; font-weight:600; color:var(--text); }
 .tcard-cell .d { font-size:11px; color:var(--sub); line-height:1.35; }
+.brief-card .meta small, .brief-card .tcard-cell .k, .brief-card .tcard-foot { color:var(--sub); } .brief-card .box p + ol { margin-top:8px; } .brief-card .box ol { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:3px; color:var(--text); }
+button.tcard-cell { text-align:left; min-width:0; overflow-wrap:anywhere; } button.tcard-cell:hover { background:var(--hover); }
+@media (max-width:560px) { .brief-card .tcard-grid { grid-template-columns:minmax(0,1fr); } .brief-card .tcard-act { flex-wrap:wrap; } .brief-card .tcard-cta { flex:1 1 100%; } }
 .tcard-act { display:flex; align-items:center; gap:8px; }
 .tcard-cta { flex:1; height:38px; border-radius:10px; background:var(--cta-bg); color:var(--cta-fg); font-weight:600; font-size:13px; display:inline-flex; align-items:center; justify-content:center; gap:8px; transition:opacity .15s; }
 .tcard-cta:hover { opacity:.92; }

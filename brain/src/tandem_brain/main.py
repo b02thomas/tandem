@@ -4,6 +4,7 @@ import inspect
 import json
 import logging
 import os
+import re
 import asyncio
 import stat
 import sys
@@ -11,7 +12,7 @@ import threading
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ import uvicorn
 
 from tandem_brain import config as config_mod
 from tandem_brain import harness, logs, wearables
-from tandem_brain.automations import Automations
+from tandem_brain.automations import Automations, next_due, planned_now
 from tandem_brain.fitness import Fitness
 from tandem_brain.updates import ROUTE as UPDATES_ROUTE, TICK as UPDATES_TICK, Updates
 from tandem_brain.calendar_service import WRITE_TOOLS as CALENDAR_WRITE_TOOLS, CalendarService
@@ -77,6 +78,7 @@ class BrainModules:
     updates: Updates
     cli_approvals: CliApprovalHub | None = None
     calendar: CalendarService | None = None
+    briefing: BriefingService | None = None
     card_commands: dict[str, Callable[..., Any]] = field(default_factory=dict)  # commands an approved card may run
 
 
@@ -231,11 +233,11 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     user_tools = user_mcp_tools(senses) if senses else ()
     mail = mail_tools(store, SensesComposioClient(store, senses)) if senses else ()
     newsletter_code = NewsletterService(config.home, store, updates=updates, summarize=_news_summarizer(config))
-    briefing_code = BriefingService(config.home, store)
+    briefing = BriefingService(config.home, store, thread=lambda: chat.ensure_active_thread("main"), publish=hub.publish)
 
-    def _run_morning_brief(row: dict[str, Any]) -> str:
-        brief = briefing_code.run(catch_up=bool(row.get("_catchUp")))
-        return f"Published Morning Briefing ({brief.get('dateLabel', 'today')}) to Chat"
+    async def _run_morning_brief(row: dict[str, Any]) -> str:
+        made = await briefing.run(catch_up=bool(row.get("_catchUp")))
+        return f"Published Morning Briefing ({made['dateLabel']}) to Chat"
 
     async def _run_newsletter_morning(_row: dict[str, Any]) -> str:
         edition = await newsletter_code.run_now({"editionType": "morning", "fetchLive": True})
@@ -457,7 +459,9 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     automations.schedule = lambda due, payload: scheduler.at(due, "automation", payload)
     sync_custom_automations(store, get_config(store))
     automations.arm_all()
-    automations.run_catchup()
+    automations.end_interrupted()
+    # In the running loop, and once Senses is up and the first mail poll has begun.
+    scheduler.at(datetime.now().astimezone() + timedelta(seconds=15), "automation", {"catchUp": True})
     store.subscribe(automations.on_store_change)
     store.subscribe(updates.on_store_change)
     scheduler.every(UPDATES_TICK, UPDATES_ROUTE)  # §22: Sunday review, month summary, renewals (idempotent by id)
@@ -473,7 +477,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         on_owner=lambda: _screen_control("reset"),
         approval_gate=cli_approvals.request,
     )
-    return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat, voice, automations, fitness, updates, cli_approvals, calendar, card_commands)
+    return BrainModules(cards, memory, scheduler, functions, harness_runner, run_tokens, chat, voice, automations, fitness, updates, cli_approvals, calendar, briefing, card_commands)
 
 
 async def _drain_run(run: Any) -> None:
@@ -672,15 +676,26 @@ def _ensure_starter_automations(store: Store) -> None:
     if not rows_by_id:
         for row in _STARTER_AUTOMATIONS:
             store.apply({"entity": "automation", "op": "insert", "data": row}, by="system")
+            planned_now(store, row["id"])
             rows_by_id[row["id"]] = row
-    elif "auto-morning-brief" in rows_by_id and not rows_by_id["auto-morning-brief"].get("model"):
-        store.apply(
-            {"entity": "automation", "op": "update", "id": "auto-morning-brief", "data": {"model": "code"}},
-            by="system",
-        )
+    elif brief := rows_by_id.get("auto-morning-brief"):
+        # Rows from before Phase 3: no model, and the time written into the trigger ("07:30 · Daily"), so never armed.
+        data = {} if brief.get("model") else {"model": "code"}
+        old = re.fullmatch(r"(\d{1,2}:\d{2}) · Daily", str(brief.get("tk") or ""))
+        if old:
+            chosen = str(brief.get("tl") or "")  # a time set through briefing.configure went only here
+            if re.fullmatch(r"\d{1,2}:\d{2}", chosen):
+                chosen = f"every day {chosen}"
+            valid = next_due(chosen, datetime.now().astimezone()) is not None
+            data |= {"tk": "schedule", "tl": chosen if valid else f"every day {old.group(1)}"}
+        if data:
+            store.apply({"entity": "automation", "op": "update", "id": brief["id"], "data": data}, by="system")
+        if old:
+            planned_now(store, brief["id"])
     for row in _NEWSLETTER_AUTOMATIONS:
         if row["id"] not in rows_by_id:
             store.apply({"entity": "automation", "op": "insert", "data": row}, by="system")
+            planned_now(store, row["id"])
 
 
 def _ensure_starter_suggestions(store: Store) -> None:
@@ -739,12 +754,14 @@ def main() -> None:
             log.info("approvals.md: added %s write tools %s", section, ", ".join(added))
             hub.publish("notify", {"kind": "ok", "title": title, "body": "Added to config/approvals.md: " + ", ".join(added)})
     if senses:
+        modules.briefing.assess = lambda system, facts: _ask_model(config, [("system", system), ("human", facts)], ("chat",))
         modules.card_commands.update(connector_commands(store, senses, cards=modules.cards, home=config.home, draft_fn=_mail_drafter(config),
                                                        calendar_locks=modules.calendar.locks))
         commands.update(modules.card_commands)
         from datetime import datetime, timedelta
         from tandem_brain.connectors.composio import MailMonitor
         monitor = MailMonitor(store, commands["connectors.sync"], notify=hub.publish)
+        modules.briefing.refresh = monitor.refresh
         modules.scheduler.routes["connectors.poll_mail"] = monitor.poll
         modules.scheduler.at(datetime.now().astimezone() + timedelta(seconds=10), "connectors.poll_mail")
         modules.scheduler.every(300, "connectors.poll_mail")
@@ -793,9 +810,8 @@ def main() -> None:
     modules.scheduler.every(300, "projects.sync")
     commands.update(modules.fitness.commands())
     commands.update(modules.updates.commands())
-    briefing_svc = BriefingService(config.home, store)
     newsletter_svc = NewsletterService(config.home, store, updates=modules.updates, summarize=_news_summarizer(config))
-    commands.update(briefing_svc.commands())
+    commands.update(modules.briefing.commands())
     commands.update(newsletter_svc.commands())
     try:
         pruned = modules.updates.prune_expired()

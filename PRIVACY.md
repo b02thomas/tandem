@@ -21,6 +21,10 @@ events are cached locally in `~/Tandem/Data/tandem.db`. Every external send, inv
 your explicit click on an Approval-Card and a single-use grant token — nothing is sent automatically. Local Apple
 Calendar and Second Brain file search stay 100% on your Mac (`sources/` is always read-only).
 
+The morning briefing in the style "with assessment" sends your chat model today's events, tasks, open cards, open loops
+and training figures, and the senders and subjects of unread mail. With "facts only" no model takes part in making it. In
+both styles the finished briefing is part of what Tandem's main agent and the voice know on that day.
+
 **The AI provider you sign in to** (Anthropic via Claude Code, OpenAI/ChatGPT, or a provider you add with an API
 key) receives:
 
