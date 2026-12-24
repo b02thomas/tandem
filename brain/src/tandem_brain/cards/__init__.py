@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 import yaml
 
+from tandem_brain.approval import failure_state
 from tandem_brain.errors import CommandError
 from tandem_brain.store import Store
 
@@ -64,6 +65,7 @@ class Cards:
         clock: Any = None,
         reject_run: Callable[[dict[str, Any]], Any] | None = None,
         on_notify: Callable[[str, dict[str, Any]], Any] | None = None,
+        verify: Callable[[dict[str, Any]], Any] | None = None,
     ):
         self.root = Path(root).expanduser().resolve()
         self.folder = self.root / "Prepared"
@@ -71,6 +73,7 @@ class Cards:
         self.resume_run = resume_run
         self.reject_run = reject_run
         self.on_notify = on_notify
+        self.verify = verify  # looks up at the provider what became of a card: "done", "not_done" or None
         self.clock = clock or _RealClock()
         self._lock = threading.RLock()
         self._processing: set[str] = set()
@@ -85,6 +88,8 @@ class Cards:
             raise CommandError("bad_card", "card must be an object")
         data = {key: _plain(value) for key, value in card.items() if key in CARD_FIELDS}
         data.setdefault("id", "c_" + uuid.uuid4().hex[:12])
+        if card.get("acct"):  # the Store's name for it, which the connectors use
+            data.setdefault("account", card["acct"])
         if not isinstance(data["id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", data["id"]):
             raise CommandError("bad_card", "card id must use letters, numbers, underscores or hyphens")
         data.setdefault("kind", "action")
@@ -148,8 +153,15 @@ class Cards:
                 # The parked run learns the answer instead of waiting forever; nothing is sent.
                 self.clock.call_later(0.0, lambda: self.reject_run(dict(card)))
             return card
+        if decision == "done":  # the owner looked it up
+            if _outcome(card).get("state") != "unclear":
+                raise CommandError("bad_state", f"Card {card_id} has no unclear outcome to settle")
+            from tandem_brain.action_journal import ActionJournal
+
+            ActionJournal(self.root).complete(f"card:{card_id}", "Confirmed by the owner")
+            return self._archive(card, path, "done", "Confirmed by the owner.")
         if decision != "send":
-            raise CommandError("bad_decision", "decision must be send or dismiss")
+            raise CommandError("bad_decision", "decision must be send, dismiss or done")
         if self.resume_run is None:
             raise CommandError("not_ready", "No run resumer is configured for this card")
         if edits:
@@ -256,13 +268,20 @@ class Cards:
             self._processing.add(card_id)
         journal = ActionJournal(self.root)
         jkey = f"card:{card_id}"
-        gate = journal.begin(
-            jkey,
-            tool=str(card.get("tool") or card.get("kind") or "card"),
-            target=str(card.get("thread") or card.get("title") or card_id),
-            run_id=str(card.get("run") or ""),
-        )
+        state = reason = code = ""
+        repeatable = True
         try:
+            if _outcome(card).get("state") == "unclear":
+                if await self._look_up(card) == "done":
+                    journal.complete(jkey, "Found at the provider")
+                else:  # the owner was asked and wants it carried out again
+                    journal.fail(jkey, "Outcome unclear; repeated by the owner")
+            gate = journal.begin(
+                jkey,
+                tool=str(card.get("tool") or card.get("kind") or "card"),
+                target=str(card.get("thread") or card.get("title") or card_id),
+                run_id=str(card.get("run") or ""),
+            )
             if gate["decision"] == "skip":
                 outcome = {"status": "already_completed", "prior": gate["entry"].get("result")}
             elif gate["decision"] == "blocked":
@@ -273,45 +292,76 @@ class Cards:
                     outcome = await outcome
                 journal.complete(jkey, _outcome_text(outcome))
         except Exception as error:
-            if gate.get("decision") == "proceed":
-                journal.fail(jkey, str(error))
-            with self._lock:
-                card, path = self._required(card_id)
-                if card.get("status") == "pending" and card.get("pending_token") == pending_token:
-                    card["status"] = "open"
-                    card.pop("pending_token", None)
-                    card.pop("pending_until", None)
-                    body = self._read(path)[1].rstrip() + f"\n\n## Outcome\nSend attempt failed: {error}\n"
-                    self._write(path, card, body)
-                    self._index(path)
-                self._processing.discard(card_id)
-            if self.on_notify is not None:
-                try:
-                    self.on_notify("notify", {
-                        "kind": "warn",
-                        "title": f"Aktion fehlgeschlagen: {card.get('title') or card_id}",
-                        "body": f"{error} — Karte wurde wieder geöffnet.",
-                    })
-                except Exception:
-                    pass
-            return
+            state, reason, repeatable = failure_state(error), str(error), getattr(error, "repeatable", True)
+            code = str(getattr(error, "code", "") or "")
+            if state == "unclear":
+                found = await self._look_up(card)
+                state = {"done": "", "not_done": "failed"}.get(found, state)
+            if state:
+                journal.fail(jkey, reason)
+            else:
+                outcome = "Found at the provider."
+                journal.complete(jkey, outcome)
         with self._lock:
+            self._processing.discard(card_id)
             card, path = self._required(card_id)
             if card.get("status") != "pending" or card.get("pending_token") != pending_token:
-                self._processing.discard(card_id)
                 return
-            card["status"] = "done"
-            card.pop("pending_token", None)
-            card.pop("pending_until", None)
-            card.pop("snooze_until", None)
-            body = self._read(path)[1].rstrip() + "\n\n## Outcome\n" + _outcome_text(outcome) + "\n"
-            archive = self.folder / "done" / str(card.get("created", self._now().isoformat()))[:7] / path.name
-            archive.parent.mkdir(parents=True, exist_ok=True)
-            card["file"] = str(archive.relative_to(self.root))
-            self._write(archive, card, body)
-            path.unlink(missing_ok=True)
-            self._index(archive)
-            self._processing.discard(card_id)
+            if not state:
+                self._archive(card, path, "done", _outcome_text(outcome))
+                self._publish("card", {"id": card_id, "status": "done"})
+                return
+            card["fields"] = {**(card.get("fields") or {}), "outcome": {"state": state, "reason": reason, **({"code": code} if code else {})}}
+            text = f"Send attempt failed: {reason}" if state == "failed" else f"Outcome unclear: {reason}"
+            if repeatable:
+                self._open_again(card, path, text)
+            else:
+                self._archive(card, path, "failed", text)
+        self._publish("card", {"id": card_id, "status": card["status"]})
+        self._tell(card, state, reason, repeatable)
+
+    async def _look_up(self, card: dict[str, Any]) -> str | None:
+        if self.verify is None:
+            return None
+        try:
+            found = self.verify(card)
+            return await found if inspect.isawaitable(found) else found
+        except Exception:
+            return None  # no answer is no proof either way
+
+    def _tell(self, card: dict[str, Any], state: str, reason: str, repeatable: bool) -> None:
+        title = "Ausgang unklar" if state == "unclear" else "Aktion fehlgeschlagen"
+        after = "Bitte beim Anbieter nachsehen, bevor du es wiederholst." if state == "unclear" else "Karte wurde wieder geöffnet." if repeatable else "Der Agent weiß Bescheid."
+        self._publish("notify", {"kind": "warn", "title": f"{title}: {card.get('title') or card['id']}", "body": f"{reason} — {after}"})
+
+    def _publish(self, event: str, payload: dict[str, Any]) -> None:
+        if self.on_notify is None:
+            return
+        try:
+            self.on_notify(event, payload)
+        except Exception:
+            pass  # the card itself is already saved
+
+    def _open_again(self, card: dict[str, Any], path: Path, text: str) -> None:
+        card["status"] = "open"
+        card.pop("pending_token", None)
+        card.pop("pending_until", None)
+        self._write(path, card, self._read(path)[1].rstrip() + f"\n\n## Outcome\n{text}\n")
+        self._index(path)
+
+    def _archive(self, card: dict[str, Any], path: Path, status: str, text: str) -> dict[str, Any]:
+        card["status"] = status
+        for key in ("pending_token", "pending_until", "snooze_until"):
+            card.pop(key, None)
+        if status == "done" and _outcome(card):
+            card["fields"] = {key: value for key, value in card["fields"].items() if key != "outcome"}
+        archive = self.folder / "done" / str(card.get("created", self._now().isoformat()))[:7] / path.name
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        card["file"] = str(archive.relative_to(self.root))
+        self._write(archive, card, self._read(path)[1].rstrip() + f"\n\n## Outcome\n{text}\n")
+        path.unlink(missing_ok=True)
+        self._index(archive)
+        return card
 
     def recover_pending(self) -> list[dict[str, Any]]:
         """Recover cards left in `pending` status after a crash/restart during the 5s undo window (P4.02)."""
@@ -334,21 +384,12 @@ class Cards:
                 card.pop("pending_token", None)
                 card.pop("pending_until", None)
                 if prior and prior.get("status") == "succeeded":
-                    card["status"] = "done"
-                    new_body = body.rstrip() + "\n\n## Outcome\nRecovered after restart: already completed.\n"
-                    archive = self.folder / "done" / str(card.get("created", self._now().isoformat()))[:7] / path.name
-                    archive.parent.mkdir(parents=True, exist_ok=True)
-                    card["file"] = str(archive.relative_to(self.root))
-                    self._write(archive, card, new_body)
-                    path.unlink(missing_ok=True)
-                    self._index(archive)
+                    self._archive(card, path, "done", "Recovered after restart: already completed.")
                     recovered.append({"cardId": card_id, "outcome": "archived_done"})
                 elif prior and prior.get("status") == "started":
-                    card["status"] = "open"
-                    card["blocked_reason"] = "Send was in flight during restart; verify before retrying."
-                    new_body = body.rstrip() + "\n\n## Outcome\nInterrupted by restart while sending; verify external state before retrying.\n"
-                    self._write(path, card, new_body)
-                    self._index(path)
+                    card["fields"] = {**(card.get("fields") or {}), "outcome": {
+                        "state": "unclear", "reason": "Tandem wurde während der Ausführung beendet."}}
+                    self._open_again(card, path, "Interrupted by restart while sending; verify external state before retrying.")
                     recovered.append({"cardId": card_id, "outcome": "blocked_open"})
                 else:
                     card["status"] = "open"
@@ -384,7 +425,10 @@ class Cards:
             data = yaml.safe_load(match.group(1))
             if not isinstance(data, dict):
                 raise ValueError("card frontmatter must be a mapping")
-            return {key: _plain(value) for key, value in data.items()}, match.group(2).lstrip("\n")
+            card = {key: _plain(value) for key, value in data.items()}
+            if card.get("fields") is not None:
+                card["fields"] = _named(card["fields"])
+            return card, match.group(2).lstrip("\n")
         except (OSError, UnicodeError, yaml.YAMLError, ValueError) as error:
             raise CommandError("bad_card_file", f"Cannot read {path.name}: {error}") from None
 
@@ -446,6 +490,23 @@ def create_tool(cards: Cards) -> Callable[..., Any]:
         inspect.Parameter("card", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=dict[str, Any]),
     ], return_annotation=str)
     return prepare
+
+
+def _outcome(card: dict[str, Any]) -> dict[str, Any]:
+    """What the last try left behind: `{state: failed|unclear, reason}`."""
+    fields = card.get("fields")
+    found = fields.get("outcome") if isinstance(fields, dict) else None
+    return found if isinstance(found, dict) else {}
+
+
+def _named(fields: Any) -> dict[str, Any]:
+    """Agents also write fields as `[[name, value], …]`; an outcome needs names to be stored under."""
+    if isinstance(fields, dict):
+        return fields
+    pairs = fields if isinstance(fields, list) else [fields]
+    if all(isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str) for pair in pairs):
+        return dict(pairs)
+    return {str(number): value for number, value in enumerate(pairs, 1)}
 
 
 def _plain(value: Any) -> Any:

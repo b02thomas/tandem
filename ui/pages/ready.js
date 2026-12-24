@@ -75,7 +75,7 @@ function draftBlock(c) {
 }
 const changeBlock = (c) => c.change ? `<div class="ac-blk"><div class="ac-bh">${ic('calendar', 14)}<b>${esc(c.change.what)}</b><span class="sp"></span><span class="ac-tag">Change</span></div>
   <div class="ac-diff"><span class="old">${esc(c.change.from)}</span>${ic('arrow', 14)}<span class="new">${esc(c.change.to)}</span></div><div class="tiny muted">${esc(c.change.note)}</div></div>` : '';
-const _INTERNAL_FIELD_KEYS = new Set(['thread', 'provider_message_id', 'ask_id', 'mcp_approval', 'draft_arg', 'draft_state', 'cites', 'styleNotes']);
+const _INTERNAL_FIELD_KEYS = new Set(['thread', 'provider_message_id', 'ask_id', 'mcp_approval', 'draft_arg', 'draft_state', 'cites', 'styleNotes', 'outcome']);
 const visibleFields = (fields) => (Array.isArray(fields) ? fields : Object.entries(fields || {})).filter(([k, v]) => !_INTERNAL_FIELD_KEYS.has(String(k)) && v !== undefined && v !== null && v !== '');
 // Only show an Invoice/File block for real invoice/file cards — never on plain email reply cards (M28 T28.2).
 const fileBlock = (c) => {
@@ -132,6 +132,28 @@ function calTarget(c) {
   return null;
 }
 
+// The brain's and senses' error codes in plain words; an unknown one shows the text that came with it.
+const REASONS = {
+  outcome_unknown: ['Es kam keine eindeutige Antwort.', 'No clear answer arrived.'],
+  partly_done: ['Ein Teil wurde ausgeführt, der Rest nicht.', 'One part was carried out, the rest was not.'],
+  provider_unreachable: ['Der Anbieter war nicht erreichbar. Es wurde nichts gesendet.', 'The provider could not be reached. Nothing was sent.'],
+  senses_unavailable: ['Tandems Verbindungsdienst hat nicht geantwortet.', 'Tandem’s connection service did not answer.'],
+  rate_limited: ['Der Anbieter bremst gerade. Versuch es gleich noch einmal.', 'The provider is limiting requests. Try again in a moment.'],
+  mail_fetch_failed: ['Der Anbieter hat die Aktion abgelehnt.', 'The provider refused the action.'],
+  event_not_found: ['Diesen Termin gibt es im Kalender nicht mehr.', 'This event is no longer in the calendar.'],
+  missing_key: ['Der Composio-Schlüssel fehlt oder der Schlüsselbund ist gesperrt.', 'The Composio key is missing or the keychain is locked.'],
+};
+// What the last try left behind. "Unclear" must never read like "failed": sending again could do it twice.
+function outcomeBlock(c) {
+  const o = c.fields?.outcome; if (!o?.state) return '';
+  const unclear = o.state === 'unclear', app = c.src && c.src !== 'tandem' ? appName(c.src) : '';
+  return `<div class="ac-blk ac-outcome" role="status"><div class="ac-bh">${ic('bell', 14)}<b>${unclear ? J.t('Ausgang unklar', 'Outcome unclear') : J.t('Nicht ausgeführt', 'Not carried out')}</b></div>
+    <p>${esc(REASONS[o.code] ? J.t(...REASONS[o.code]) : o.reason || '')}</p>
+    <p class="sub">${unclear ? esc(J.t(`Sieh zuerst ${app ? `in ${app} ` : ''}nach, ob es geklappt hat. Tandem wiederholt es nicht von selbst.`, `Check ${app ? `in ${app} ` : ''}first whether it worked. Tandem does not repeat it on its own.`))
+    : J.t('Du kannst es hier noch einmal freigeben.', 'You can approve it here again.')}</p>
+    ${unclear ? `<button class="btn sm" data-act="ac-done" data-c="${esc(c.id)}">${ic('check', 13)}${J.t('Hat geklappt', 'It worked')}</button>` : ''}</div>`;
+}
+
 function cardHtml(c, cls = '') {
   const o = orig(c);
   const ct = calTarget(c);
@@ -142,13 +164,14 @@ function cardHtml(c, cls = '') {
     <header class="ac-h">${leadTile}<div class="sp" style="min-width:0"><div class="ac-goal">${esc(c.goal)}</div><h2>${esc(c.title)}</h2></div>
       ${calBadge}<span class="pill">${kindLbl[c.kind] || 'Action'}</span><button class="ib" data-act="ac-snooze" data-c="${esc(c.id)}" title="Snooze">${ic('clock', 16)}</button></header>
     <div class="ac-why">${J.avatar(J.agents[0], 26)}<p>${esc(c.why)}</p></div>
+    ${outcomeBlock(c)}
     ${o ? `<div class="ac-blk ac-orig ${R.open[c.id] ? 'open' : ''}"><div class="ac-bh"><b>${esc(o.from)}</b><span class="tiny muted">${esc(o.meta)}</span><span class="sp"></span><button class="ac-link" data-act="ac-expand" data-c="${esc(c.id)}">${R.open[c.id] ? 'Collapse' : 'Expand'}</button></div><div class="ac-body">${esc(o.text)}</div></div>` : ''}
     ${changeBlock(c)}${fileBlock(c)}${c.fields && BLOCKS[c.kind] ? BLOCKS[c.kind](c) : ''}${ruleBlock(c)}${migrationBlock(c)}${draftBlock(c)}
     <footer class="ac-f">
       <button class="ac-x" data-act="ac-dismiss" data-c="${esc(c.id)}" title="Dismiss (⌫)">${ic('x', 16)}</button>
       <button class="btn ac-chat" data-act="ac-chat" data-c="${esc(c.id)}" title="Mit Tandem im Chat besprechen">${ic('chat', 14)}Chat</button>
       ${hasText(c) ? `<button class="btn ac-edit ${R.edit === c.id ? 'on' : ''}" data-act="ac-edit" data-c="${esc(c.id)}" title="${J.t('Bearbeiten (E)', 'Edit (E)')}">${ic('pencil', 14)}${R.edit === c.id ? J.t('Fertig', 'Done') : J.t('Bearbeiten', 'Edit')}</button>` : ''}
-      <button class="ac-cta" data-act="ac-send" data-c="${esc(c.id)}">${ctaTile}<span>${esc(c.cta)}</span><span class="kbd">⌘↵</span></button>
+      <button class="ac-cta" data-act="ac-send" data-c="${esc(c.id)}">${ctaTile}<span>${c.fields?.outcome?.state === 'unclear' ? J.t('Wiederholen', 'Repeat') : esc(c.cta)}</span><span class="kbd">⌘↵</span></button>
     </footer>
     <div class="ac-tool">${ic('shield', 11)} Runs <code>${esc(c.tool)}</code> only after you press the button · 5 s to undo<span class="sp"></span><span class="ac-file" title="Each card is a Markdown file in your workspace; the parked run waits in agent-state.db">${ic('doc', 11)}${esc(c.file)}</span></div>
   </article>`;
@@ -170,9 +193,12 @@ J.page('ready', {
     const lowPriCount = J.cards.filter((x) => x.status === 'open' && ['email', 'reply'].includes(x.kind) && (/bulk\/newsletter|\(fyi,|\(noise,/i.test(x.why || '') || /no[-_.]?reply|noreply|notifications@|newsletter/i.test(x.to || ''))).length;
     const mailCardCount = J.cards.filter((x) => x.status === 'open' && (String(x.id || '').startsWith('mail_') || (['email', 'reply'].includes(x.kind) && x.tool === 'mail_reply') || (x.kind === 'file' && x.tool === 'connectors.file_mail'))).length;
     const row = `<div class="bubs">${bubble('all', 'All', J.cards.filter((x) => x.status === 'open').length, ic('sparkles', 18))}${srcs.map((s) => bubble(s, appName(s), J.cards.filter((x) => x.status === 'open' && x.src === s).length, J.tile(s, 26))).join('')}${lowPriCount ? `<button class="btn xs" data-act="ac-clean-low" style="margin-left:auto" title="Dismiss newsletter and low-priority FYI email cards">${ic('x', 11)}Clean ${lowPriCount} newsletters</button>` : ''}${mailCardCount ? `<button class="btn xs ghost danger" data-act="ac-clean-mail" ${lowPriCount ? '' : 'style="margin-left:auto"'} title="Alle offenen automatisch erzeugten E-Mail-Karten verwerfen">${ic('trash', 11)}Auto-Karten aufräumen (${mailCardCount})</button>` : ''}${J.cards.filter((x) => x.status === 'snoozed').map((x) => `<button class="snz-pill" data-act="ac-unsnz" data-c="${esc(x.id)}" title="${esc(x.title)} · click to bring it back now">${ic('clock', 11)}Back ${esc(backLbl(x.snooze_until))}</button>`).join('')}</div>`;
-    if (!c) return `<div class="ready">${row}<div class="ac-empty">${ic('check', 28, 2.2)}<b>All done</b><span class="sub small">Tandem prepares new cards as mail, invoices and changes come in.</span>${J.cards.some((x) => x.status === 'snoozed') ? `<button class="btn sm" data-act="ac-unsnooze">${ic('clock', 13)}Show ${J.cards.filter((x) => x.status === 'snoozed').length} snoozed</button>` : ''}</div></div>`;
+    // Approved and past the undo bar: it stays visible until the action itself has answered.
+    const running = J.cards.filter((x) => x.status === 'pending' && R.bar?.c.id !== x.id)
+      .map((x) => `<div class="ac-running" role="status">${J.tile(x.src, 18)}<b>${esc(x.title)}</b><span class="muted">${J.t('wird ausgeführt …', 'is running …')}</span></div>`).join('');
+    if (!c) return `<div class="ready">${row}${running}<div class="ac-empty">${ic('check', 28, 2.2)}<b>All done</b><span class="sub small">Tandem prepares new cards as mail, invoices and changes come in.</span>${J.cards.some((x) => x.status === 'snoozed') ? `<button class="btn sm" data-act="ac-unsnooze">${ic('clock', 13)}Show ${J.cards.filter((x) => x.status === 'snoozed').length} snoozed</button>` : ''}</div></div>`;
     const behind = l.slice(R.i + 1, R.i + 3);
-    return `<div class="ready">${row}
+    return `<div class="ready">${row}${running}
       <div class="ac-stage">${behind.map((b, k) => `<div class="ac-ghost g${k + 1}"></div>`).reverse().join('')}${cardHtml(c, R.anim || '')}</div>
       <div class="ac-nav"><button class="ib sm" data-act="ac-prev" ${R.i === 0 ? 'disabled' : ''}>${ic('chevl', 14)}</button><span class="tiny muted">${R.i + 1} of ${l.length}</span><button class="ib sm" data-act="ac-next" ${R.i >= l.length - 1 ? 'disabled' : ''}>${ic('chev', 14)}</button><span class="tiny muted" style="margin-left:10px"><span class="kbd">←</span> <span class="kbd">→</span> browse · <span class="kbd">E</span> edit · <span class="kbd">⌫</span> dismiss</span></div></div>`;
   },
@@ -282,7 +308,7 @@ function undoBar(c, label, kind) {
       b.parentElement.textContent = `Noted: “${b.dataset.r}”`;
     } catch (e) { actionError('Could not save this note', e); }
   });
-  p.t = setTimeout(p.close, UNDO_MS);
+  p.t = setTimeout(() => { p.close(); if (kind === 'send' && J.S.page === 'ready') J.refresh(); }, UNDO_MS);
 }
 function leave(c, dir, then) { const el = [...document.querySelectorAll('.acard')].find((item) => item.dataset.card === c.id); const ms = el && J.acLeave ? J.acLeave(el, dir, c) : 0; if (el && !ms) el.classList.add(dir); setTimeout(then, ms || 280); }
 J.inp['ac-plan-day'] = (el) => {
@@ -308,14 +334,18 @@ J.act['ac-send'] = (el) => {
     } catch (e) { await refresh('card').catch(() => {}); J.refresh(); if (e?.code === 'unfinished_reply') needsText(c); else actionError('Send was not started', e); }
   });
 };
-// The brain reports the outcome once the parked run has finished (status done).
+J.act['ac-done'] = async (el) => {
+  try { await decided(request('cards.decide', { id: el.dataset.c, decision: 'done' })); go('in'); }
+  catch (e) { await refresh('card').catch(() => {}); J.refresh(); actionError(J.t('Die Karte wurde nicht geschlossen', 'The card was not closed'), e); }
+};
+// The brain reports the outcome once the approved action itself has finished (status done).
 on('card', async ({ id, status }) => {
   if (status !== 'done') return;
   await refresh('card', 'thread');
   delete edits[id];
   const c = card(id); if (!c) return;
   if (J.S.page === 'ready') J.refresh(); else J.render();
-  J.toast({ kind: 'ok', title: c.kind === 'folder_migration' ? 'Renaming folders' : c.kind === 'file' ? 'Filed' : c.kind === 'automation' ? 'Automation on' : c.kind === 'shift' ? 'Calendar updated' : 'Sent', body: c.title });
+  J.toast({ kind: 'ok', title: c.kind === 'folder_migration' ? 'Renaming folders' : c.kind === 'file' ? 'Filed' : c.kind === 'automation' ? 'Automation on' : c.kind === 'shift' ? 'Calendar updated' : ['email', 'reply', 'post'].includes(c.kind) ? 'Sent' : J.t('Erledigt', 'Done'), body: c.title });
   if (c.styleNote) setTimeout(() => J.toast({ kind: 'suggestion', title: 'Style note saved', body: c.styleNote + '. Used in the next draft.' }), 600);
 });
 J.act['ac-dismiss'] = (el) => {

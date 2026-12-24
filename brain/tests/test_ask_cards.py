@@ -66,7 +66,7 @@ async def start(root, store, senses):
     holder = {}
     cards = Cards(root, store, resume_run=lambda card: resume_from_card(holder["h"], card),
                   reject_run=lambda card: reject_from_card(holder["h"], card), clock=clock)
-    mail = create_tools(store, Client(senses), cards=cards)
+    mail = create_tools(store, Client(senses))
     harness = Harness(root, models=scripted_models(), tools=mail,
                       on_event=ask_to_card(cards, lambda tool, args: describe_ask(store, tool, args)))
     holder["h"] = harness

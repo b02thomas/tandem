@@ -12,7 +12,9 @@ import re
 from typing import Any
 import uuid
 
+from tandem_brain.approval import running
 from tandem_brain.cards import TOOL_SCHEMA as CARDS_TOOL_SCHEMA
+from tandem_brain.cards.ask_bridge import approved_args
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import config_file
 from tandem_brain.harness.runner import approval_tools
@@ -80,7 +82,7 @@ class VoiceBridge:
         approval_gate: Callable[[str, str, str, dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
     ):
         self.approval_gate = approval_gate
-        self._asked: set[asyncio.Task[None]] = set()  # calls waiting for the owner's yes
+        self._asked: set[asyncio.Task[str]] = set()  # calls waiting for the owner's yes
         self.on_owner = on_owner  # the owner said something (not a tool, not a schedule)
         self.home = Path(home).expanduser().resolve()
         self.store = store
@@ -220,26 +222,37 @@ class VoiceBridge:
         except TypeError as error:  # the owner is never asked about a call that cannot run
             raise CommandError("bad_args", f"{name}: {error}") from None
 
-        async def wait() -> None:
+        async def wait() -> str:
+            """Returns why the owner was not asked, or did not decide in time."""
             # Named: Cards only reports a dismissal for a card that belongs to a run.
             verdict = await gate("voice", "main", name, args)
             if not verdict.get("approved"):
-                return
+                return str(verdict.get("reason") or "")
+            approval = verdict.get("call")
+            given = args
+            if approval is not None:
+                approval.take(name)
+                given = approved_args(approval.card) or args  # the owner may have changed them on the card
             try:
-                failed = _failure(await self._call(name, fn, args))
+                with running(approval):
+                    result = await self._call(name, fn, given)
+                failed = _failure(result)
+                if approval is not None:
+                    approval.settle(failed or str(result), failed=bool(failed))
             except Exception as error:
                 failed = str(error) or type(error).__name__
             if failed:
                 self.publish_event("notify", {"kind": "warn", "title": f"{name} failed", "body": failed[:200]})
             else:
                 self.publish_event("notify", {"kind": "ok", "title": "Done after your approval", "body": name})
+            return ""
 
         task = asyncio.create_task(wait())
         self._asked.add(task)
         task.add_done_callback(self._asked.discard)
         await asyncio.sleep(0)  # the card is made before anyone is told about it
-        if task.done():
-            task.result()
+        if task.done() and (refused := task.result()):
+            raise CommandError("bad_args", f"{name}: {refused}")
         return {
             "ok": True, "tool": name, "waitingApproval": True,
             "output": f"Not done yet: {name} is on an Approval-Card in Tandem and runs once the owner approves it there. Tell them so.",

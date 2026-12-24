@@ -59,7 +59,9 @@ class Senses:
             async with httpx.AsyncClient(base_url=self.config.senses_url, headers=self.headers, timeout=60) as client:
                 r = await client.request(method, path, json=body if method != "GET" else None)
         except httpx.HTTPError as e:
-            raise CommandError("senses_unavailable", f"Senses did not answer ({type(e).__name__})") from None
+            # An approved write that reached senses may have been carried out, even if its answer never came back.
+            lost = isinstance(body, dict) and body.get("grant") and not isinstance(e, httpx.ConnectError)
+            raise CommandError("outcome_unknown" if lost else "senses_unavailable", f"Senses did not answer ({type(e).__name__})") from None
         try:
             data = r.json()
         except ValueError:
