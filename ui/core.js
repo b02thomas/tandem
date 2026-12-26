@@ -2,6 +2,7 @@
    Data comes only from ui/brain.js: J.agents, J.lanes and J.notifs read its cache, writes go through commands. */
 import './sphere.js';
 import { apply, getProfile, on, read, refresh, request, setSettings, setting, watch } from './brain.js';
+import { logoImage } from './brand.js';
 
 export const J = {};
 const $ = J.$ = (s, r = document) => r.querySelector(s);
@@ -329,11 +330,11 @@ function renderTop() {
   const rightLabel = J.t('Seitenleiste mit Kontext', 'Context panel');
   top.innerHTML = `
     <div class="lights"><button class="r" data-act="close-win" data-g="×" title="${J.t('Fenster schließen (Orb bleibt aktiv)', 'Close window (orb stays on your desktop)')}"></button><button class="y" data-act="close-win" data-g="–" title="${J.t('Minimieren', 'Minimize')}"></button><button class="g" data-act="toggle-full" data-g="+" title="Zoom"></button></div>
-    <div class="top-title" data-tauri-drag-region><b>Tandem</b></div>
-    <button class="ib ${J.S.sideOff ? '' : 'on'}" data-act="toggle-side" aria-pressed="${!J.S.sideOff}" aria-label="${sideLabel}" title="${sideLabel}">${J.ic('pleft', 16)}</button>
+    <div class="top-title" data-tauri-drag-region>${logoImage(22)}<b>Tandem</b></div>
+    <button class="ib ${J.S.sideOff ? '' : 'on'}" data-act="toggle-side" aria-pressed="${!J.S.sideOff}" aria-label="${sideLabel}" title="${sideLabel}">${J.ic('pleft', 17)}</button>
     <button class="search" data-act="palette">${J.ic('search', 14)}<span class="sp">${J.t('Suchen, springen oder Befehl ausführen', 'Search, jump or run a command…')}</span><span class="kbd">⌘K</span></button>
     <button class="ib" data-act="notif" title="${J.t('Benachrichtigungen', 'Notifications')}" aria-label="${J.t('Benachrichtigungen', 'Notifications')}">${J.ic('bell', 16)}${unread ? `<span class="pip">${unread}</span>` : ''}</button>
-    <button class="ib ${rightOn ? 'on' : ''}" data-act="toggle-right" aria-pressed="${rightOn}" aria-label="${rightLabel}" title="${rightLabel}">${J.ic('pright', 16)}</button>`;
+    <button class="ib ${rightOn ? 'on' : ''}" data-act="toggle-right" aria-pressed="${rightOn}" aria-label="${rightLabel}" title="${rightLabel}">${J.ic('pright', 17)}</button>`;
 }
 function renderRail() {
   const q = [
