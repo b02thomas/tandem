@@ -368,19 +368,26 @@ function renderSide() {
   const ib = J.inbox ? J.inbox.threads.filter((t) => t.unread && S.sources.includes(t.src)) : [];
   h += `<div class="sec"><span class="lbl">${J.t('Bereiche', 'Areas')}</span><button class="ib sm" data-dlg="compose" title="${J.t('Nachricht schreiben', 'Compose')}">${J.ic('pencil', 13)}</button></div>`;
   const ibOpen = pg === 'inbox' && S.inboxTree !== false;
-  h += `<button class="si ${pg === 'inbox' ? 'on' : ''}" data-act="inbox-nav" data-nav="inbox" title="${pg === 'inbox' ? (ibOpen ? J.t('Quellen einklappen', 'Collapse sources') : J.t('Quellen anzeigen', 'Show sources')) : J.t('Posteingang öffnen', 'Open Inbox')}">${J.ic('inbox', 16)}<span class="nm">${J.t('Posteingang', 'Inbox')}</span>${ib.length ? `<span class="cnt hot">${ib.length}</span>` : ''}<span class="chv ${ibOpen ? 'open' : ''}" style="display:inline-flex">${J.ic('chev', 12, 2)}</span></button>`;
+  const ibChildOn = !!(ibOpen && S.sources.includes(J.inboxSrc));
+  const ibParentCls = pg === 'inbox' ? (ibChildOn ? 'is-parent' : 'on') : '';
+  h += `<button class="si ${ibParentCls}" data-act="inbox-nav" data-nav="inbox" title="${pg === 'inbox' ? (ibOpen ? J.t('Quellen einklappen', 'Collapse sources') : J.t('Quellen anzeigen', 'Show sources')) : J.t('Posteingang öffnen', 'Open Inbox')}">${J.ic('inbox', 16)}<span class="nm">${J.t('Posteingang', 'Inbox')}</span>${ib.length ? `<span class="cnt hot">${ib.length}</span>` : ''}<span class="chv ${ibOpen ? 'open' : ''}" style="display:inline-flex">${J.ic('chev', 12, 2)}</span></button>`;
   if (ibOpen && S.sources.length) {
-    h += S.sources.map((s) => {
+    h += `<div class="si-tree">` + S.sources.map((s) => {
       const cnt = ib.filter((t) => t.src === s).length;
       const on = pg === 'inbox' && J.inboxSrc === s;
       const name = J.APPS[s]?.name || s;
       return `<button class="si sub ${on ? 'on' : ''}" data-go="inbox" data-src="${esc(s)}">${J.tile(s, 16)}<span class="nm">${esc(name)}</span>${cnt ? `<span class="cnt">${cnt}</span>` : ''}</button>`;
-    }).join('') + `<button class="si sub addl" data-go="apps">${J.ic('plus', 13)}<span class="nm">${J.t('Quelle verbinden', 'Connect source')}</span></button>`;
+    }).join('') + `<button class="si sub addl" data-go="apps">${J.ic('plus', 13)}<span class="nm">${J.t('Quelle verbinden', 'Connect source')}</span></button></div>`;
   }
   h += NAV_CATS().map(([id, l, i]) => {
-    if (id === 'projects') { const open = pg === 'projects' && S.projTree !== false; let x = `<button class="si ${pg === 'projects' ? 'on' : ''}" data-act="proj-nav" data-nav="projects" title="${pg === 'projects' ? (open ? J.t('Ordner einklappen', 'Collapse folders') : J.t('Ordner anzeigen', 'Show folders')) : J.t('Projekte öffnen', 'Open Projects')}">${J.ic('folder', 16)}<span class="nm">${l}</span>${badge(id)}<span class="chv ${open ? 'open' : ''}" style="display:inline-flex">${J.ic('chev', 12, 2)}</span></button>`;
-      if (open && J.projects) x += J.projects.list.map((p, k) => `<button class="si sub ${J.projects.S.proj === p.id ? 'on' : ''}${p.missing ? ' is-missing' : ''}" data-act="proj" data-p="${p.id}"${p.missing ? ` title="${J.t('Ordner fehlt auf der Festplatte', 'Folder missing on disk')}"` : ''}>${J.projects.mono(p, k, 16)}<span class="nm">${esc(p.name)}</span>${p.missing ? `<span class="miss-tag">${J.t('Ordner fehlt', 'Missing')}</span>` : ''}</button>`).join('') + `<button class="si sub addl" data-dlg="project">${J.ic('plus', 13)}<span class="nm">${J.t('Neues Projekt', 'New project')}</span></button>`;
-      return x; }
+    if (id === 'projects') {
+      const open = pg === 'projects' && S.projTree !== false;
+      const hasActiveProj = !!(open && J.projects && J.projects.list.some((p) => J.projects.S.proj === p.id));
+      const projParentCls = pg === 'projects' ? (hasActiveProj ? 'is-parent' : 'on') : '';
+      let x = `<button class="si ${projParentCls}" data-act="proj-nav" data-nav="projects" title="${pg === 'projects' ? (open ? J.t('Ordner einklappen', 'Collapse folders') : J.t('Ordner anzeigen', 'Show folders')) : J.t('Projekte öffnen', 'Open Projects')}">${J.ic('folder', 16)}<span class="nm">${l}</span>${badge(id)}<span class="chv ${open ? 'open' : ''}" style="display:inline-flex">${J.ic('chev', 12, 2)}</span></button>`;
+      if (open && J.projects) x += `<div class="si-tree">` + J.projects.list.map((p, k) => `<button class="si sub ${J.projects.S.proj === p.id ? 'on' : ''}${p.missing ? ' is-missing' : ''}" data-act="proj" data-p="${p.id}"${p.missing ? ` title="${J.t('Ordner fehlt auf der Festplatte', 'Folder missing on disk')}"` : ''}>${J.projects.mono(p, k, 16)}<span class="nm">${esc(p.name)}</span>${p.missing ? `<span class="miss-tag">${J.t('Ordner fehlt', 'Missing')}</span>` : ''}</button>`).join('') + `<button class="si sub addl" data-dlg="project">${J.ic('plus', 13)}<span class="nm">${J.t('Neues Projekt', 'New project')}</span></button></div>`;
+      return x;
+    }
     return it(id, l, i, badge(id));
   }).join('');
   h += `<div class="sec"><span class="lbl">${J.t('Verwaltung', 'Workspace')}</span></div>`;

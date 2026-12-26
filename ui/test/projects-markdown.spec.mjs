@@ -54,3 +54,93 @@ test('projects render rich markdown, embedded images, interactive checklists, sp
 
   expect(errors).toEqual([]);
 });
+
+test('sidebar highlights only the active project (single-active selection) and hands off when collapsed', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?page=projects');
+
+  const projParent = page.locator('#side [data-act="proj-nav"]');
+  const activeSidebarItems = page.locator('#side .si.on');
+
+  // Expanded Projekte -> parent is neutral (.is-parent), ONLY the active child project has .on
+  await expect(projParent).not.toHaveClass(/\bon\b/);
+  await expect(projParent).toHaveClass(/\bis-parent\b/);
+  await expect(activeSidebarItems).toHaveCount(1);
+  await expect(activeSidebarItems.first()).toHaveAttribute('data-act', 'proj');
+
+  // Switch to another project -> still strictly 1 active item
+  await page.locator('#side .si[data-act="proj"][data-p="fin"]').click();
+  await expect(activeSidebarItems).toHaveCount(1);
+  await expect(activeSidebarItems.first()).toHaveAttribute('data-p', 'fin');
+  await expect(projParent).not.toHaveClass(/\bon\b/);
+
+  // Collapse Projekte -> active highlight hands off to Projekte itself, still strictly 1 item
+  await projParent.click();
+  await expect(activeSidebarItems).toHaveCount(1);
+  await expect(projParent).toHaveClass(/\bon\b/);
+
+  // Re-expand Projekte -> highlight returns exclusively to the active child project
+  await projParent.click();
+  await expect(activeSidebarItems).toHaveCount(1);
+  await expect(projParent).not.toHaveClass(/\bon\b/);
+  await expect(activeSidebarItems.first()).toHaveAttribute('data-p', 'fin');
+
+  expect(errors).toEqual([]);
+});
+
+test('fluid live-preview editor supports cross-block keyboard navigation, Enter split, Backspace merge, and slash menu', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?page=projects');
+
+  const doc = page.locator('.doc.doc-md');
+
+  // Click heading block -> typography matches heading (25px), no harsh monospace switch
+  await doc.locator('.blk[data-act="p-edit"]').first().click();
+  const h1Edit = doc.locator('textarea.bed[data-i="0"]');
+  await expect(h1Edit).toBeVisible();
+  const h1FontSize = await h1Edit.evaluate((el) => getComputedStyle(el).fontSize);
+  expect(parseFloat(h1FontSize)).toBeGreaterThanOrEqual(24);
+
+  // ArrowDown seamlessly navigates into next block, ArrowUp returns
+  await h1Edit.press('ArrowDown');
+  const blk1 = doc.locator('textarea.bed[data-i="1"]');
+  await expect(blk1).toBeVisible();
+  await blk1.press('Home');
+  await blk1.press('ArrowUp');
+  await expect(doc.locator('textarea.bed[data-i="0"]')).toBeVisible();
+
+  // Click below document to append a new block, type, split with Enter, merge with Backspace
+  await doc.locator('.doc-tail').click();
+  const tailEd = doc.locator('textarea.bed');
+  await expect(tailEd).toBeVisible();
+  const startIdx = Number(await tailEd.getAttribute('data-i'));
+  await tailEd.type('Alpha Beta');
+  await tailEd.evaluate((el) => el.setSelectionRange(5, 5));
+  await tailEd.press('Enter');
+
+  // Now focused on split second block containing " Beta"
+  const splitEd = doc.locator(`textarea.bed[data-i="${startIdx + 1}"]`);
+  await expect(splitEd).toBeVisible();
+  await expect(splitEd).toHaveValue(' Beta');
+
+  // Backspace at offset 0 merges cleanly back into startIdx
+  await splitEd.press('Backspace');
+  const mergedEd = doc.locator(`textarea.bed[data-i="${startIdx}"]`);
+  await expect(mergedEd).toBeVisible();
+  await expect(mergedEd).toHaveValue('Alpha Beta');
+
+  // Slash command menu opens on '/' and converts block to Heading 1 with muted '#' prefix
+  await mergedEd.fill('/');
+  const slashPop = page.locator('#p-slash-pop.open');
+  await expect(slashPop).toBeVisible();
+  await mergedEd.press('Enter');
+  await expect(slashPop).toBeHidden();
+  await expect(doc.locator(`.blk.editing[data-i="${startIdx}"]`)).toHaveAttribute('data-bkind', 'h1');
+  await expect(doc.locator(`.blk.editing[data-i="${startIdx}"] .bed-prefix`)).toHaveText('#');
+
+  // Escape exits editing cleanly
+  await doc.locator(`textarea.bed[data-i="${startIdx}"]`).press('Escape');
+  await expect(doc.locator('textarea.bed')).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});
