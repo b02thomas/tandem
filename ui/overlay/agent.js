@@ -383,7 +383,7 @@
       const [x, y] = spot();
       k.appear(null, x, y);
     };
-    const MAX_COLS = 38, MAX_LINES = 7, THINK_COLS = 28, THINK_LINES = 1, METER = 7;
+    const MAX_COLS = 38, MAX_LINES = 7, THINK_COLS = 28, THINK_LINES = 1;
     // Bubble text: Martian Mono (0.7 em per letter), sized to the bubble's line grid.
     const fontPx = (t) => Math.round(CH * t * 0.64 * 2) / 2;
     const colW = (t) => fontPx(t) * 0.7 + 0.35;
@@ -471,9 +471,8 @@
         let cols = bb.input.listen ? MAX_COLS : 18;
         for (const l of src) cols = Math.max(cols, Math.min(l.s.length + 1, MAX_COLS));
         const rows = clamp(src.length, 1, MAX_LINES);
-        const meter = bb.input.listen ? (METER + 1) * k.P : 0;
         const footW = bb.input.choices ? choicesW(bb) : hintH(bb) ? G.textW(HINT, HINT_F) : 0;
-        return { cols, rows, maxRows: MAX_LINES, w: Math.max(cols * colW(t), footW), h: rows * CH * t + meter + footH(bb) };
+        return { cols, rows, maxRows: MAX_LINES, w: Math.max(cols * colW(t), footW), h: rows * CH * t + footH(bb) };
       }
       const shownLines = bb.lines.filter((l) => l.start < Math.max(1, bb.shown) || l === bb.lines[0]);
       let cols = 4;
@@ -635,21 +634,6 @@
           ctx.restore();
         }
       }
-      // Listening: the voice level as thin glowing bars under the transcript, a sweep while it's finished off.
-      if (bb.input?.listen) {
-        const inp = bb.input, mh = METER * P, x0 = f.x + padX(bb), x1 = f.x + f.w - padX(bb), bot = f.y + f.h - padY(bb);
-        const n = Math.max(1, Math.floor((x1 - x0) / 5));
-        while (inp.levels.length < n) inp.levels.unshift(0);
-        if (inp.levels.length > n) inp.levels.splice(0, inp.levels.length - n);
-        ctx.save(); ctx.shadowColor = G.rgba(G.ACC, 0.6); ctx.shadowBlur = 4; ctx.fillStyle = G.ACC;
-        for (let i = 0; i < n; i++) {
-          let v = inp.levels[i];
-          if (inp.processing) v = 0.15 + 0.7 * Math.max(0, Math.sin(now * 9 - i * 0.55)) ** 3;
-          const bh = Math.max(2, v * mh);
-          ctx.fillRect(x0 + i * 5, bot - bh, 2, bh);
-        }
-        ctx.restore();
-      }
       if (hintH(bb) && bb.pop.x > 0.6) G.typed(ctx, HINT, f.x + padX(bb), f.y + f.h - padY(bb) - HINT_H / 2 + 2, HINT_F, G.DIM);
       const ch = bb.input?.choices;
       if (ch) {
@@ -766,7 +750,7 @@
         if (cy > -1 && cy < ih) { tctx.fillStyle = getTextInk(); tctx.fillRect(col * cw + 0.5, cy + lh * 0.15, Math.max(1.5, t * 0.8), lh * 0.7); }
       }
       // Clip to the frame as it is this instant: it may still be growing, or shrinking away on close.
-      const cx1 = fr.x + fr.w - padX(bb) + 2, cy1 = fr.y + fr.h - padY(bb) - (bb.input?.listen ? (METER + 1) * P : 0) - footH(bb) + 2;
+      const cx1 = fr.x + fr.w - padX(bb) + 2, cy1 = fr.y + fr.h - padY(bb) - footH(bb) + 2;
       const cwid = Math.min(iw + t, cx1 - ix), chgt = Math.min(ih + t, cy1 - iy);
       if (cwid <= t || chgt <= t) return;
       ctx.save();
@@ -985,13 +969,13 @@
       // Where it is, or where it's arriving (an entrance can start off to the side).
       get pos() { return k.presence === 'in' && station.x != null ? { x: station.x, y: station.y, r: m.radius } : { x: m.x, y: m.y, r: m.radius }; },
       get presence() { return k.presence; },
-      // A listening bubble: live transcript plus a voice meter. set() takes the latest transcript.
+      // A listening bubble: the live transcript. set() takes the latest transcript.
       listen: (opts = {}) => {
         comeToCursor();
         ensureShown();
         const h = open('speech', '', { stream: true });
         const bb = b;
-        bb.input = { placeholder: opts.placeholder ?? 'Listening…', focused: true, caretAt: now, listen: true, level: 0, target: 0, levels: [], processing: false };
+        bb.input = { placeholder: opts.placeholder ?? R.t('Hört zu…', 'Listening…'), focused: true, caretAt: now, listen: true, level: 0, target: 0, processing: false };
         bb.wait = 0;
         k.S('listen');
         return {
@@ -1003,7 +987,7 @@
             return this;
           },
           level(v) { bb.input.target = clamp(v, 0, 1); return this; },
-          processing() { bb.input.processing = true; return this; },
+          processing() { bb.input.processing = true; bb.input.placeholder = R.t('Denkt nach…', 'Thinking…'); return this; },
           close() { if (b === bb) close(bb); },
           get open() { return b === bb && !bb.closing; },
           get closed() { return h.closed; },
@@ -1207,8 +1191,6 @@
           const inp = b.input;
           inp.level = R.damp(inp.level, inp.target, inp.target > inp.level ? 30 : 8, dt);
           inp.target *= Math.exp(-dt * 3);
-          inp.acc = (inp.acc ?? 0) + dt;
-          if (inp.acc > 0.045) { inp.acc = 0; inp.levels.push(inp.level); }
         }
         // The research card is filling up: glance over at it now and then while following the cursor.
         const card = !b && !tool ? R.panel?.center : null;

@@ -28,7 +28,8 @@ document.head.append(favicon);
 
 /* ---------- Tandem sphere: the shared renderer (sphere.js), as in the desktop overlay ---------- */
 // getMode: the state to show. Resting it runs at 30 fps; with reduced motion it is only drawn when something changed.
-J.globe = (cv, getMode, over) => {
+// getLevel(state): how loud the voice really is right now, or null.
+J.globe = (cv, getMode, over, getLevel) => {
   const sphere = new TandemSphere.Sphere(cv); let last = performance.now(), shown = '';
   return function frame(now) {
     if (!cv.isConnected) return;
@@ -37,17 +38,17 @@ J.globe = (cv, getMode, over) => {
     if (!size || (state === 'idle' && !opts.reduced && now - last < 30)) return;
     const dt = Math.min(.05, (now - last) / 1000); last = now;
     if (opts.reduced) { const key = [state, size, theme, JSON.stringify(opts)].join(); if (key === shown) return; shown = key; } else shown = '';
-    sphere.draw(dt, { size, state, theme, opts });
+    sphere.draw(dt, { size, state, theme, opts, level: getLevel?.(state) ?? null });
   };
 };
 J.orbMode = () => {
   if (J._orbState && J._orbState !== 'idle') return J._orbState;
-  return J.orb.listening ? 'listen' : J.typing ? 'think' : performance.now() < (J._speakUntil || 0) ? 'talk' : 'idle';
+  return J.orb.listening ? 'listen' : J.typing ? 'think' : performance.now() < (J._speakUntil || 0) ? 'talk' : performance.now() < (J._pulseUntil || 0) ? 'done' : 'idle';
 };
 J.drawOrb = () => {
   const o = $('#orb'); o.classList.toggle('hidden', !J.S.orbShow && J.orb.mode === 'docked');
   if (o.querySelector('canvas.globe')) return;
-  o.innerHTML = '<canvas class="globe" aria-hidden="true"></canvas>'; requestAnimationFrame(J.globe(o.firstChild, J.orbMode));
+  o.innerHTML = '<canvas class="globe" aria-hidden="true"></canvas>'; requestAnimationFrame(J.globe(o.firstChild, J.orbMode, null, J.voiceLevel));
 };
 J.drawOrb();
 
@@ -382,49 +383,15 @@ J.fly = (fromEl, toSel, label) => {
   setTimeout(() => { g.remove(); const ic2 = to.querySelector('svg') || to; ic2.animate([{ transform: 'rotate(0)' }, { transform: 'rotate(-12deg) scale(1.15)' }, { transform: 'rotate(6deg)' }, { transform: 'none' }], { duration: 360, easing: 'ease-out' }); to.classList.add('ping'); setTimeout(() => to.classList.remove('ping'), 700); }, 800);
 };
 
-/* ---------- 28 · Voice: real oscilloscope wave synced to live voice state (no fake demo text) ---------- */
 J.orbSpring = true;
 const O = J.orb;
-const wave = $('#ask .wave');
-if (wave) wave.innerHTML = '<svg width="110" height="26" viewBox="0 0 110 26" aria-hidden="true"><path class="w1"/><path class="w2"/><path class="w3"/></svg>';
-let vTok = 0;
-function runWaveLoop() {
-  const tok = ++vTok;
-  const ps = wave ? [...wave.querySelectorAll('path')] : [];
-  if (!ps.length) return;
-  const t0 = performance.now();
-  let lv = 0;
-  const frame = (t) => {
-    if (tok !== vTok || !O.listening) { $('#ask').style.boxShadow = ''; return; }
-    const s = (t - t0) / 1000;
-    const target = 0.35 + 0.3 * Math.abs(Math.sin(s * 5.3)) + 0.2 * Math.abs(Math.sin(s * 11.1 + 1));
-    lv += (target - lv) * 0.2;
-    ps.forEach((p, k) => {
-      let d = '';
-      for (let i = 0; i <= 55; i++) {
-        const env = Math.sin(Math.PI * i / 55);
-        const Y = 13 + Math.sin(i * (0.35 + k * 0.12) + t / (160 - k * 30)) * env * lv * (10 - k * 2.5);
-        d += (i ? 'L' : 'M') + i * 2 + ' ' + (RM() ? 13 : Y).toFixed(1);
-      }
-      p.setAttribute('d', d);
-    });
-    $('#ask').style.boxShadow = `0 0 0 1.5px var(--accent), 0 0 ${(14 + lv * 26).toFixed(0)}px rgba(0,112,243,${(0.15 + lv * 0.22).toFixed(2)})`;
-    requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
-}
 
-/* ---------- 38–41 · Orb: spring follow + trail, window grows from the orb, double ripple, HUD unrolls ---------- */
+/* ---------- 38–41 · Orb: spring follow + trail, window grows from the orb, HUD unrolls ---------- */
 const _orb = J.act['orb'];
 J.act['orb'] = (el) => {
   _orb(el);
-  if (O.mode === 'docked') { if (O.listening) runWaveLoop(); else { vTok++; $('#ask').style.boxShadow = ''; } return; }
+  if (O.mode === 'docked') return;
   const h = $('#hud'); if (O.hud && !RM()) { h.animate([{ clipPath: 'inset(0 100% 0 0 round 14px)', opacity: .6 }, { clipPath: 'inset(0 0% 0 0 round 14px)', opacity: 1 }], { duration: 240, easing: OUT }); [...h.children].forEach((b, i) => b.animate([{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 200, delay: 60 + i * 30, easing: OUT, fill: 'backwards' })); }
-};
-J.orbPulse = () => {
-  const o = $('#orb'); if (!o || RM()) return;
-  [0, 180].forEach((d) => { const r = document.createElement('i'); r.className = 'm-ring'; o.append(r); r.animate([{ transform: 'scale(1)', opacity: .8 }, { transform: 'scale(1.9)', opacity: 0 }], { duration: 900, delay: d, easing: OUT, fill: 'both' }).onfinish = () => r.remove(); });
-  o.querySelector('svg')?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.06)' }, { transform: 'scale(1)' }], { duration: 300, easing: 'ease-out' });
 };
 const _open = J.act['open-win'];
 J.act['open-win'] = (el) => {

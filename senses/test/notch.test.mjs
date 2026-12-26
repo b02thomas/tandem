@@ -43,7 +43,7 @@ const ctx = {
   getComputedStyle: () => ({}),
 };
 ctx.window.TandemSphere = { Sphere: class { draw() {} }, options: () => ({}) };
-ctx.window.Jarvis = { safe: { top: 38, notch: { x: 666, w: 180, h: 38 } }, wake: noop };
+ctx.window.Jarvis = { t: (de, en) => en, safe: { top: 38, notch: { x: 666, w: 180, h: 38 } }, wake: noop };
 vm.runInNewContext(fs.readFileSync(new URL('../../ui/overlay/notch.js', import.meta.url), 'utf8'), ctx);
 const R = ctx.window.Jarvis;
 const sr = els.find((e) => e.className === 'nc-sr');

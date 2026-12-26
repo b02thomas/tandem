@@ -54,6 +54,13 @@ final class LivePCM {
     }
 
     static func message(_ pcm: Data) -> [String: Any] { ["type": "pcm", "data": pcm.base64EncodedString()] }
+
+    /// How loud these bytes are, 0 (quiet) to 1, on the same scale as a take's level (main.swift): for the sphere.
+    static func level(_ pcm: Data) -> Double {
+        let sum = pcm.withUnsafeBytes { $0.bindMemory(to: Int16.self).reduce(0.0) { $0 + pow(Double($1) / 32768, 2) } }
+        let rms = sqrt(sum / Double(max(1, pcm.count / 2)))
+        return min(1, max(0, (20 * log10(max(rms, 1e-7)) + 55) / 40))
+    }
 }
 
 /// The Live call's mic: its own engine with voice processing, closed when the call ends so takes get a plain one back.
@@ -103,9 +110,16 @@ final class LiveMic {
             }
             let format = input.outputFormat(forBus: 0)
             guard format.sampleRate > 0, format.channelCount > 0, let pcm = LivePCM(from: format) else { continue }
+            var levelAt = 0.0 // only the tap touches it
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
                 let data = pcm.convert(buffer)
-                if !data.isEmpty { DispatchQueue.main.async { emit(LivePCM.message(data)) } }
+                guard !data.isEmpty else { return }
+                let now = uptime(), level = now - levelAt >= 0.05 ? LivePCM.level(data) : nil
+                if level != nil { levelAt = now }
+                DispatchQueue.main.async {
+                    emit(LivePCM.message(data))
+                    if let level { emit(["type": "level", "v": (level * 100).rounded() / 100]) }
+                }
             }
             do {
                 eng.prepare()

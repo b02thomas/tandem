@@ -39,7 +39,7 @@ import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, parseDistractions,
 import { saveCardImage } from './cardimage.mjs';
 import { cleanWakeName, wakeName } from './wakename.mjs';
 import { DEFAULT_LIVE_MODEL, DEFAULT_VOICE_MODE, liveVoiceOf, setLiveVoice, setVoiceMode, voiceModeOf } from './voicemode.mjs';
-import { cancelHighlightOpen, createLiveCall, lookAtArea, openForHighlight } from './livecall.mjs';
+import { cancelHighlightOpen, createLiveCall, lookAtArea, openForHighlight, stopVoice } from './livecall.mjs';
 import { listenThenAsk } from './areaask.mjs';
 import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge as syncMerge, newDevice, prepareFolder, readRemotes, suggestFolders, tooMuchGone, writeOwn } from './sync.mjs';
 import { EMOTES, EchoFilter, ReplyStream, ThoughtFilter } from './reply.mjs';
@@ -1567,7 +1567,7 @@ const liveCall = createLiveCall({
   },
   ui, send, ask, anim: (name) => anim(name),
   toClassic: () => switchVoiceMode('classic'),
-  hangUpHint: () => (HOTKEYS_OK ? `tap ${talkWords()} or Esc to hang up` : ''),
+  hangUpKeys: () => (HOTKEYS_OK ? talkWords() : ''),
   newTurn: startRequest,
   log: logLine,
   inkStarted: (id, seg) => ink.started(id, seg),
@@ -3250,6 +3250,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       else send({ type: 'talk_toggle' });
     }
   }
+  // The workspace's stop button.
+  else if (m.type === 'voice_stop') stopVoice(liveCall, { listening: !!m.listening && voiceModeOf(config) !== 'live', talkToggle: () => send({ type: 'talk_toggle' }), stop: () => onMenu('stop', 'window') });
   // The overlay's Esc in a call. No call to hang up (the sidecar respawned mid-call): still say closed, so Esc is let go.
   // Holding the highlight keys in Live: the call opens straight away, so she listens while the circle is drawn.
   else if (m.type === 'live_open') { if (voiceModeOf(config) === 'live') openForHighlight(liveCall, { quiet: () => { interruptQuietly('live'); speech.stop(); } }).catch((e) => console.error('live', e)); }

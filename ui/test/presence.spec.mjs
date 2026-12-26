@@ -20,7 +20,6 @@ async function boot(page, { theme = 'dark' } = {}) {
     window.__voice = { on: false, level: 0.7 };
     Jarvis.voiceOut.playing = () => window.__voice.on;
     Jarvis.voiceOut.level = () => window.__voice.level;
-    Jarvis.voiceOut.samples = () => null;
   }, theme);
 }
 const host = (page, ...ms) => page.evaluate((list) => { for (const m of list) window.__jarvisHost(m); }, ms);

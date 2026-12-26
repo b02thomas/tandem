@@ -8,7 +8,10 @@
   // The owner's sphere (Settings → Orb) for everything drawn on the desktop. lightTheme: the light surface.
   R.sphere = S.options();
   R.lightTheme = false;
+  // Status words in the app's language (German unless it's set to English, like the workspace).
+  R.t = (de, en) => (R.lang === 'en' ? en : de);
   R.setSphere = (saved = {}) => {
+    R.lang = saved['ui.lang'];
     R.sphere = S.options(saved);
     R.lightTheme = saved.theme === 'light';
     const accent = S.ACCENTS[R.sphere.palette][R.lightTheme ? 'light' : 'dark'];

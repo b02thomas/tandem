@@ -13,7 +13,7 @@ const agent = { visible: true, pos: { x: 0, y: 0, r: 10 }, hide: noop, setAuto: 
   listen: (o) => bubble('listen', o), prompt: (o) => bubble('prompt', o), say: (_, o) => bubble('say', o), think: () => bubble('think') };
 const window = {
   __TAURI__: { core: { invoke: (cmd, args) => { calls.push([cmd, args]); return Promise.resolve(true); } } },
-  Jarvis: { ptr: () => false, tiles: [{ creature: { agent } }] },
+  Jarvis: { t: (de) => de, ptr: () => false, tiles: [{ creature: { agent } }] },
 };
 const ctx = {
   window, Jarvis: window.Jarvis, navigator: { platform: 'MacIntel' }, performance, Math, JSON, Promise, Set, Map, Array, Object, String, Number, RegExp, Date,
@@ -25,11 +25,11 @@ vm.runInNewContext(fs.readFileSync(new URL('../../ui/overlay/host.js', import.me
 const host = window.__jarvisHost;
 const answers = () => calls.filter(([c, a]) => c === 'sidecar_send' && a.msg.type === 'answer');
 
-host({ kind: 'live', state: 'connecting', hint: 'Live · Connecting…' });
-assert.equal(bubbles.at(-1).opts.placeholder, 'Live · Connecting…');
-host({ kind: 'live', state: 'listening', hint: 'Live · Listening… tap ⌃+⌥ to hang up' });
+host({ kind: 'live', state: 'connecting' });
+assert.equal(bubbles.at(-1).opts.placeholder, 'Verbinde…');
+host({ kind: 'live', state: 'listening', keys: '⌃+⌥' });
 const listening = bubbles.at(-1);
-assert.equal(listening.opts.placeholder, 'Live · Listening… tap ⌃+⌥ to hang up', 'the bubble says it is Live');
+assert.equal(listening.opts.placeholder, 'Hört zu… ⌃+⌥ oder Esc zum Auflegen', 'the bubble says how to hang up');
 host({ kind: 'live', heard: 'What time is it?' });
 assert.equal(listening.text, 'What time is it?');
 host({ kind: 'live', state: 'thinking' });
@@ -61,14 +61,14 @@ assert.ok(bubbles.filter((b) => b.kind === 'listen').every((b) => b.closed), 'ha
   agent.visible = false;
   tick();
   assert.equal(escHeld(), false, 'nothing on screen: Esc is let go');
-  host({ kind: 'live', state: 'connecting', hint: 'Live · Connecting…' });
+  host({ kind: 'live', state: 'connecting' });
   tick();
   assert.equal(escHeld(), true, 'held while the call is being made');
   host({ kind: 'esc' });
   assert.deepEqual(sent().at(-1), { type: 'live_hangup', via: 'esc' }, 'Esc while connecting drops the call');
   host({ kind: 'live', state: 'closed' });
-  host({ kind: 'live', state: 'connecting', hint: 'Live · Connecting…' });
-  host({ kind: 'live', state: 'listening', hint: 'Live · Listening…' });
+  host({ kind: 'live', state: 'connecting' });
+  host({ kind: 'live', state: 'listening' });
   host({ kind: 'live', turn: true });
   host({ kind: 'agent', e: { type: 'start' } }); // she is answering
   tick();

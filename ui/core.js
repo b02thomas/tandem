@@ -535,6 +535,9 @@ function renderAsk() {
   $('#ask-in').disabled = !!chatAgent?.archived;
   const askSend = $('#ask button[type="submit"]');
   if (askSend) askSend.textContent = J.t('Senden', 'Send');
+  const stop = $('#ask-stop');
+  stop.hidden = !O.voicePh;
+  stop.title = J.t('Stoppen', 'Stop'); stop.setAttribute('aria-label', stop.title);
   // T19.7: the agent's pinned context file sits in the input as a chip; × unpins it (agents.set_context null).
   const ctx = chatAgent && !chatAgent.archived ? (chatAgent.context || [])[0] : '';
   let chip = $('#ask-ctx');
@@ -960,7 +963,7 @@ function orbLoop() {
   requestAnimationFrame(orbLoop);
 }
 J.drawOrb = () => { $('#orb').innerHTML = J.orbSvg(64); $('#orb').classList.toggle('hidden', !J.S.orbShow && O.mode === 'docked'); };
-J.orbPulse = () => { const o = $('#orb'); o.classList.remove('pulse'); void o.offsetWidth; o.classList.add('pulse'); };
+J.orbPulse = () => { if (!J.sphereOpts().reduced) J._pulseUntil = performance.now() + 900; }; // something arrived: the sphere brightens for a moment
 J.act['close-win'] = () => {
   $('#win').classList.add('closed'); O.mode = 'free'; $('#orb').classList.add('free'); $('#orb').classList.remove('hidden');
   $('#npanel').classList.remove('open'); $('#prd').classList.remove('open');
@@ -983,49 +986,26 @@ function applyVoiceState(state, step) {
   const connecting = step === 'silent' ? J.t('Dein Mikrofon liefert keinen Ton. Ist es stumm geschaltet?', "Your microphone isn't sending any sound. Is it muted?") : J.t('Verbinde…', 'Connecting…');
   J._orbState = map[norm] || 'idle';
   O.listening = norm === 'listening';
-  const orb = $('#orb');
-  const ask = $('#ask');
-  orb?.classList.toggle('listening', O.listening);
-  ask?.classList.toggle('listening', O.listening);
-  if (orb) orb.dataset.voice = norm;
-  if (ask) ask.dataset.voice = norm;
-  const wrap = ask?.parentElement;
-  if (wrap) {
-    let dock = $('#voice-dock');
-    if (!dock) {
-      dock = document.createElement('div');
-      dock.id = 'voice-dock';
-      dock.className = 'voice-dock';
-      dock.innerHTML = `<span class="voice-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="voice-dock-lbl"></span><button type="button" class="btn xs ghost" data-act="orb" title="Sprachmodus beenden (Esc)">Stopp</button>`;
-      wrap.insertBefore(dock, ask);
-    }
-    const labels = {
-      connecting,
-      listening: 'Sprachmodus aktiv · Hört zu…',
-      thinking: 'Tandem denkt nach…',
-      executing: 'Tandem führt aus…',
-      speaking: 'Tandem spricht…',
-      error: 'Verbindung unterbrochen',
-      alert: 'Verbindung unterbrochen',
-    };
-    dock.dataset.voice = norm;
-    const isActive = norm !== 'idle' && norm !== 'done';
-    dock.classList.toggle('on', isActive);
-    const lbl = $('#voice-dock-lbl');
-    if (lbl && labels[norm]) lbl.textContent = labels[norm];
-  }
+  const lost = J.t('Verbindung unterbrochen. Zum Neuverbinden auf die Kugel klicken.', 'Connection lost. Click the sphere to reconnect.');
   O.voicePh = {
     connecting,
-    listening: 'Hört zu… (sprich einfach, Orb klicken oder Esc zum Stoppen)',
-    thinking: 'Denkt nach…',
-    executing: 'Führt aus…',
-    speaking: 'Tandem spricht…',
-    error: 'Verbindung unterbrochen — klick auf den Orb zum Neuverbinden',
-    alert: 'Verbindung unterbrochen — klick auf den Orb zum Neuverbinden',
+    listening: J.t('Hört zu…', 'Listening…'), thinking: J.t('Denkt nach…', 'Thinking…'), executing: J.t('Führt aus…', 'Working…'), speaking: J.t('Spricht…', 'Speaking…'),
+    error: lost, alert: lost,
   }[norm] || '';
-  if ($('#ask-in')) renderAsk();
+  $('#orb').classList.toggle('listening', O.listening);
+  $('#ask').classList.toggle('in-voice', !!O.voicePh);
+  $('#ask-status').textContent = O.voicePh;
+  renderAsk();
 }
 on('voice.state', (ev) => applyVoiceState(ev?.state, ev?.step));
+// How loud it is right now (0…1), from the app: 'mic' is you, 'voice' is Tandem speaking. It comes about 20 times a
+// second while there is sound; an old one no longer counts.
+const loud = { mic: { v: 0, at: -1e9 }, voice: { v: 0, at: -1e9 } };
+window.__voiceLevel = ({ from, v }) => { if (loud[from]) loud[from] = { v: Math.max(0, Math.min(1, +v || 0)), at: performance.now() }; };
+J.voiceLevel = (state) => {
+  const h = { listen: loud.mic, talk: loud.voice }[state];
+  return h && performance.now() - h.at < 400 ? h.v : null;
+};
 if (globalThis.__TAURI__?.core?.invoke) {
   const sendFocus = (focused) => globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'workspace_focus', focused } }).catch(() => {});
   window.addEventListener('focus', () => sendFocus(true));
@@ -1035,12 +1015,20 @@ if (globalThis.__TAURI__?.core?.invoke) {
 function toggleVoice() {
   if (globalThis.__TAURI__?.core?.invoke) {
     globalThis.__TAURI__.core.invoke('sidecar_send', { msg: { type: 'voice_toggle' } })
-      .catch((e) => J.toast({ kind: 'warn', title: 'Voice unavailable', body: e?.message || String(e) }));
+      .catch((e) => J.toast({ kind: 'warn', title: J.t('Sprachmodus nicht verfügbar', 'Voice mode unavailable'), body: e?.message || String(e) }));
     return;
   }
-  applyVoiceState(O.listening ? 'idle' : 'listening');
+  applyVoiceState(O.voicePh ? 'idle' : 'listening');
 }
 function stopListening() { applyVoiceState('idle'); }
+// Stops whatever the bar is showing: the call, listening, or a request that is still running. It never opens a call.
+// After a lost connection only the message goes.
+J.act['voice-stop'] = () => {
+  const { listening } = O, lost = J._orbState === 'alert';
+  stopListening();
+  if (lost) return;
+  globalThis.__TAURI__?.core?.invoke('sidecar_send', { msg: { type: 'voice_stop', listening } }).catch(() => {});
+};
 J.act['orb'] = () => {
   if (O.mode === 'docked') return toggleVoice();
   O.hud = !O.hud; $('#hud').classList.toggle('open', O.hud);

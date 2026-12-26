@@ -115,29 +115,15 @@ html[data-theme="light"] .askwrap { background:linear-gradient(to bottom, rgba(2
 .ask { pointer-events:auto; width:min(700px, calc(100% - 48px)); height:50px; display:flex; align-items:center; gap:10px; padding:0 8px 0 8px; border-radius:14px; background:rgba(17,17,17,.90); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px); box-shadow:0 0 0 1px var(--line2), 0 14px 40px rgba(0,0,0,.55); transition:box-shadow .24s ease, transform .2s ease; }
 html[data-theme="light"] .ask { background:rgba(255,255,255,.90); box-shadow:0 0 0 1px var(--line2), 0 10px 30px rgba(0,0,0,.12); }
 .ask:focus-within { box-shadow:0 0 0 1.5px var(--accent); }
-.ask[data-voice="listening"] { box-shadow:0 0 0 1.5px rgba(245,158,11,.85), 0 0 28px rgba(245,158,11,.22), 0 12px 40px rgba(0,0,0,.4); }
-.ask[data-voice="thinking"] { box-shadow:0 0 0 1.5px rgba(56,189,248,.7), 0 0 26px rgba(0,112,243,.22), 0 12px 40px rgba(0,0,0,.4); }
-.ask[data-voice="executing"] { box-shadow:0 0 0 1.5px rgba(16,185,129,.78), 0 0 26px rgba(16,185,129,.22), 0 12px 40px rgba(0,0,0,.4); }
-.ask[data-voice="speaking"] { box-shadow:0 0 0 1.5px rgba(255,208,116,.92), 0 0 32px rgba(245,158,11,.3), 0 12px 40px rgba(0,0,0,.45); }
-.ask[data-voice="error"], .ask[data-voice="alert"] { box-shadow:0 0 0 1.5px rgba(239,68,68,.85), 0 0 24px rgba(239,68,68,.24), 0 12px 40px rgba(0,0,0,.4); }
-/* #orb's own transform is its place on screen (core.js orbLoop), so states move the canvas inside it. The glow is a soft
-   disc behind it that only fades and scales: animating a drop-shadow repaints every frame. */
-#orb::after { content:''; position:absolute; inset:-34%; z-index:-1; border-radius:50%; background:radial-gradient(closest-side, var(--orb-glow, transparent), transparent); opacity:0; transform:scale(.8); transition:opacity .24s ease, transform .24s cubic-bezier(.22,1,.36,1); pointer-events:none; }
-#orb canvas.globe { transition:transform .24s cubic-bezier(.22,1,.36,1); }
-#orb[data-voice="listening"] { --orb-glow:rgba(245,158,11,.55); }
-#orb[data-voice="thinking"] { --orb-glow:rgba(56,189,248,.5); }
-#orb[data-voice="executing"] { --orb-glow:rgba(16,185,129,.55); }
-#orb[data-voice="speaking"] { --orb-glow:rgba(255,208,116,.6); }
-#orb:is([data-voice="error"], [data-voice="alert"]) { --orb-glow:rgba(239,68,68,.55); }
-#orb:is([data-voice="listening"], [data-voice="thinking"], [data-voice="executing"], [data-voice="speaking"], [data-voice="error"], [data-voice="alert"])::after { opacity:1; transform:scale(1); }
-#orb[data-voice="listening"] canvas.globe { animation:orbListenBreath 1.7s ease-in-out infinite; }
-#orb[data-voice="thinking"] canvas.globe { animation:orbThinkPulse 1.2s ease-in-out infinite; }
-#orb[data-voice="executing"] canvas.globe { animation:orbThinkPulse .95s ease-in-out infinite; }
-#orb[data-voice="speaking"] canvas.globe { animation:orbSpeakWave .85s ease-in-out infinite; }
-#orb:is([data-voice="error"], [data-voice="alert"]) canvas.globe { transform:scale(1.06); }
-@keyframes orbListenBreath { 0%,100% { transform:scale(1.08); } 50% { transform:scale(1.18); } }
-@keyframes orbThinkPulse { 0%,100% { transform:scale(1.05); opacity:1; } 50% { transform:scale(1.13); opacity:.86; } }
-@keyframes orbSpeakWave { 0%,100% { transform:scale(1.1); } 45% { transform:scale(1.22); } 70% { transform:scale(1.14); } }
+/* In a call the sphere says it all; the bar only adds a stop button. A plain edge marks the keyboard focus. */
+.ask.in-voice:focus-within { box-shadow:0 0 0 1.5px var(--sub), 0 14px 40px rgba(0,0,0,.4); }
+.ask.in-voice #ask-talk-kbd, .ask.in-voice #ask-in:placeholder-shown ~ button[type="submit"] { display:none; }
+.ask.in-voice input::placeholder { color:var(--sub); }
+.ask-stop { width:34px; height:34px; flex-shrink:0; border-radius:50%; display:grid; place-items:center; background:var(--hover); color:var(--text); }
+.ask-stop[hidden] { display:none; }
+.ask-stop:hover { background:var(--line2); }
+.ask-stop i { width:11px; height:11px; border-radius:3px; background:currentColor; }
+.vh { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .ask input { flex:1; min-width:0; height:100%; background:none; border:none; font-size:13.5px; }
 .ask input:focus-visible { outline:none; }
 
@@ -147,19 +133,6 @@ html[data-theme="light"] .ask { background:rgba(255,255,255,.90); box-shadow:0 0
 .tcard-ic { width:34px; height:34px; border-radius:10px; display:flex; align-items:center; justify-content:center; color:#fff; flex-shrink:0; background:linear-gradient(135deg,#6366F1,#3B82F6); }
 .tcard-ic .ic, .tcard-ic svg { display:block; vertical-align:0; margin:0; }
 .live-card > summary.tcard-h::-webkit-details-marker { display:none; }
-.voice-dock { pointer-events:auto; display:none; align-items:center; gap:10px; padding:7px 12px; border-radius:999px; background:rgba(10,10,10,.92); backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px); box-shadow:0 0 0 1px var(--line2), 0 12px 32px rgba(0,0,0,.55); font-size:12px; color:var(--text); }
-.voice-dock.on { display:inline-flex; animation:enter .18s cubic-bezier(.22,1,.36,1); }
-.voice-bars { display:inline-flex; align-items:center; gap:3px; height:16px; }
-.voice-bars i { width:3px; height:6px; border-radius:3px; background:var(--amber); display:block; animation:vbar 1s ease-in-out infinite; }
-.voice-bars i:nth-child(2) { animation-delay:.14s; }
-.voice-bars i:nth-child(3) { animation-delay:.28s; }
-.voice-bars i:nth-child(4) { animation-delay:.42s; }
-.voice-bars i:nth-child(5) { animation-delay:.56s; }
-.voice-dock[data-voice="thinking"] .voice-bars i { background:#38bdf8; }
-.voice-dock[data-voice="executing"] .voice-bars i { background:var(--green); }
-.voice-dock[data-voice="speaking"] .voice-bars i { background:#ffd074; animation-duration:.65s; }
-.voice-dock[data-voice="error"] .voice-bars i, .voice-dock[data-voice="alert"] .voice-bars i { background:var(--red); animation:none; height:10px; }
-@keyframes vbar { 0%,100% { height:5px; opacity:.55; } 50% { height:16px; opacity:1; } }
 .tcard-h .meta { flex:1; min-width:0; }
 .tcard-h .meta small { display:block; font-size:11.5px; color:var(--muted); }
 .tcard-h .meta b { display:block; font-size:16px; font-weight:650; letter-spacing:-.02em; color:var(--text); }
@@ -190,10 +163,6 @@ button.tcard-cell { text-align:left; min-width:0; overflow-wrap:anywhere; } butt
 .b3-viewport { flex:1; width:100%; min-height:0; background:var(--bg); }
 .ask input::placeholder { color:var(--muted); }
 .orb-dock { width:38px; height:38px; border-radius:50%; flex-shrink:0; background:var(--card); box-shadow:inset 0 0 0 1px var(--line); }
-.ask.listening { box-shadow:0 0 0 1.5px var(--accent), 0 0 30px var(--accent-soft); }
-.wave { display:none; align-items:center; gap:2px; height:20px; } .ask.listening .wave { display:flex; }
-.wave i { width:3px; border-radius:2px; background:var(--accent); animation:wave 1s ease-in-out infinite; }
-@keyframes wave { 0%,100% { height:4px; } 50% { height:18px; } }
 .reply { position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%); pointer-events:auto; width:min(700px, calc(100% - 48px)); padding:12px 14px; border-radius:12px; background:var(--surface); box-shadow:0 0 0 1px var(--line2), var(--shadow); display:none; gap:10px; animation:enter .2s; z-index:12; }
 .reply.show { display:flex; }
 /* The ask bar's menu (commands, skills, models, agents). 190px = title bar, chat header and ask bar: it stays below the header. */
@@ -361,11 +330,6 @@ button.chip:hover { color:var(--text); background:var(--hover); }
 .orb svg { width:100%; height:100%; transition:filter .3s; }
 .orb .spin { animation:spin 14s linear infinite; transform-origin:50% 50%; }
 @keyframes spin { to { transform:rotate(360deg); } }
-.orb:after { content:""; position:absolute; inset:-6px; border-radius:50%; box-shadow:0 0 0 0 var(--accent-soft); transition:box-shadow .3s; pointer-events:none; }
-.orb.free:after { box-shadow:0 0 26px 6px rgba(245,158,11,.18); }
-.orb.listening:after { animation:listen 1.2s ease-in-out infinite; }
-@keyframes listen { 0%,100% { box-shadow:0 0 0 2px var(--accent); } 50% { box-shadow:0 0 0 9px transparent; } }
-.orb.pulse:after { animation:listen .9s ease-out 2; }
 .orb.hidden { opacity:0; pointer-events:none; }
 .hud { position:fixed; z-index:61; display:none; align-items:center; gap:4px; padding:5px; border-radius:14px; background:rgba(18,18,24,.78); backdrop-filter:blur(20px); box-shadow:0 0 0 1px rgba(255,255,255,.14), 0 18px 50px rgba(0,0,0,.5); color:#eee; }
 .hud.open { display:flex; animation:pop .18s; }
@@ -886,9 +850,6 @@ button.chip:hover { color:var(--text); background:var(--hover); }
 .m-sentline { overflow:hidden; display:flex; align-items:center; }
 .m-sl { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--green); padding:0 4px; } .m-sl b { font-weight:600; } .m-sl .muted { color:var(--muted); }
 .flyer.m-chip { display:flex; align-items:center; gap:6px; padding:0 12px; overflow:hidden; white-space:nowrap; }
-/* 28 voice oscilloscope */
-.wave svg path { fill:none; stroke:var(--accent); } .wave svg .w1 { stroke-width:1.6; } .wave svg .w2 { stroke-width:1.2; stroke-opacity:.45; } .wave svg .w3 { stroke-width:1; stroke-opacity:.25; }
-.ask.listening .wave { display:flex; height:26px; }
 /* 31 last change focus dim */
 .m-focus .blk:not(.hl) { opacity:.35; transition:opacity .3s; } .blk { transition:opacity .5s, transform .3s, box-shadow .3s; }
 .m-focus .blk.hl { transform:translateY(-1px); box-shadow:0 6px 20px rgba(0,0,0,.25); }
@@ -898,8 +859,7 @@ button.chip:hover { color:var(--text); background:var(--hover); }
 @keyframes mSweep { to { transform:translateX(100%); } }
 /* 38–41 window + orb */
 .win.closed { transform:scale(.985); filter:blur(6px); }
-.m-trail { position:fixed; left:0; top:0; z-index:59; border-radius:50%; background:#F5A524; pointer-events:none; display:none; box-shadow:0 0 8px rgba(245,165,36,.6); }
-.m-ring { position:absolute; inset:0; border-radius:50%; box-shadow:0 0 0 2px var(--accent); pointer-events:none; }
+.m-trail { position:fixed; left:0; top:0; z-index:59; border-radius:50%; background:#CEAC7A; pointer-events:none; display:none; }
 .hud.open { animation:none; }
 @media (prefers-reduced-motion: reduce) { .m-w, .think svg, .think .tx, .hdot, .bar.working i, .m-halo, .m-sweep, .chip.on.m-just, .tog.m-just:after, .chk.on.m-just, .chk.on.m-just svg path { animation:none !important; } .chk.on.m-just svg path { stroke-dashoffset:0; } .side, .side > *, .toasts .toast { transition:none !important; } }
 /* Action cards: snooze picker (pick day + hour), snoozed pills, card file, drag */
@@ -1321,7 +1281,6 @@ dialog.sv-modal::backdrop { background: rgba(0,0,0,.72); backdrop-filter: blur(4
 /* Phase 8 M35 + UI Next: Updates lead card, quiet rows, Zeitung reader, Einrichten setup & Settings v2 */
 :root { --serif:"Iowan Old Style","New York",Charter,Georgia,serif; --link:#62A8FF; --ok:#34D399; --warn:#FBBF24; --bad:#F87171; --edge:rgba(255,255,255,.22); }
 html[data-theme="light"] { --link:#005BC4; --ok:#04694D; --warn:#92500A; --bad:#C02626; --edge:rgba(0,0,0,.22); }
-.voice-dock { position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%); z-index:11; }
 .n-col { max-width:920px; margin:0 auto; }
 .n-list { display:flex; flex-direction:column; }
 .n-row { display:flex; align-items:center; gap:12px; min-height:50px; padding:8px 0; border-bottom:1px solid var(--line); }

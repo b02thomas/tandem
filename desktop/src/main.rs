@@ -286,6 +286,12 @@ fn exclude_from_capture(w: &WebviewWindow) {
     }
 }
 
+/// The overlay plays Tandem's voice and says how loud it is; the workspace window's sphere moves with it.
+#[tauri::command]
+fn voice_level(app: AppHandle, v: f64) {
+    workspace::voice_level(&app, "voice", v);
+}
+
 /// Cursor entered or left something clickable: flip click-through.
 #[tauri::command]
 fn set_hot(window: WebviewWindow, hot: bool) {
@@ -2086,7 +2092,7 @@ fn main() {
         .manage(HighlightChord(Mutex::new(vec!["control".into(), "command".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_onboarding_open, set_workspace_hotkey, set_typing, perm_status, perm_renew, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide, app_update, browser::browser_navigate, browser::browser_show, browser::browser_bounds, browser::browser_hide_all, browser::browser_close, browser::browser_action, browser::browser_dom])
+        .invoke_handler(tauri::generate_handler![buddy, ink_wait, voice_level, set_hot, set_hit_rects, sidecar_send, set_onboarding_open, set_workspace_hotkey, set_typing, perm_status, perm_renew, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, bridge_info, workspace_hide, app_update, browser::browser_navigate, browser::browser_show, browser::browser_bounds, browser::browser_hide_all, browser::browser_close, browser::browser_action, browser::browser_dom])
         .on_menu_event(|app, e| match e.id.as_ref() {
             "quit" => app.exit(0),
             "restart" => spawn_sidecar(app),

@@ -1665,6 +1665,8 @@ if args.contains("--test-livemic") {
     check("9 discrete channels (voice processing): half scale stays half scale (peak \(vp))", abs(Int(vp) - 16384) < 1200)
     let one = discretePeak(3, live: [0])
     check("3 discrete channels, one with signal: still heard (peak \(one))", one > 3000)
+    let silent = LivePCM.level(Data(count: 640)), loud = LivePCM.level(Data([UInt8](repeating: 0x40, count: 640)))
+    check("the call's level: nothing in silence, full when loud", silent == 0 && loud == 1)
     let msg = LivePCM.message(Data([1, 0, 2, 0]))
     check("the frame message", msg["type"] as? String == "pcm" && msg["data"] as? String == "AQACAA==")
     check("⌃⌥A (the crop) is a shortcut, not a tap", Voice.isShortcut(extra: false, heldAtArm: [], now: [0x00]))
