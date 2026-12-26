@@ -6,6 +6,7 @@
   const invoke = window.__TAURI__?.core?.invoke;
   if (!invoke) return;
   const send = (msg) => invoke('sidecar_send', { msg }).catch(() => {});
+  Jarvis.tellVoiceLevel = (v) => invoke('voice_level', { v }).catch(() => {});
   const typing = (on) => invoke('set_typing', { on }).catch(() => {});
   // Drawings (ink.js) talk to the sidecar (started, waits done, buttons, closed cards) and arm the shell's click watch.
   if (Jarvis.ink) { Jarvis.ink.send = send; Jarvis.ink.invoke = (cmd, args) => invoke(cmd, args).catch(() => {}); }
@@ -223,7 +224,7 @@
   const toolWords = (anim) => {
     if (anim.tool === 'web') return webStatus(anim);
     const w = [anim.label, anim.detail].filter(Boolean).join(' ');
-    return w ? w[0].toUpperCase() + w.slice(1) : 'Working';
+    return w ? w[0].toUpperCase() + w.slice(1) : Jarvis.t('Arbeitet', 'Working');
   };
   const endTalk = () => { speech?.end(); thought?.end(); speech = thought = null; };
   // Auto-listen: a spoken question answered with a question. Once the bubble has typed it out and the voice has said
@@ -344,7 +345,7 @@
           if (LISTY.test(spoken + e.text)) {
             const so = (spoken + e.text).replace(/^\s+/, '');
             spoken = ''; research = 'writing';
-            N().reset(); N().tool('Writing it up');
+            N().reset(); N().tool(Jarvis.t('Schreibt es auf', 'Writing it up'));
             panel()?.open({ status: 'Writing it up', near: near() }).append(so);
             break;
           }
@@ -400,7 +401,7 @@
       // A drawing's next segment (beats with their places already on screen), or clearing what's drawn.
       case 'draw':
         endTalk();
-        if (notchOn()) N().yieldTo('Showing you');
+        if (notchOn()) N().yieldTo();
         Jarvis.ink?.play(e);
         break;
       case 'ink_clear': Jarvis.ink?.clear(e); break;
@@ -499,7 +500,7 @@
         Jarvis.sfx?.play('listen');
         return;
       }
-      listen = a.listen({ placeholder: m.mode === 'handsfree' ? 'Listening… tap again to send' : 'Listening…' });
+      listen = a.listen({ placeholder: m.mode === 'handsfree' ? Jarvis.t('Hört zu… zum Senden nochmal tippen', 'Listening… tap again to send') : Jarvis.t('Hört zu…', 'Listening…') });
     } else if (m.type === 'partial') { listen?.set(m.text); if (notchOn()) N().heard(m.text); }
     else if (m.type === 'level') { listen?.level(m.v); if (notchOn()) N().level(m.v); }
     else if (m.type === 'state' && m.state === 'processing') listen?.processing();
@@ -526,7 +527,7 @@
   // open (in Classic, starting to talk closes it as a no). Her words come through the agent stream, as in Classic.
   // The bubble opens when the call does and again when they speak; between turns her reply stays up.
   // liveOn: a call is open or being made (Esc hangs it up, so Esc is held meanwhile).
-  let liveHint = 'Live · Listening…', liveFresh = false, liveOn = false, liveState = null, workspaceFocused = false; // fresh: the bubble still says Connecting
+  let liveHint = '', liveFresh = false, liveOn = false, liveState = null, workspaceFocused = false; // fresh: the bubble still says Connecting
   function onLive(m) {
     const a = getAgent();
     if (!a) return;
@@ -555,21 +556,23 @@
     if (m.state === 'error') {
       liveFresh = false;
       listen?.close(); listen = null;
-      const errText = m.error || 'Live-Verbindung unterbrochen.';
+      const errText = m.error || Jarvis.t('Verbindung unterbrochen.', 'Connection lost.');
       if (notchOn()) N().fail(errText);
       else {
         a.say?.(errText, { mood: 'alert' });
         if (!ask) {
-          ask = a.ask?.({ prompt: errText, choices: ['Neu verbinden', 'Beenden'] }, (choice) => {
+          const again = Jarvis.t('Neu verbinden', 'Reconnect');
+          ask = a.ask?.({ prompt: errText, choices: [again, Jarvis.t('Beenden', 'End')] }, (choice) => {
             ask = null;
-            if (choice === 'Neu verbinden') send({ type: 'live_toggle' });
+            if (choice === again) send({ type: 'live_toggle' });
             else { liveOn = false; a.setAuto?.(true); }
           });
         }
       }
       return;
     }
-    if (m.hint) liveHint = m.hint;
+    if (m.state === 'listening') liveHint = Jarvis.t('Hört zu…', 'Listening…') + (m.keys ? Jarvis.t(` ${m.keys} oder Esc zum Auflegen`, ` ${m.keys} or Esc to hang up`) : '');
+    else if (m.state === 'connecting') liveHint = m.hint || Jarvis.t('Verbinde…', 'Connecting…'); // the hint: its mic is silent
     const open = () => { if (!listen && !ask) { endTalk(); listen = a.listen({ placeholder: liveHint }); } };
     if (m.heard != null) { liveFresh = false; if (notchOn()) N().heard(m.heard); else { open(); listen?.set(m.heard); } return; }
     if (m.state === 'connecting' || (m.state === 'listening' && (liveFresh || !listen))) {
@@ -745,22 +748,22 @@
       }
       if (data.state === 'listening') {
         if (capR()) N().listen();
-        else { a.setAuto?.(false); a.show?.(); if (!listen && !ask) listen = a.listen({ placeholder: data.text || liveHint }); }
+        else { a.setAuto?.(false); a.show?.(); if (!listen && !ask) listen = a.listen({ placeholder: data.text || Jarvis.t('Hört zu…', 'Listening…') }); }
       } else if (data.state === 'thinking') {
-        if (capR()) N().think(data.step || 'Thinking');
-        else { a.show?.(); if (listen) listen.processing(); else thought = thought || a.think?.(data.step || 'Thinking…'); }
+        if (capR()) N().think(data.step || Jarvis.t('Denkt nach', 'Thinking'));
+        else { a.show?.(); if (listen) listen.processing(); else thought = thought || a.think?.(data.step || Jarvis.t('Denkt nach…', 'Thinking…')); }
       } else if (data.state === 'executing') {
-        if (capR()) N().tool(data.step || data.tool || 'Working');
+        if (capR()) N().tool(data.step || data.tool || Jarvis.t('Arbeitet', 'Working'));
         else { a.show?.(); a.working?.(true); }
       } else if (data.state === 'speaking') {
         if (capR() && data.text) N().say(data.text);
         else if (data.text) { a.show?.(); a.say?.(data.text); }
       } else if (data.state === 'error') {
-        const msg = data.error || data.text || 'Verbindung unterbrochen.';
+        const msg = data.error || data.text || Jarvis.t('Verbindung unterbrochen.', 'Connection lost.');
         if (capR()) N().fail(msg);
         else { a.setAuto?.(false); a.show?.(); a.say?.(msg, { mood: 'alert' }); }
       } else if (data.state === 'idle' && data.waitingApproval) {
-        const msg = 'Freigabe-Karte in Tandem bereit.';
+        const msg = Jarvis.t('Freigabe-Karte in Tandem bereit.', 'An approval card is ready in Tandem.');
         if (capR()) N().say(msg);
         else a.say?.(msg);
       } else if (data.state === 'idle' && !liveOn) {
@@ -785,7 +788,7 @@
       const kind = ev.kind, data = ev.data && typeof ev.data === 'object' ? ev.data : {};
       if (kind === 'step') {
         ensureStart();
-        const label = data.name || data.tool || data.step || 'Working';
+        const label = data.name || data.tool || data.step || Jarvis.t('Arbeitet', 'Working');
         const toolKey = /web|search|fetch/i.test(label) ? 'web' : /write|prepare|card|create|save/i.test(label) ? 'write' : /read|memory|recall|calendar|inbox/i.test(label) ? 'read' : 'run';
         onAgent({ type: 'tool', id: `${id}:${label}`, anim: { tool: toolKey, label } });
       } else if (kind === 'progress' && typeof data.text === 'string' && data.text) {
@@ -795,7 +798,7 @@
         if (chunk) onAgent({ type: 'text', text: chunk });
       } else if (kind === 'ask') {
         ensureStart();
-        onAgent({ type: 'text', text: st.shown ? '\n\nFreigabe-Karte in Tandem bereit.' : 'Freigabe-Karte in Tandem bereit.' });
+        onAgent({ type: 'text', text: st.shown ? `\n\n${Jarvis.t('Freigabe-Karte in Tandem bereit.', 'An approval card is ready in Tandem.')}` : Jarvis.t('Freigabe-Karte in Tandem bereit.', 'An approval card is ready in Tandem.') });
         onAgent({ type: 'done' });
         activeRuns.delete(id);
       } else if (kind === 'result') {

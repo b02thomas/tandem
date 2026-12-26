@@ -3,7 +3,7 @@
 // player as speech chunks, cutting in stops it at once, captions become bubbles (yours in the listening bubble, hers
 // as a reply in the agent stream, the same one Classic uses), and the tool tags show as in Classic. A failure hangs up
 // and shows one card offering Classic. Overlay messages (through ui):
-//   {kind:'live', state, hint}  connecting | listening | thinking | closed; hint: the listening bubble's words.
+//   {kind:'live', state, keys, hint}  connecting | listening | thinking | closed; keys: hang up (listening); hint: the mic is silent.
 //                               listening: the call is up and its mic delivers sound (connecting until then)
 //   {kind:'live', heard}        what they're saying, so far
 //   {kind:'live', turn:true}    she's answering: the listening bubble makes way for her reply
@@ -62,15 +62,15 @@ const frameLevel = (data) => {
 
 /**
  * makeBrain(emit): a Live brain for one call (async: the key is looked up first). ask: the app's yes/no card.
- * toClassic: switches the voice mode to Classic. anim(name): a tool's tag, as Classic shows it. hangUpHint: how to hang
- * up, for the listening bubble (a value or a function). newTurn: each of their turns in the call starts a new request,
+ * toClassic: switches the voice mode to Classic. anim(name): a tool's tag, as Classic shows it. hangUpKeys: the keys
+ * that hang up, for the listening bubble (a function; '' when there are none). newTurn: each of their turns in the call starts a new request,
  * the way Classic starts one per message (per-turn Allows, freshness and the hold after send_agent). onEnd(messages,
  * why): at hang-up, what was said in the call as conversation messages (brain.mjs transcript's shape: his words, hers,
  * the tools and what they returned), for the memory pass Classic runs when a conversation ends; only when he said
  * enough (MIN_LEARN_CHARS), and never when the app quits. lang: their language, a locale (a function), for what the
  * call says about the mic.
  */
-export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, onTurn = () => {}, onState = () => {}, lang = () => 'en', holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, micWait = MIC_WAIT, now = Date.now }) {
+export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpKeys = () => '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, onTurn = () => {}, onState = () => {}, lang = () => 'en', holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, micWait = MIC_WAIT, now = Date.now }) {
   let brain = null, call = 0, capturing = false, opening = false;
   let ready = false, pending = []; // ready: the call is up; pending: crops waiting for it
   // The call's mic. sounding: it has delivered sound in this call; early: what they said before the call was up.
@@ -121,11 +121,11 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     else { micSettled(); sounding = false; early = []; earlyMs = 0; }
   };
   const showListening = () => {
-    ui({ kind: 'live', state: 'listening', hint: `Live · Listening… ${typeof hangUpHint === 'function' ? hangUpHint() : hangUpHint}`.trim() });
+    ui({ kind: 'live', state: 'listening', keys: hangUpKeys() });
     state('listening');
   };
   const showWaiting = () => {
-    ui({ kind: 'live', state: 'connecting', hint: silent ? micText().silent : 'Live · Connecting…' });
+    ui({ kind: 'live', state: 'connecting', ...(silent && { hint: micText().silent }) });
     state('connecting', silent ? { step: 'silent' } : undefined);
   };
   // Nothing but zeros so far: some mics open and stay silent (AirPods handing over, a muted headset). The Mac's own one
@@ -409,4 +409,10 @@ export async function lookAtArea(call, area, { prepare = async () => {}, read, r
     await call.look(await read(file), 'image/png');
     return true;
   } finally { remove(file); }
+}
+
+/** The workspace's stop button: hang up the call, else stop listening (Classic), else stop the running request. */
+export function stopVoice(liveCall, { listening, talkToggle, stop }) {
+  if (liveCall.hangUp('tap')) return;
+  if (listening) talkToggle(); else stop();
 }

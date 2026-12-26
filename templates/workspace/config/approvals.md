@@ -26,3 +26,5 @@ Sending, moving and deleting mail waits for an Approval-Card.
 - `mail_organize`
 - `mail_trash`
 - `mail_create_folder`
+- `mail_mark_spam`
+- `mail_mute_sender`

@@ -57,7 +57,7 @@ const liveCall = ({ tools = [], anim = () => null, holdMs, inkStarted } = {}) =>
     makeBrain: async (emit) => createLiveBrain({ emit, connect: t.connect, key: 'k', tools, system: () => 'You are Jarvis.' }),
     ui: (m) => uis.push(m), send: (m) => sends.push(m), ask: async () => null, toClassic: () => {},
     log: (...a) => logs.push(a), anim, newTurn: () => `req-${++turns}`,
-    hangUpHint: 'Tap to hang up', ...(holdMs ? { holdMs } : {}), ...(inkStarted ? { inkStarted } : {}),
+    hangUpKeys: () => '⌃⌥', ...(holdMs ? { holdMs } : {}), ...(inkStarted ? { inkStarted } : {}),
   });
   const open = async () => { await call.toggle(); await until(() => t.calls.length >= 1 && sends.some((m) => m.on === true)); return t.calls.at(-1); };
   return { t, call, uis, sends, logs, open };
@@ -68,9 +68,9 @@ await cp('CP-1 Live call opens, answers a text turn with text and voice, and han
   const { t, call, uis, sends, logs, open } = liveCall();
   const s = await open();
   assert.equal(call.open, true);
-  assert.deepEqual(uis[0], { kind: 'live', state: 'connecting', hint: 'Live · Connecting…' });
+  assert.deepEqual(uis[0], { kind: 'live', state: 'connecting' });
   call.pcm('AQACAA=='); // listening shows once the mic delivers sound
-  assert.deepEqual(uis.find((m) => m.state === 'listening'), { kind: 'live', state: 'listening', hint: 'Live · Listening… Tap to hang up' });
+  assert.deepEqual(uis.find((m) => m.state === 'listening'), { kind: 'live', state: 'listening', keys: '⌃⌥' });
   assert.deepEqual(sends, [{ type: 'live_capture', on: true }], 'the mic is started once');
   assert.equal(s.params.config.systemInstruction.startsWith('You are Jarvis.'), true, 'her prompt is Jarvis\'s');
   // Their turn (typed as text into the call), then her reply: caption text and a chunk of voice, then turn complete.

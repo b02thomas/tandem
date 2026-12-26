@@ -47,6 +47,16 @@
     for (const s of old) { try { s.stop(t + 0.05); } catch { /* not started */ } }
   };
 
+  // While it speaks, the workspace window's sphere hears how loud (the sound itself plays only here).
+  let telling = 0;
+  const tell = () => {
+    telling ||= setInterval(() => {
+      const on = R.voiceOut.playing();
+      R.tellVoiceLevel?.(on ? R.voiceOut.level() : 0);
+      if (!on && !live.length) { clearInterval(telling); telling = 0; }
+    }, 50);
+  };
+
   const play = (m) => {
     const a = ctx();
     if (m.id !== id) { stop(); id = m.id; secs = 0; if (!late) lead = Math.max(LEAD, lead * 0.75); late = false; }
@@ -60,7 +70,7 @@
     if (ADAPT && gap > 0 && gap < JITTER) { late = true; lead = Math.min(MAX_LEAD, lead * 2); cushion = lead; }
     const at = Math.max(endAt, now + cushion);
     s.start(at); endAt = at + b.duration; secs += b.duration;
-    live.push(s);
+    live.push(s); tell();
     s.onended = () => { live = live.filter((x) => x !== s); };
   };
 
@@ -87,13 +97,6 @@
       for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
       const v = Math.min(1, Math.sqrt(sum / buf.length) * 4);
       return (lv += (v - lv) * (v > lv ? 0.5 : 0.15));
-    },
-    // The voice itself as it plays: the analyser's latest window of samples (-1..1), or null when silent. Shared
-    // buffer, read it before the next call. For drawing a true waveform of what's being said (notch.js).
-    samples() {
-      if (!this.playing()) return null;
-      meter.getFloatTimeDomainData(buf);
-      return buf;
     },
     stop,
     // Make the audio context ahead of the first reply (host.js calls it when a request starts), so the first

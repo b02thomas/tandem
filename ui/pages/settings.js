@@ -1,6 +1,6 @@
 // Settings: saved preferences (CONTRACTS settings.*, §11 hotkeys), Remote & Tailscale (Phase 5), and Web-Client Settings.
 import { J } from '../core.js';
-import { request } from '../brain.js';
+import { request, setSettings, setting } from '../brain.js';
 import { checkPermissions, permissionRows } from './permissions.js';
 import { calName, shownCalendars } from './calendar-data.js';
 import { formatHotkey, normalizeHotkeys, sameChord, swapTalkTypeHotkeys } from '../preferences.js';
@@ -8,6 +8,7 @@ import { formatHotkey, normalizeHotkeys, sameChord, swapTalkTypeHotkeys } from '
 const { ic, esc } = J;
 
 const TALK_PRESETS = [['control,option', '⌃⌥'], ['option,command', '⌥⌘'], ['control,shift', '⌃⇧']];
+import { qrSvg } from '../qr.js';
 const TYPE_PRESETS = [['option,shift', '⌥⇧'], ['option,command', '⌥⌘'], ['control,option', '⌃⌥'], ['control,shift', '⌃⇧']];
 const AREA_PRESETS = [['control,command', '⌃⌘ + Drag'], ['control,option', '⌃⌥ + Drag'], ['option,shift', '⌥⇧ + Drag']];
 const WS_PRESETS = [['Control+Alt+KeyJ', '⌃⌥J'], ['Control+Alt+KeyT', '⌃⌥T'], ['Alt+Command+KeyJ', '⌥⌘J']];
@@ -161,12 +162,21 @@ function remoteTabHtml() {
   const ts = r.tailscale || {};
   const tsBadge = ts.running ? '<span class="pill g">Tailnet aktiv</span>' : ts.installed ? '<span class="pill y">Tailscale gestoppt</span>' : '<span class="pill">Nicht installiert</span>';
   const devs = (r.devices || []).filter((d) => !d.revoked);
+  const canPairQr = Boolean(r.url && r.url.startsWith('https://') && r.url.includes('.ts.net') && r.pairingCode);
+  let pairQrMarkup = '';
+  if (canPairQr) {
+    try {
+      const pairUri = `tandem://pair?host=${encodeURIComponent(r.url)}&code=${encodeURIComponent(r.pairingCode)}`;
+      pairQrMarkup = qrSvg(pairUri, 136);
+    } catch { pairQrMarkup = ''; }
+  }
   return `${ST.remoteErr ? `<div class="card" style="margin-bottom:12px;border-color:var(--red)"><div class="small" style="color:var(--red)">${esc(ST.remoteErr)}</div></div>` : ''}
     <div class="card" style="margin-bottom:14px"><div class="row" style="gap:14px"><div class="sp"><div class="row" style="gap:8px"><b>Tailscale-Fernzugriff</b>${r.serveActive ? '<span class="pill a">HTTPS aktiv</span>' : tsBadge}</div><div class="small sub" style="margin-top:4px;line-height:1.5">${r.serveActive ? 'Dieser Mac ist über <code>tailscale serve</code> im privaten Tailnet erreichbar. Kein öffentlicher Port, kein Funnel.' : 'Aktiviert <code>tailscale serve</code> ausschließlich in deinem privaten Tailnet – ideal für Handy-Sprachsteuerung unterwegs.'}</div></div>${tog(r.serveActive, 'remote-toggle', ST.remoteBusy ? 'disabled' : '')}</div></div>
+    ${pairQrMarkup ? `<div class="card" style="margin-bottom:14px"><div class="row" style="gap:18px;align-items:center;flex-wrap:wrap"><div style="background:#fff;padding:8px;border-radius:12px;line-height:0;box-shadow:0 8px 24px rgba(0,0,0,.28);flex:none">${pairQrMarkup}</div><div class="sp" style="min-width:210px"><div class="row" style="gap:8px;margin-bottom:6px"><b>iPhone App koppeln</b><span class="pill a">Tailnet only</span></div><div class="small sub" style="line-height:1.5;margin-bottom:10px">Öffne die <b>Tandem iOS App</b> auf deinem iPhone und scanne diesen QR-Code. Die Verbindung bleibt komplett privat über dein Tailscale-Netz.</div><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn xs a" data-act="remote-copy-pair">iOS Link kopieren</button><button class="btn xs" data-act="remote-rotate">Neuer QR-Code</button></div></div></div></div>` : ''}
     <div class="grid g2" style="margin-bottom:16px">
       <div class="card"><div class="row" style="margin-bottom:8px"><b class="sp">Privater Weblink</b><span class="pill">MagicDNS</span></div>
         <div class="row" style="gap:8px;padding:7px 9px;border-radius:8px;background:var(--bg);box-shadow:0 0 0 1px var(--line)"><code class="mono sp" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.url || 'http://127.0.0.1:' + r.port)}</code><button class="btn xs" data-act="remote-copy">Kopieren</button></div>
-        <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><span class="small muted">Gerätecode:</span><code class="mono" style="font-size:11.5px">${esc(r.pairingCode || '—')}</code><button class="btn xs" data-act="remote-rotate">Neu</button></div>
+        <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><span class="small muted">Gerätecode:</span><code class="mono" style="font-size:11.5px">${esc(r.pairingCode || '—')}</code><button class="btn xs" data-act="remote-rotate">Neu</button>${r.url && r.pairingCode ? '<button class="btn xs a" data-act="remote-copy-pair">iOS Link</button>' : ''}</div>
       </div>
       <div class="card"><div class="row" style="margin-bottom:8px"><b class="sp">System-Check</b>${tsBadge}</div>
         <div class="col small sub" style="gap:5px;line-height:1.45">
@@ -254,11 +264,28 @@ function settingsBody() {
     J.t('Für Auswahl, Schalter und Fortschritt.', 'For selection, switches and progress.'),
     `<div class="sw">${[['blue', '#0070F3', J.t('Blau', 'Blue')], ['amber', '#F59E0B', J.t('Bernstein', 'Amber')], ['emerald', '#10B981', J.t('Grün', 'Green')], ['crimson', '#E11D48', J.t('Rot', 'Red')], ['violet', '#8B5CF6', J.t('Violett', 'Violet')], ['mono', '#A1A1AA', J.t('Grau', 'Mono')]].map(([k, c, l]) => `<button class="${S.accent === k ? 'on' : ''}" data-act="set-accent" data-v="${k}"><i style="background:${c}"></i>${l}</button>`).join('')}</div>`,
   ) + setSec(
+    J.t('E-Mail-Ansicht', 'Mail rendering'),
+    J.t('Wie E-Mails im Posteingang dargestellt werden.', 'How emails are rendered in the Inbox.'),
+    pickCards('set-mail-view', S.mailView || 'smart_adaptive', J.t('E-Mail-Ansicht', 'Mail rendering'), [
+      ['smart_adaptive', J.t('Smart Adaptive Digest (Standard)', 'Smart Adaptive Digest (Default)'), J.t('Auto-Reader für Text & Briefbogen für Rich-HTML plus einklappbare Kurzfassung — bei sehr kurzen Mails automatisch ohne Zusammenfassung.', 'Auto-Reader for text & Sheet for rich HTML plus collapsible summary — automatically hidden on very short emails.')],
+      ['adaptive', J.t('Adaptive Reader', 'Adaptive Reader'), J.t('Sauberer Reader für Text/Promos, Briefbogen für Rechnungen & Spam-Leiste bei Newslettern — ohne Kurzfassung.', 'Clean Reader for text/promos, Paper Sheet for rich HTML & unsubscribe strip — without summary box.')],
+      ['digest', J.t('Smart Digest', 'Smart Digest'), J.t('Zeigt immer Kurzfassung, extrahierte Links & Schnellaktionen direkt über der bereinigten E-Mail.', 'Always shows summary, extracted links & quick actions above the cleaned email body.')],
+    ]),
+  ) + setSec(
     J.t('Zeilenabstand', 'Row spacing'),
     J.t('Kompakt zeigt mehr Zeilen auf einmal.', 'Compact shows more rows at once.'),
     `<div class="seg sm"><button class="${S.density !== 'compact' ? 'on' : ''}" data-act="set-density" data-v="comfortable">Normal</button><button class="${S.density === 'compact' ? 'on' : ''}" data-act="set-density" data-v="compact">${J.t('Kompakt', 'Compact')}</button></div>`,
   ) + `<div style="margin-top:20px">${setRow(J.t('Navigation anzeigen', 'Show navigation sidebar'), J.t('Über das Symbol oben links ein- oder ausklappbar', 'Collapse or expand via the top-left panel button'), tog(!S.sideOff, 'toggle-side'))}${setRow(J.t('Kontext-Leiste rechts', 'Context panel on the right'), J.t('Zeigt Seitenkontext und laufende Agenten', 'Shows page context and running agents'), tog(!S.rightOff, 'toggle-right'))}</div>`;
-  if (ST.tab === 'sources') { const inboxApps = Object.keys(J.APPS).filter((id) => J.APPS[id].inbox); return `<div class="small sub" style="margin-bottom:12px">Choose which apps and accounts feed the unified Inbox. An app can have several accounts; each message is labelled with its account.</div>${inboxApps.map((id) => { const c = J.conn[id]; return `<div class="srcblk">${setRow(`<span class="row" style="gap:10px">${J.tile(id, 24)}${J.APPS[id].name}</span>`, c ? `${J.acctLbl(c)} · ${c.accts.filter((x) => x.on).length} in Inbox` : 'Not connected', c ? tog(S.sources.includes(id), 'src-tog', `data-a="${id}"`) : `<button class="btn sm" data-go="apps" data-connect="${id}">Connect</button>`)}${c ? `<div class="accts ${S.sources.includes(id) ? '' : 'off'}">${c.accts.map((x, i) => `<div class="acct"><span class="dot ${x.on ? 'g' : ''}"></span><b>${esc(x.n)}</b><span class="tiny muted sp">${esc(x.d)}</span><span class="tiny muted">In Inbox</span>${tog(x.on, 'acct-tog', `data-a="${id}" data-i="${i}"`)}<button class="ib sm" data-act="acct-rm" data-a="${id}" data-i="${i}" title="Remove account">${ic('x', 13)}</button></div>`).join('')}<button class="btn xs ghost" data-dlg="account" data-app="${id}">${ic('plus', 11)}Add ${J.APPS[id].name} account</button></div>` : ''}</div>`; }).join('')}`; }
+  if (ST.tab === 'sources') {
+    const inboxApps = Object.keys(J.APPS).filter((id) => J.APPS[id].inbox);
+    const blocked = Array.isArray(setting('blockedSenders')) ? setting('blockedSenders') : [];
+    const blockedHtml = `<div style="margin-top:22px"><div class="lbl" style="margin-bottom:8px">${J.t('Blockierte Absender (Anti-Spam)', 'Blocked senders (Anti-Spam)')}</div>${blocked.length ? blocked.map((b) => {
+      const addr = typeof b === 'string' ? b : (b.sender || '');
+      const dom = typeof b === 'object' && b.scope === 'domain' ? J.t('Domain', 'Domain') : J.t('Absender', 'Sender');
+      return `<div class="acct" style="margin-bottom:6px"><span class="dot r"></span><b class="sp">${esc(addr)}</b><span class="pill">${dom}</span><button class="btn xs" data-act="unmute-sender" data-sender="${esc(addr)}">${J.t('Entblocken', 'Unblock')}</button></div>`;
+    }).join('') : `<div class="small muted">${J.t('Noch keine Absender blockiert. Du kannst Absender direkt in einer E-Mail oder per Chat stummschalten.', 'No senders blocked yet. Mute senders directly inside any email or via chat.')}</div>`}</div>`;
+    return `<div class="small sub" style="margin-bottom:12px">Choose which apps and accounts feed the unified Inbox. An app can have several accounts; each message is labelled with its account.</div>${inboxApps.map((id) => { const c = J.conn[id]; return `<div class="srcblk">${setRow(`<span class="row" style="gap:10px">${J.tile(id, 24)}${J.APPS[id].name}</span>`, c ? `${J.acctLbl(c)} · ${c.accts.filter((x) => x.on).length} in Inbox` : 'Not connected', c ? tog(S.sources.includes(id), 'src-tog', `data-a="${id}"`) : `<button class="btn sm" data-go="apps" data-connect="${id}">Connect</button>`)}${c ? `<div class="accts ${S.sources.includes(id) ? '' : 'off'}">${c.accts.map((x, i) => `<div class="acct"><span class="dot ${x.on ? 'g' : ''}"></span><b>${esc(x.n)}</b><span class="tiny muted sp">${esc(x.d)}</span><span class="tiny muted">In Inbox</span>${tog(x.on, 'acct-tog', `data-a="${id}" data-i="${i}"`)}<button class="ib sm" data-act="acct-rm" data-a="${id}" data-i="${i}" title="Remove account">${ic('x', 13)}</button></div>`).join('')}<button class="btn xs ghost" data-dlg="account" data-app="${id}">${ic('plus', 11)}Add ${J.APPS[id].name} account</button></div>` : ''}</div>`; }).join('')}${blockedHtml}`;
+  }
   if (ST.tab === 'calendar') { const hrs = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i); const sel = (k, list) => `<select class="inp" style="width:96px" data-in="cal-h" data-k="${k}">${list.map((h) => `<option value="${h}" ${S[k] === h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select>`;
     return `<div class="lbl" style="margin-bottom:10px">Visible hours in Week view</div><div class="sw" style="margin-bottom:12px">${[['Work', 8, 19], ['Day', 7, 22], ['Early bird', 5, 21], ['Full day', 0, 24]].map(([l, a, b]) => `<button class="${S.calH0 === a && S.calH1 === b ? 'on' : ''}" data-act="cal-preset" data-a="${a}" data-b="${b}">${l}<span class="tiny muted">${String(a).padStart(2, '0')}–${String(b).padStart(2, '0')}</span></button>`).join('')}</div>
       ${setRow('Custom range', 'Events outside it stay in Agenda view', `<div class="row" style="gap:6px">${sel('calH0', hrs(0, 12))}<span class="muted">to</span>${sel('calH1', hrs(13, 24))}</div>`)}
@@ -462,6 +489,24 @@ J.inp['set-hk'] = async (el) => {
 };
 const setP = async (k, v) => { await J.set({ [k]: v }); J.drawOrb(); J.render(); };
 J.act['set-theme'] = (el) => setP('theme', el.dataset.v);
+J.act['set-mail-view'] = (el) => {
+  const v = ['smart_adaptive', 'adaptive', 'digest'].includes(el.dataset.v) ? el.dataset.v : 'smart_adaptive';
+  return setP('mailView', v);
+};
+J.act['unmute-sender'] = async (el) => {
+  const sender = el.dataset.sender;
+  if (!sender) return;
+  el.disabled = true;
+  try {
+    await request('connectors.unmute_sender', { sender });
+    await setSettings({});
+    J.toast({ kind: 'ok', title: J.t('Absender entblockt', 'Sender unblocked'), body: sender });
+    J.refresh();
+  } catch (e) {
+    J.toast({ kind: 'warn', title: J.t('Konnte nicht entblocken', 'Could not unblock'), body: e?.message || String(e) });
+    el.disabled = false;
+  }
+};
 J.act['set-lang'] = async (el) => { const v = el.dataset.v === 'en' ? 'en' : 'de'; await J.set({ 'ui.lang': v }); J.render(); };
 J.act['set-reply-lang'] = async (el) => { const v = ['auto', 'de', 'en'].includes(el.dataset.v) ? el.dataset.v : 'auto'; await J.set({ 'ui.replyLang': v }); J.refresh(); };
 J.act['set-accent'] = (el) => setP('accent', el.dataset.v);
@@ -497,6 +542,13 @@ J.act['remote-copy'] = async () => {
   const url = ST.remote?.url || '';
   if (!url) return;
   try { await navigator.clipboard.writeText(url); J.toast({ kind: 'ok', title: 'Link kopiert', body: url }); } catch { J.toast({ kind: 'ok', title: 'Link bereit', body: url }); }
+};
+J.act['remote-copy-pair'] = async () => {
+  const url = ST.remote?.url || '';
+  const code = ST.remote?.pairingCode || '';
+  if (!url || !code) return;
+  const pairUri = `tandem://pair?host=${encodeURIComponent(url)}&code=${encodeURIComponent(code)}`;
+  try { await navigator.clipboard.writeText(pairUri); J.toast({ kind: 'ok', title: 'iOS Pairing-Link kopiert', body: 'In TandemRemote öffnen oder als QR teilen.' }); } catch { J.toast({ kind: 'ok', title: 'iOS Pairing-Link bereit', body: pairUri }); }
 };
 J.act['remote-rotate'] = async () => {
   try { const res = await request('remote.rotate_code'); ST.remote = res.status || ST.remote; J.toast({ kind: 'ok', title: 'Neuer Gerätecode', body: res.pairingCode }); }

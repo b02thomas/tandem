@@ -559,6 +559,37 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       changed('thread', 'batch', 'you');
       return { ok: true, trashed: ids.length };
     },
+    'connectors.mute_sender': ({ id, sender = '', scope = 'sender' }) => {
+      const row = id ? (db.thread || []).find((t) => t.id === id) : null;
+      const target = String(sender || row?.from || '').trim().toLowerCase();
+      const emailMatch = target.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i);
+      const norm = emailMatch ? emailMatch[0].toLowerCase() : target;
+      const key = scope === 'domain' && norm.includes('@') ? '@' + norm.split('@')[1] : norm;
+      const prev = Array.isArray(saved.blockedSenders) ? [...saved.blockedSenders] : [];
+      if (key && !prev.some((x) => (typeof x === 'string' ? x : x.sender) === key)) {
+        prev.push({ sender: key, scope, addedAt: new Date().toISOString() });
+        saved.blockedSenders = prev;
+        try { storage?.setItem(SETTINGS_KEY, JSON.stringify(saved)); } catch {}
+        changed('setting', 'blockedSenders', 'you');
+      }
+      const before = (db.thread || []).length;
+      if (key) {
+        const needle = key.replace(/^@/, '');
+        db.thread = (db.thread || []).filter((t) => !String(t.from || '').toLowerCase().includes(needle));
+      }
+      const swept = before - (db.thread || []).length;
+      changed('thread', 'mute', 'you');
+      return { ok: true, sender: key, swept, unsubscribed: false, method: 'blocklist' };
+    },
+    'connectors.unmute_sender': ({ sender = '' }) => {
+      const norm = String(sender || '').trim().toLowerCase();
+      const prev = Array.isArray(saved.blockedSenders) ? saved.blockedSenders : [];
+      saved.blockedSenders = prev.filter((x) => (typeof x === 'string' ? x : x.sender) !== norm);
+      try { storage?.setItem(SETTINGS_KEY, JSON.stringify(saved)); } catch {}
+      changed('setting', 'blockedSenders', 'you');
+      return { ok: true, sender: norm };
+    },
+    'connectors.blocked_senders': () => ({ items: Array.isArray(saved.blockedSenders) ? saved.blockedSenders : [] }),
     'connectors.load_older': () => ({ ok: true, synced: 0 }),
     'mail.draft_with_context': ({ id }) => ({ ok: true, cardId: `card_${id}`, threadId: id, cites: [], styleNotes: [], priorCount: 0 }),
     'mail.cleanup_propose': () => ({ ok: true, proposed: 0, groups: [] }),

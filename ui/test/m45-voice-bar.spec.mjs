@@ -14,17 +14,17 @@ async function boot(page, lang) {
 }
 const voice = (page, data) => page.evaluate((d) => window.__emit('voice.state', d), data);
 
-for (const [lang, connecting, silent] of [
-  ['de', 'Verbinde…', 'Dein Mikrofon liefert keinen Ton. Ist es stumm geschaltet?'],
-  ['en', 'Connecting…', "Your microphone isn't sending any sound. Is it muted?"],
+for (const [lang, connecting, silent, listening] of [
+  ['de', 'Verbinde…', 'Dein Mikrofon liefert keinen Ton. Ist es stumm geschaltet?', 'Hört zu…'],
+  ['en', 'Connecting…', "Your microphone isn't sending any sound. Is it muted?", 'Listening…'],
 ]) test(`a call says it is connecting, then that it hears nothing, before it listens (${lang})`, async ({ page }) => {
   const errs = watchErrors(page);
   await boot(page, lang);
-  const field = page.locator('#ask-in'), label = page.locator('#voice-dock-lbl');
+  const field = page.locator('#ask-in'), label = page.locator('#ask-status');
   await voice(page, { state: 'connecting' });
   await expect(field).toHaveAttribute('placeholder', connecting);
   await expect(label).toHaveText(connecting);
-  await expect(page.locator('#voice-dock')).toHaveClass(/\bon\b/); // its stop button is there from the start
+  await expect(page.locator('#ask-stop')).toBeVisible(); // its stop button is there from the start
   await expect(page.locator('#orb')).not.toHaveClass(/\blistening\b/);
   await page.evaluate(async () => (await import('/core.js')).J.refresh()); // a page update during the call keeps it
   await expect(field).toHaveAttribute('placeholder', connecting);
@@ -33,9 +33,9 @@ for (const [lang, connecting, silent] of [
   await expect(label).toHaveText(silent);
   await voice(page, { state: 'listening' });
   await expect(page.locator('#orb')).toHaveClass(/\blistening\b/);
-  await expect(label).toContainText('Hört zu');
+  await expect(label).toHaveText(listening);
   await voice(page, { state: 'idle' });
-  await expect(page.locator('#voice-dock')).not.toHaveClass(/\bon\b/);
-  await expect(field).not.toHaveAttribute('placeholder', /Hört zu/);
+  await expect(page.locator('#ask-stop')).toBeHidden();
+  await expect(field).not.toHaveAttribute('placeholder', listening);
   expect(errs).toEqual([]);
 });

@@ -40,7 +40,7 @@ const setup = ({ tools = [], key = 'k', answer = null, newTurn, now } = {}) => {
     ask: async (opts) => { asks.push(opts); return answer; },
     toClassic: () => switched.push('classic'),
     anim: (name) => ({ tool: 'read', label: name }),
-    hangUpHint: 'tap ⌃⌥ to hang up',
+    hangUpKeys: () => '⌃⌥',
     newTurn, now,
   });
   return { t, call, uis, sends, asks, switched, agentEvents: () => uis.filter((m) => m.kind === 'agent').map((m) => m.e) };
@@ -54,7 +54,7 @@ const setup = ({ tools = [], key = 'k', answer = null, newTurn, now } = {}) => {
   assert.equal(call.open, true);
   assert.deepEqual(sends.filter((m) => m.type === 'live_capture'), [{ type: 'live_capture', on: true }]);
   call.pcm('AQACAA==');
-  assert.ok(uis.some((m) => m.kind === 'live' && m.state === 'listening' && /Live/.test(m.hint) && /hang up/.test(m.hint)));
+  assert.ok(uis.some((m) => m.kind === 'live' && m.state === 'listening' && m.keys === '⌃⌥'));
   assert.deepEqual(t.calls[0].sent.at(-1), { realtime: { audio: { data: 'AQACAA==', mimeType: 'audio/pcm;rate=16000' } } });
   await call.toggle();
   assert.equal(call.open, false);
@@ -371,6 +371,7 @@ const setup = ({ tools = [], key = 'k', answer = null, newTurn, now } = {}) => {
   assert.match(src, /\.on\('close', \(\) => \{[^]{0,200}liveCall\.hangUp\('quit'\)/);
   assert.match(src, /type: 'voice_config',[^\n]*live: voiceModeOf\(config\) === 'live'/);
   assert.match(src, /m\.type === 'live_toggle'\) \{ if \(voiceModeOf\(config\) === 'live'\)/, 'a tap only calls in Live mode');
+  assert.match(src, /m\.type === 'voice_stop'\) stopVoice\(liveCall,/, 'the stop button stops, it never opens a call');
   // "Hey Jarvis" in Live (wake word on): the helper reports live_wake, which opens a call like a tap when none is
   // open (and her last words have played out: wakeOk), and is ignored during one (never a hang-up).
   assert.match(src, /m\.type === 'live_wake'\) \{ if \(voiceModeOf\(config\) === 'live' && liveCall\.wakeOk\(\)\) \{ interruptQuietly\('live'\); speech\.stop\(\); liveCall\.toggle\(\)/, 'the wake word opens a Live call, never hangs one up');
@@ -471,6 +472,21 @@ const setup = ({ tools = [], key = 'k', answer = null, newTurn, now } = {}) => {
   assert.match(src, /m\.type === 'live_cancel'\) cancelHighlightOpen\(liveCall\)/);
   const rust = fs.readFileSync(new URL('../../desktop/src/voice.rs', import.meta.url), 'utf8');
   assert.match(rust, /Some\("live_cancel"\) => Some\(json!\(\{ "type": "live_cancel" \}\)\)/, 'the shell passes live_cancel straight to the sidecar');
+}
+
+// The workspace's stop button: it ends what is running and never starts anything.
+{
+  const { stopVoice } = await import('../livecall.mjs');
+  const press = (open, listening) => {
+    const did = [];
+    stopVoice({ hangUp: () => { if (open) did.push('hang up'); return open; } }, { listening, talkToggle: () => did.push('stop listening'), stop: () => did.push('stop task') });
+    return did;
+  };
+  assert.deepEqual(press(true, true), ['hang up'], 'a call: hung up, nothing else');
+  assert.deepEqual(press(true, false), ['hang up']);
+  assert.deepEqual(press(false, true), ['stop listening'], 'Classic listening: the mic goes off');
+  assert.deepEqual(press(false, false), ['stop task'], 'no call, a typed request is running: that one stops');
+  console.log('stop button tests: passed');
 }
 
 console.log('livecall tests passed');

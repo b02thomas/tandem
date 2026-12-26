@@ -8,8 +8,7 @@
 // neck stretching and splitting off with a couple of droplets, floats just under the notch and plays with the cursor
 // (the lens watches it, a click folds the reply away or opens it again), then rises back and melts
 // into the notch the same way. 'spread' widens sideways out of the notch instead.
-// While it speaks, a true
-// waveform of its own voice (voice-out.js samples) runs in the status slot; while it listens, one that follows the mic.
+// The sphere alone shows the voice, yours and its own; beside it is one short status in the app's language.
 // Screens without a notch get the same capsule hanging from the top edge, with nothing to hide in at rest.
 // The overlay is click-through, so the host asks Jarvis.notchHit(x, y) whether the cursor is over it.
 // API: Jarvis.notch.enabled (set by the host from the setting) .active .listen() .connect(words) .level(v) .heard(text) .think(text)
@@ -33,7 +32,7 @@
   const css = `
 .nc { --ink: ${INK}; --ink-2: rgba(244,244,245,.66); --ink-3: rgba(244,244,245,.42); --accent: var(--tandem-orb, ${ACCENT});
   --w: 180px; --h: 32px; --r: 0px; --f: ${FILLET}px;
-  --y: 0px; --gl: .4; --gr: .4; --glow-a: #60A5FA; --glow-b: #0070F3;
+  --y: 0px;
   position: fixed; top: var(--y); left: 50%; z-index: 9; box-sizing: border-box; width: var(--w); height: var(--h);
   transform-origin: 50% 0;
   /* Centred by its left edge (the host sets it from var(--w)), never a percentage translate: WebKit freezes those at
@@ -42,8 +41,8 @@
   font: 400 13px/20px -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif, "Martian Mono", "Jarvis Arabic";
   pointer-events: none; visibility: hidden; contain: layout style;
   transition: --w .46s cubic-bezier(.22, 1, .36, 1), --h .4s cubic-bezier(.22, 1, .36, 1), --r .4s cubic-bezier(.22, 1, .36, 1),
-    top .6s cubic-bezier(.3, 1.35, .5, 1), box-shadow .35s ease, --glow-a .6s ease, --glow-b .6s ease; }
-/* The size is animated through these (not width and height), so what's sized from them (the card, the glow's outline)
+    top .6s cubic-bezier(.3, 1.35, .5, 1), box-shadow .35s ease; }
+/* The size is animated through these (not width and height), so what's sized from them (the card)
    follows the shape frame by frame. */
 @property --w { syntax: '<length>'; inherits: true; initial-value: 180px; }
 @property --h { syntax: '<length>'; inherits: true; initial-value: 32px; }
@@ -56,10 +55,10 @@
 /* Drop: a floating pill, no fillets (the neck joins it to the notch instead), a shadow to lift it off the page. */
 .nc.drop::before, .nc.drop::after { display: none; }
 .nc.drop { background: #000; border-radius: var(--r); }
-.nc.drop.compact, .nc.drop.full { box-shadow: 0 12px 32px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .3), 0 0 0 1px rgba(120, 190, 255, .07); }
+.nc.drop.compact, .nc.drop.full { box-shadow: 0 12px 32px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .3), 0 0 0 1px rgba(255, 255, 255, .07); }
 .nc.drop.hot { cursor: pointer; }
 .nc.drop.full.hot { cursor: default; }
-/* Drop: the name on the left glow, the globe in the middle like a camera lens, the status on the right glow. */
+/* Drop: the name on the left, the globe in the middle like a camera lens, the status on the right. */
 .nc.drop .nc-row { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; padding: 0 18px; }
 .nc.drop .nc-mark { justify-self: start; }
 .nc.drop .nc-status { justify-self: end; color: #fff; }
@@ -69,17 +68,16 @@
 .nc.drop .nc-body { --cw: var(--w); top: 0; left: calc(50% - var(--cw) / 2); right: auto; width: var(--cw); padding: 14px 20px 16px;
   height: var(--row); overflow: hidden; box-sizing: border-box; opacity: 0;
   background: #000; border-radius: 22px; pointer-events: none;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .3), 0 0 0 1px rgba(120, 190, 255, .07), inset 0 1px 0 rgba(255, 255, 255, .06);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .3), 0 0 0 1px rgba(255, 255, 255, .07), inset 0 1px 0 rgba(255, 255, 255, .06);
   transition: opacity .12s ease .2s, --cw .32s cubic-bezier(.4, 0, .2, 1), height .3s cubic-bezier(.4, 0, .2, 1), top .32s cubic-bezier(.4, 0, .2, 1); }
 .nc.drop.full .nc-body { --cw: var(--bw, 440px); top: calc(var(--row) + 8px); height: var(--bh, auto); opacity: 1; pointer-events: auto;
   transition: opacity .1s ease, --cw .44s cubic-bezier(.22, 1, .36, 1), height .4s cubic-bezier(.22, 1, .36, 1), top .52s cubic-bezier(.3, 1.25, .5, 1); }
 @property --cw { syntax: '<length>'; inherits: false; initial-value: 0px; }
 .nc.drop .nc-text { width: calc(var(--bw, 440px) - 40px + var(--sb)); }
-/* The pill (its black, glow and contents) stays above the card while it slides out from under it. */
+/* The pill (its black and contents) stays above the card while it slides out from under it. */
 .nc.drop .nc-skin, .nc.drop .nc-row { z-index: 1; }
 .nc.drop .nc-skin { background: #000; }
-.nc.drop .nc-globe { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle, #0b1626 0, #000 72%);
-  box-shadow: 0 0 0 2px #070a12, 0 0 0 3.5px rgba(255, 255, 255, .08), inset 0 0 6px #000; }
+.nc.drop .nc-globe { width: 30px; height: 30px; border-radius: 50%; background: #000; box-shadow: 0 0 0 3.5px rgba(255, 255, 255, .07); }
 
 /* The concave corners either side, so the capsule flows out of the top edge instead of sitting under it. */
 .nc::before, .nc::after { content: ""; position: absolute; top: 0; width: var(--f); height: var(--f); pointer-events: none; }
@@ -108,22 +106,6 @@
 .nc.drop .nc-skin::after { content: ""; position: absolute; inset: 0; border-radius: inherit;
   background: linear-gradient(to bottom, rgba(255, 255, 255, .08), rgba(255, 255, 255, 0) 45%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07); }
-.nc-glow { position: absolute; top: calc(var(--row) * -.55); height: calc(var(--row) * 2.1); width: calc(var(--row) * 3.2); border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--glow-a) 70%, #fff), var(--glow-a) 22%,
-    color-mix(in srgb, var(--glow-b) 70%, transparent) 50%, transparent 100%);
-  filter: blur(9px); --k: var(--gl); opacity: calc(.3 + var(--k) * .7); transform: scale(calc(.85 + var(--k) * .25)); }
-.nc-glow.l { left: calc(var(--row) * -1.5); }
-.nc-glow.r { right: calc(var(--row) * -1.5); --k: var(--gr); }
-.nc:not(.drop) .nc-glow.l { left: calc(var(--f) - var(--row) * 1.5); }
-.nc:not(.drop) .nc-glow.r { right: calc(var(--f) - var(--row) * 1.5); }
-/* Each state has its colour: listening cyan, thinking indigo, responding blue, waiting for an OK a calm teal,
-   trouble amber. The colours ease from one to the next (registered properties, see @property below). */
-.nc[data-mode="listen"] { --glow-a: #7ff3ff; --glow-b: #1fa8ff; }
-.nc[data-mode="think"], .nc[data-mode="tool"] { --glow-a: #a9b6ff; --glow-b: #5a4dff; }
-.nc[data-mode="ask"] { --glow-a: #8ff5e0; --glow-b: #1fb5a0; }
-.nc[data-mode="error"] { --glow-a: #ffcf86; --glow-b: #ff6a2f; }
-@property --glow-a { syntax: '<color>'; inherits: true; initial-value: #6fd6ff; }
-@property --glow-b { syntax: '<color>'; inherits: true; initial-value: #2a6bff; }
 .nc-mark { flex: none; color: #FAFAFA; font: 600 13.5px/1 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif, "Martian Mono", "Jarvis Arabic";
   letter-spacing: -.015em; white-space: nowrap; }
 .nc:not(.drop) .nc-globe { order: -1; }
@@ -135,18 +117,11 @@
 /* desktop.html pins every canvas to the page's top-left (the sidekick's stage): not these. */
 .nc canvas { position: static; left: auto; top: auto; transform: none; will-change: auto; cursor: inherit; touch-action: auto; }
 .nc-globe { flex: none; width: 28px; height: 28px; }
-.nc-status { flex: none; display: flex; align-items: center; gap: 8px; color: var(--ink); text-shadow: 0 0 10px rgba(0, 30, 90, .55); white-space: nowrap; max-width: 300px;
+.nc-status { flex: none; display: flex; align-items: center; gap: 8px; color: var(--ink); white-space: nowrap; max-width: 300px;
   overflow: hidden; text-overflow: ellipsis; }
 .nc.full .nc-status { max-width: none; }
 .nc-label { display: inline-block; overflow: hidden; text-overflow: ellipsis; will-change: transform, opacity;
   font-size: 11px; line-height: 1.3; letter-spacing: .04em; text-transform: uppercase; }
-/* The waveform and the lens ease in when they appear. */
-@keyframes nc-in { from { opacity: 0; transform: scaleX(.3); } }
-.nc[data-mode="listen"] .nc-wave, .nc[data-mode="talk"] .nc-wave { animation: nc-in .32s cubic-bezier(.2, .8, .2, 1); }
-/* The waveform: the agent's own voice while it speaks, the mic while it listens. */
-.nc-wave { display: none; width: 64px; height: 24px; }
-.nc[data-mode="listen"] .nc-wave, .nc[data-mode="talk"] .nc-wave { display: block; }
-.nc[data-mode="talk"] .nc-label, .nc.drop[data-mode="listen"] .nc-label { display: none; }
 /* Liquid: while it pours out of the notch or melts back in, a bridge of liquid glass (the goo layer below) joins the
    capsule to the notch; the capsule stays solid, its contents come in once it has split off. */
 .nc.drop.liquid .nc-row, .nc.drop.liquid .nc-skin { opacity: 0; transition: opacity .12s ease; }
@@ -210,9 +185,9 @@
   sr.className = 'nc-sr';
   sr.setAttribute('role', 'status');
   const announce = (t) => { sr.textContent = ''; setTimeout(() => { sr.textContent = String(t ?? '').replace(/\*\*|__|`|^#+\s*/gm, ''); }, 60); };
-  el.innerHTML = '<div class="nc-skin" aria-hidden="true"><i class="nc-glow l"></i><i class="nc-glow r"></i></div>'
+  el.innerHTML = '<div class="nc-skin" aria-hidden="true"></div>'
     + '<div class="nc-row"><span class="nc-mark">Tandem</span><canvas class="nc-globe" aria-hidden="true"></canvas>'
-    + '<div class="nc-status"><canvas class="nc-wave" aria-hidden="true"></canvas><span class="nc-label"></span></div></div>'
+    + '<div class="nc-status"><span class="nc-label"></span></div></div>'
     + '<div class="nc-body"><p class="nc-text"></p><div class="nc-choices" hidden></div></div>';
   // The goo: blurred, then its alpha thresholded, so shapes that touch melt into one (metaballs). The notch, a tongue,
   // the pill and two droplets live in it while it pours out or melts back. It's drawn twice from the same shapes:
@@ -255,7 +230,7 @@
   document.fonts?.ready?.then(() => refit?.());
   document.fonts?.addEventListener?.('loadingdone', () => refit?.());
   const $ = (s) => el.querySelector(s);
-  const globe = $('.nc-globe'), label = $('.nc-label'), textEl = $('.nc-text'), choicesEl = $('.nc-choices'), wave = $('.nc-wave');
+  const globe = $('.nc-globe'), label = $('.nc-label'), textEl = $('.nc-text'), choicesEl = $('.nc-choices');
 
   // ---------- geometry ----------
   // The notch as the shell reported it (main.rs safe_js): left edge, width and height in this screen's CSS px.
@@ -344,11 +319,9 @@
   let raf = 0, last = 0;
   let lensLook = null; // where the sphere's light turns: the cursor, while it's near
 
-  // The status slot (the waveform or the words) changes with a little motion: the old content lifts and blurs away,
+  // The status words change with a little motion: the old content lifts and blurs away,
   // the pill starts resizing for the new content at once, and the new content settles in once there's room for it.
   const statusEl = $('.nc-status');
-  const labelShown = (m) => m !== 'talk' && !(drop() && m === 'listen');
-  const looks = (m, words) => `${m === 'listen' || m === 'talk' ? 'wave' : ''}|${labelShown(m) ? words : ''}`;
   // The status width a mode and words would take (laid out once, never painted).
   const statusWidthFor = (m, words) => {
     const keepM = el.dataset.mode, keepW = label.textContent;
@@ -363,8 +336,7 @@
     st.mode = m;
     const cur = swapTo ?? { mode: el.dataset.mode ?? '', words: label.textContent };
     const to = { mode: m ?? '', words: words ?? cur.words };
-    if (looks(to.mode, to.words) === looks(cur.mode, cur.words)) {
-      // Looks the same (the glow colour may still change): no motion.
+    if (to.words === cur.words) { // looks the same: no motion
       if (swapTo) swapTo = to; else settle(to);
       return;
     }
@@ -378,12 +350,12 @@
     const settleIn = () => {
       if (tok !== swapN) return;
       swapTo = null; settle(to);
-      if (looks(to.mode, to.words) === '|') return;
+      if (!to.words) return;
       // Growing: the pill gets a head start, so the words never spill past it.
       statusEl.animate?.([{ opacity: 0, filter: 'blur(3px)', transform: 'translateY(5px)' }, { opacity: 1, filter: 'blur(0)', transform: 'translateY(0)' }],
         { duration: 240, delay: grows ? 110 : 0, easing: 'cubic-bezier(.2, .8, .2, 1)', fill: 'backwards' });
     };
-    if (looks(cur.mode, cur.words) === '|') { settleIn(); return; } // nothing showing to fade away
+    if (!cur.words) { settleIn(); return; } // nothing showing to fade away
     const out = statusEl.animate?.([{ opacity: 1, filter: 'blur(0)', transform: 'translateY(0)' }, { opacity: 0, filter: 'blur(3px)', transform: 'translateY(-5px)' }], { duration: 120, easing: 'ease-in', fill: 'forwards' });
     if (!out) { settleIn(); return; }
     out.onfinish = () => { if (tok !== swapN) return; out.cancel(); settleIn(); };
@@ -481,89 +453,16 @@
     lens.draw(dt, { size: 28, state, theme: 'dark', opts: R.sphere, look: lensLook, level: playing ? R.voiceOut.level() : state === 'listen' ? st.mic : null });
   };
 
-  // ---------- the waveform ----------
-  const wctx = wave.getContext('2d');
-  const PTS = 36;
-  const wv = new Float32Array(PTS), wv2 = new Float32Array(PTS);
-  let wpeak = 0.2;
-  const drawWave = (t) => {
-    const dpr = devicePixelRatio || 1, W = 64, H = 24;
-    if (wave.width !== W * dpr) { wave.width = W * dpr; wave.height = H * dpr; }
-    wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    wctx.clearRect(0, 0, W, H);
-    const smp = R.voiceOut?.samples?.();
-    if (smp) {
-      // The real thing: the voice's last few milliseconds, each slice's strongest swing (sign kept), auto-gained
-      // so quiet and loud speech both fill the slot, eased frame to frame so it flows instead of flickering.
-      const seg = Math.floor(smp.length / PTS);
-      let pk = 0;
-      for (let i = 0; i < PTS; i++) {
-        let m = 0;
-        for (let j = i * seg; j < (i + 1) * seg; j++) if (Math.abs(smp[j]) > Math.abs(m)) m = smp[j];
-        wv2[i] = m; pk = Math.max(pk, Math.abs(m));
-      }
-      wpeak += (Math.max(0.1, pk) - wpeak) * (pk > wpeak ? 0.2 : 0.04);
-      // Neighbours blended in, then eased toward: it flows like a wave instead of flickering sample to sample.
-      for (let i = 0; i < PTS; i++) {
-        const v = (wv2[Math.max(0, i - 1)] + 2 * wv2[i] + wv2[Math.min(PTS - 1, i + 1)]) / 4 / wpeak;
-        wv[i] += (v - wv[i]) * 0.3;
-      }
-    } else {
-      // Listening: no samples from the mic here, so a wave whose height is the mic's level.
-      const a = st.mode === 'listen' ? 0.15 + st.mic * 0.85 : 0;
-      for (let i = 0; i < PTS; i++) {
-        const x = i / PTS, target = a * (0.6 * Math.sin(x * 13 + t * 7.3) + 0.4 * Math.sin(x * 29 - t * 11.1));
-        wv[i] += (target - wv[i]) * 0.3;
-      }
-    }
-    // Pinned to the middle line at both ends (a Hann taper), so it reads as one wave and not a cut-off clip.
-    const pt = (i, k) => [(i / (PTS - 1)) * W, H / 2 - wv[i] * k * (H / 2 - 2) * Math.sin(Math.PI * i / (PTS - 1)) ** 2];
-    const path = (k) => {
-      wctx.beginPath();
-      let [x0, y0] = pt(0, k);
-      wctx.moveTo(x0, y0);
-      for (let i = 1; i < PTS; i++) { const [x1, y1] = pt(i, k); wctx.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2); x0 = x1; y0 = y1; }
-      wctx.lineTo(x0, y0);
-    };
-    wctx.lineCap = 'round'; wctx.lineJoin = 'round';
-    // An echo underneath, flipped and dim, then the glow, then a bright core.
-    path(-0.55); wctx.strokeStyle = 'rgba(70, 140, 255, .35)'; wctx.lineWidth = 1.2; wctx.shadowBlur = 0; wctx.stroke();
-    path(1); wctx.strokeStyle = 'rgba(80, 170, 255, .55)'; wctx.lineWidth = 3.2; wctx.shadowColor = '#3d8bff'; wctx.shadowBlur = 8; wctx.stroke();
-    path(1); wctx.strokeStyle = '#e9fbff'; wctx.lineWidth = 1.3; wctx.shadowBlur = 0; wctx.stroke();
-  };
-
   const frame = (now) => {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (!el.classList.contains('on')) { raf = 0; return; }
     drawGlobe(dt);
     if (drop()) dropStep();
     else if (st.liq || goo.style.display === 'block') { st.liq = null; goo.style.display = 'none'; el.classList.remove('liquid'); }
-    // The glows, one each end:
-    // listening: both breathe with the mic; thinking: a slow light drifting from one end to the other;
-    // responding: both follow the voice, or flick softly with each word as text streams in; waiting for an OK: a slow
-    // calm pulse; at rest after the answer: low and still.
-    {
-      const t = now / 1000, speak = R.voiceOut?.playing?.(), m = st.mode;
-      let l, r;
-      if (m === 'listen') { const v = 0.22 + st.mic * 0.78; l = v * (0.92 + 0.08 * Math.sin(t * 5)); r = v * (0.92 + 0.08 * Math.sin(t * 5 + 2)); }
-      else if (speak) { const v = 0.25 + (R.voiceOut.level?.() ?? 0.4) * 0.75; l = r = v; }
-      else if (m === 'think' || m === 'tool') { const p = 0.5 + 0.5 * Math.sin(t * 1.9); l = 0.3 + 0.6 * p; r = 0.3 + 0.6 * (1 - p); }
-      else if (m === 'reply') { const flick = Math.exp(-(now - (st.tokAt ?? 0)) / 220); l = r = 0.5 + 0.35 * flick; }
-      else if (m === 'ask') { l = r = 0.5 + 0.18 * Math.sin(t * 2.2); }
-      else if (m === 'error') { l = r = 0.55; }
-      else { l = r = 0.45 + 0.04 * Math.sin(t * 1.1); }
-      const k = Math.min(1, dt * (m === 'listen' || speak ? 8 : 5));
-      st.gl = (st.gl ?? 0.3) + (l - (st.gl ?? 0.3)) * k;
-      st.gr = (st.gr ?? 0.3) + (r - (st.gr ?? 0.3)) * k;
-      el.style.setProperty('--gl', st.gl.toFixed(3));
-      el.style.setProperty('--gr', st.gr.toFixed(3));
-    }
-    // The waveform: the voice while it talks, the mic while it listens.
     const playing = R.voiceOut?.playing?.();
     // Gaps between voice chunks don't flip it back and forth: 'talk' holds for 400 ms of silence.
-    if (playing) { st.talkAt = now; if (st.mode !== 'listen' && st.mode !== 'talk' && st.mode !== 'error' && st.mode !== 'ask') setMode('talk', ''); }
+    if (playing) { st.talkAt = now; if (st.mode !== 'listen' && st.mode !== 'talk' && st.mode !== 'error' && st.mode !== 'ask') setMode('talk', R.t('Spricht', 'Speaking')); }
     else if (st.mode === 'talk' && now - (st.talkAt ?? 0) > 400) setMode('done', '');
-    if (st.mode === 'listen' || st.mode === 'talk') drawWave(now / 1000);
     // After the turn: stay while the voice plays or the cursor rests on it, then fold back in.
     if (st.open && st.lingerAt && !st.prompt) {
       const speaking = st.speech ? !R.voiceOut?.finished?.(st.speech) : playing;
@@ -742,7 +641,7 @@
     },
     get active() { return st.open; },
     listen() {
-      fresh(); setMode('listen', 'Listening'); render(); show();
+      fresh(); setMode('listen', R.t('Hört zu', 'Listening')); render(); show();
     },
     // A call that isn't up yet, or whose mic is silent: the words say which. Never looks like listening.
     connect(words) { fresh(); setMode('think', words || 'Connecting'); render(); show(); },
@@ -751,19 +650,19 @@
     // Where replies show: 'capsule' (default) or 'cursor' (the sidekick's bubble; the capsule shows the state only).
     replies: 'capsule',
     // Replies at the cursor: the capsule shows it's answering, the words are elsewhere.
-    replying() { st.tokAt = performance.now(); st.lingerAt = 0; if (st.mode !== 'talk') setMode('reply', 'Answering'); show(); },
+    replying() { st.tokAt = performance.now(); st.lingerAt = 0; if (st.mode !== 'talk') setMode('reply', R.t('Antwortet', 'Answering')); show(); },
     // The answer is being drawn on screen: the capsule folds its text away (one place for the answer) and says so.
     // A click on the pill still opens the text.
-    yieldTo(words) { st.folded = true; st.lingerAt = 0; setMode('tool', words || 'Showing you'); show(); refit(); },
+    yieldTo(words) { st.folded = true; st.lingerAt = 0; setMode('tool', words || R.t('Zeigt es dir', 'Showing you')); show(); refit(); },
     // A new request: clears the last reply, then thinks.
     begin() { fresh(); this.think(); },
     think(text) {
       if (closing() || st.lingerAt) fresh();
       st.lingerAt = 0;
-      if (st.mode !== 'tool' || text == null) setMode('think', 'Thinking');
+      if (st.mode !== 'tool' || text == null) setMode('think', R.t('Denkt nach', 'Thinking'));
       show();
     },
-    tool(words) { if (closing() || st.lingerAt) fresh(); st.lingerAt = 0; setMode('tool', words || 'Working'); show(); },
+    tool(words) { if (closing() || st.lingerAt) fresh(); st.lingerAt = 0; setMode('tool', words || R.t('Arbeitet', 'Working')); show(); },
     text(chunk) {
       if (closing()) fresh();
       st.lingerAt = 0;
@@ -784,8 +683,8 @@
     fail(message) {
       if (st.mode === 'listen' && st.open) return;
       if (closing()) fresh();
-      st.text = String(message ?? 'Something went wrong.'); st.speech = null;
-      setMode('error', 'Couldn’t finish'); render(); show(); linger(); announce(st.text);
+      st.text = String(message ?? R.t('Etwas ist schiefgegangen.', 'Something went wrong.')); st.speech = null;
+      setMode('error', R.t('Nicht geschafft', 'Couldn’t finish')); render(); show(); linger(); announce(st.text);
     },
     // A line on its own (a reminder, a greeting): out, said, back in.
     say(text) { if (R.notch._busy?.() && st.text) return; st.text = ''; this.text(text); this.done(); },
@@ -798,7 +697,7 @@
       st.prompt = me; st.lingerAt = 0; st.folded = false;
       st.reply = st.text; // the reply so far comes back once it's answered
       st.text = String(question ?? '');
-      setMode('ask', 'Needs your OK');
+      setMode('ask', R.t('Braucht dein OK', 'Needs your OK'));
       announce(st.text);
       choicesEl.textContent = '';
       choices.forEach((c, i) => {
@@ -808,7 +707,7 @@
         choicesEl.appendChild(b);
       });
       const keys = document.createElement('span');
-      keys.className = 'nc-keys'; keys.textContent = 'Y or N';
+      keys.className = 'nc-keys'; keys.textContent = R.t('Y oder N', 'Y or N');
       choicesEl.appendChild(keys);
       choicesEl.hidden = false;
       render(); show();

@@ -160,18 +160,19 @@ final class Wave {
 }
 
 struct SphereLook {
-    var stops: [[Double]] = [[150, 90, 20], [245, 165, 36], [255, 200, 90], [255, 236, 190]] // amber, the default
+    var stops: [[Double]] = [[74, 54, 34], [150, 112, 66], [206, 172, 122], [240, 226, 202]] // amber, the default
     var light = false
 }
 
-/// ui/sphere.js "mond" at its small size, in Core Graphics: points on a golden spiral, one side in the light.
+/// ui/sphere.js "mond" at its small size, in Core Graphics: points on a golden spiral, one side in the light. Its
+/// numbers (288 points, their size, 0.7 tempo, 1.05 and 1.25 light) are LOOK.mond there: change them together.
 final class SphereView: NSView {
     var look = SphereLook() { didSet { needsDisplay = true } }
     private var time = 1.0, spin = 0.6, turnSpeed = 0.22, level = 0.3, light = [0.2, 0.1], last = 0.0
     override var isFlipped: Bool { true } // y down, as on the page
 
-    private static let points: [(p: [Double], patch: Double)] = (0 ..< 180).map { i in
-        let y = 1 - 2 * (Double(i) + 0.5) / 180, r = sqrt(1 - y * y), a = Double.pi * (3 - sqrt(5)) * Double(i)
+    private static let points: [(p: [Double], patch: Double)] = (0 ..< 288).map { i in
+        let y = 1 - 2 * (Double(i) + 0.5) / 288, r = sqrt(1 - y * y), a = Double.pi * (3 - sqrt(5)) * Double(i)
         let p = [cos(a) * r, y, sin(a) * r], q = p.map { $0 * 1.7 }
         // The faint, uneven patches of the moon.
         return (p, max(0, fold(q[0], q[1], q[2], 3) * 0.72 + fold(q[0] * 2.1 + 3, q[1] * 2.1, q[2] * 2.1 - 5, 4.2) * 0.28))
@@ -187,9 +188,9 @@ final class SphereView: NSView {
         let t = uptime(), dt = min(0.1, t - last)
         last = t
         if !still {
-            time += dt
-            turnSpeed += ((thinking ? 0.7 : 0.22) - turnSpeed) * (1 - exp(-dt * 5))
-            spin += turnSpeed * dt
+            time += dt * 0.7
+            turnSpeed += ((thinking ? 0.7 : 0.22) - turnSpeed) * (1 - exp(-dt * 8))
+            spin += turnSpeed * dt * 0.7
         }
         level = thinking ? 0 : min(1, now * 1.3)
         light = still ? [-0.5, -0.45] : [cos(time * 0.5) * 0.7, sin(time * 0.63) * 0.55]
@@ -214,9 +215,9 @@ final class SphereView: NSView {
             for p in turned where (p.z >= 0) == front {
                 let k = max(0, min(1, ((p.x * l[0] + p.y * l[1] + p.z * l[2]) / m + 0.18) / 1.13)), lit = k * k * (3 - 2 * k)
                 let q = 2.5 / (2.5 - p.z * 0.45), r = px * (0.38 + level * 0.04) * q
-                let shade = max(0, 0.1 + lit * 2.75 - p.patch * lit * 0.9 + (look.light ? 0.75 : 0.45) + p.z * 0.45 - (front ? 0 : 0.25) + level * 0.8)
+                let shade = max(0, 0.1 + lit * 2.75 - p.patch * lit * 0.9 + (look.light ? 0.75 : 0.45) + p.z * 0.45 - (front ? 0 : 0.25) + level * 0.8) * (look.light ? 1.25 : 1.05)
                 let alpha = (0.544 + lit * 0.456) * (front ? 0.86 + 0.14 * p.z : 0.5 + p.z * 0.34)
-                let dot = max(0.6, px / 43) * (0.86 + lit * 0.2) * q * (0.86 + p.z * 0.24)
+                let dot = max(0.6, px / 43) / sqrt(1.6) * (0.86 + lit * 0.2) * q * (0.86 + p.z * 0.24)
                 g.setFillColor(color(shade, max(0, min(1, alpha))))
                 g.fillEllipse(in: CGRect(x: c + p.x * r - dot, y: c + p.y * r - dot, width: dot * 2, height: dot * 2))
             }

@@ -69,5 +69,10 @@
     "write": true,
     "gmail": { "slug": "GMAIL_CREATE_LABEL", "args": { "label_name": "name" } },
     "outlook": { "slug": "OUTLOOK_CREATE_MAIL_FOLDER", "args": { "display_name": "name" }, "const": { "return_existing_if_exists": true } }
+  },
+  "mail_mark_spam": {
+    "write": true,
+    "gmail": { "slug": "GMAIL_BATCH_MODIFY_MESSAGES", "args": { "messageIds": "message_ids" }, "const": { "addLabelIds": ["SPAM"], "removeLabelIds": ["INBOX"] }, "chunk": { "param": "messageIds", "size": 1000 } },
+    "outlook": { "slug": "OUTLOOK_BATCH_MOVE_MESSAGES", "args": { "message_ids": "message_ids" }, "const": { "destination_id": "junkemail" }, "chunk": { "param": "message_ids", "size": 20 } }
   }
 }

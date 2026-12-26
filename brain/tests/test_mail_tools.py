@@ -13,7 +13,17 @@ import pytest
 from tandem_brain.approval import ApprovedCall, running
 from tandem_brain.errors import CommandError
 from tandem_brain.store import Store
-from tandem_brain.tools.mail import CTA, PROVIDERS, WRITE_TOOLS, create_tools, describe_ask
+from tandem_brain.tools.mail import (
+    COMPOUND_WRITE_TOOLS,
+    CTA,
+    PROVIDERS,
+    WRITE_TOOLS,
+    create_tools,
+    describe_ask,
+    extract_one_click_unsubscribe,
+    is_sender_blocked,
+    normalize_blocked_sender,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = json.loads((Path(__file__).parent / "fixtures" / "composio_tools.json").read_text())
@@ -109,6 +119,7 @@ FULL = {
     "mail_organize": {"message_ids": ["m1", "m2"], "destination": "Label_7", "archive": True},
     "mail_trash": {"message_id": "m1"},
     "mail_create_folder": {"name": "Bewerbungen"},
+    "mail_mark_spam": {"message_ids": ["m1", "m2"]},
 }
 
 
@@ -194,8 +205,80 @@ async def test_gmail_archive_removes_the_inbox_label(store):
 
 
 def test_write_tools_are_exactly_the_providers_marked_write():
-    assert WRITE_TOOLS == {name for name, spec in PROVIDERS.items() if spec["write"]}
+    assert WRITE_TOOLS == ({name for name, spec in PROVIDERS.items() if spec["write"]} | COMPOUND_WRITE_TOOLS)
     assert "mail_draft" not in WRITE_TOOLS
+
+
+def test_extract_one_click_unsubscribe_requires_rfc8058_headers():
+    assert extract_one_click_unsubscribe([
+        {"name": "List-Unsubscribe", "value": "<mailto:u@example.com>, <https://lists.example.com/unsub?id=1>"},
+        {"name": "List-Unsubscribe-Post", "value": "List-Unsubscribe=One-Click"},
+    ]) == "https://lists.example.com/unsub?id=1"
+    # Without List-Unsubscribe-Post, never returns a URL to blindly hit.
+    assert extract_one_click_unsubscribe([
+        {"name": "List-Unsubscribe", "value": "<https://lists.example.com/unsub?id=1>"},
+    ]) is None
+    # Non-HTTPS URL is rejected.
+    assert extract_one_click_unsubscribe([
+        {"name": "List-Unsubscribe", "value": "<http://lists.example.com/unsub>"},
+        {"name": "List-Unsubscribe-Post", "value": "List-Unsubscribe=One-Click"},
+    ]) is None
+
+
+def test_blocked_sender_matching_handles_sender_and_domain():
+    assert normalize_blocked_sender("Promo <news@shop.example.com>", "sender") == "news@shop.example.com"
+    assert normalize_blocked_sender("Promo <news@shop.example.com>", "domain") == "@shop.example.com"
+    blocked = [{"sender": "news@shop.example.com"}, {"sender": "@spammer.example"}]
+    assert is_sender_blocked("News <news@shop.example.com>", blocked)
+    assert is_sender_blocked("any@sub.spammer.example", blocked)
+    assert not is_sender_blocked("friend@legit.example", blocked)
+
+
+async def test_mail_mute_sender_requires_approval_sweeps_spam_and_blocks(store, monkeypatch):
+    class MuteSenses(Senses):
+        async def call(self, method, path, body):
+            if path == "/composio/execute":
+                self.calls.append(body)
+                if body["slug"] == "GMAIL_FETCH_EMAILS":
+                    return {"successful": True, "data": {"messages": [{"messageId": "m1"}, {"messageId": "m2"}]}}
+                if body["slug"] == "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID":
+                    return {"successful": True, "data": {"payload": {"headers": [
+                        {"name": "List-Unsubscribe", "value": "<https://lists.example.com/unsub>"},
+                        {"name": "List-Unsubscribe-Post", "value": "List-Unsubscribe=One-Click"},
+                    ]}}}
+                return {"successful": True, "data": {"slug": body["slug"]}}
+            return await super().call(method, path, body)
+
+    unsub_calls = []
+
+    async def fake_unsub(url):
+        unsub_calls.append(url)
+        return True
+
+    monkeypatch.setattr("tandem_brain.tools.mail.perform_one_click_unsubscribe", fake_unsub)
+    store.apply({"entity": "thread", "op": "insert", "data": {
+        "id": "gmail:ca_g:t1", "src": "gmail", "acct": "ca_g",
+        "from": "Offers <promo@noisy.example>", "subj": "Sale", "snip": "", "body": "",
+        "time": "2026-12-25T10:00:00Z", "unread": True, "score": -20, "why": [], "route": None,
+    }})
+    senses = MuteSenses()
+    made = {fn.__name__: fn for fn in create_tools(store, Client(senses))}
+
+    with pytest.raises(CommandError, match="Approval-Card"):
+        await made["mail_mute_sender"](account="ca_g", sender="promo@noisy.example")
+
+    with approved("mail_mute_sender", "c_mute"):
+        out = json.loads(await made["mail_mute_sender"](account="ca_g", sender="Offers <promo@noisy.example>", scope="domain"))
+
+    assert out["ok"] is True
+    assert out["sender"] == "@noisy.example"
+    assert out["swept"] == 2
+    assert out["localRemoved"] == 1
+    assert out["unsubscribed"] is True
+    assert unsub_calls == ["https://lists.example.com/unsub"]
+    assert any(c["slug"] == "GMAIL_BATCH_MODIFY_MESSAGES" and c["arguments"]["addLabelIds"] == ["SPAM"] and c["arguments"]["removeLabelIds"] == ["INBOX"] for c in senses.calls)
+    assert store.read({"entity": "thread", "id": "gmail:ca_g:t1"}) == []
+    assert any(x["sender"] == "@noisy.example" for x in store.settings_get().get("blockedSenders") or [])
 
 
 def test_describe_ask_shows_what_will_leave_the_mac(store):

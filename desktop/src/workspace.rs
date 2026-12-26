@@ -113,6 +113,17 @@ pub(crate) fn visible(app: &AppHandle) -> bool {
     app.get_webview_window(WORKSPACE_LABEL).is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 
+/// How loud it is (0 to 1), for the ask bar's sphere: "mic" is the user, "voice" is Tandem speaking.
+pub(crate) fn voice_level(app: &AppHandle, from: &str, v: f64) {
+    if let Some(w) = app.get_webview_window(WORKSPACE_LABEL).filter(|w| w.is_visible().unwrap_or(false)) {
+        let _ = w.eval(&voice_level_js(from, v));
+    }
+}
+
+fn voice_level_js(from: &str, v: f64) -> String {
+    format!("window.__voiceLevel&&__voiceLevel({})", json!({ "from": from, "v": v }))
+}
+
 pub(crate) fn hide(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(WORKSPACE_LABEL) {
         let _ = w.hide();

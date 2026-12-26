@@ -93,8 +93,18 @@ def gateway(
     ui_dir: Path | None = None,
     hostname: str | None = None,
     screen: HostScreenSession | None = None,
+    upstream_resolver=None,
 ):
-    headers = {"Authorization": "Bearer " + token}
+    def current_upstream() -> tuple[str, str]:
+        if upstream_resolver is not None:
+            try:
+                resolved = upstream_resolver()
+                if resolved and resolved[0] and resolved[1]:
+                    return resolved
+            except Exception:
+                pass
+        return brain, token
+
     start = time.monotonic()
     busy = asyncio.Lock()
     idempotent_results: dict[str, dict] = {}
@@ -112,6 +122,10 @@ def gateway(
                 return True, dev
         bearer = _extract_bearer(conn.headers)
         if bearer:
+            if devices is not None:
+                dev = devices.verify_session(bearer)
+                if dev is not None:
+                    return True, dev
             if hmac.compare_digest(bearer.encode(), pairing.encode()):
                 return True, {"id": "legacy-bearer", "label": "Bearer client"}
             if devices is not None and devices.verify_pairing_bearer(bearer):
@@ -176,7 +190,10 @@ def gateway(
             dev, raw_session = devices.pair(code, label=label, user_agent=ua)
         except CommandError as exc:
             return JSONResponse({"error": str(exc)}, 401)
-        resp = JSONResponse({"ok": True, "device": dev, "host": host_label}, headers={"Cache-Control": "no-store"})
+        resp = JSONResponse(
+            {"ok": True, "device": dev, "host": host_label, "sessionToken": raw_session},
+            headers={"Cache-Control": "no-store"},
+        )
         resp.set_cookie(
             SESSION_COOKIE,
             raw_session,
@@ -190,8 +207,9 @@ def gateway(
 
     async def auth_logout(request):
         cookie = request.cookies.get(SESSION_COOKIE, "")
-        if devices is not None and cookie:
-            dev = devices.verify_session(cookie)
+        token_val = cookie or _extract_bearer(request.headers)
+        if devices is not None and token_val:
+            dev = devices.verify_session(token_val)
             if dev and dev.get("id"):
                 devices.revoke(dev["id"])
                 await disconnect_device(dev["id"])
@@ -222,7 +240,8 @@ def gateway(
         ready = bool(workers_ready())
         brain_ok = False
         if ready:
-            async with httpx.AsyncClient(base_url=brain, headers=headers, trust_env=False, timeout=3) as client:
+            up_brain, up_token = current_upstream()
+            async with httpx.AsyncClient(base_url=up_brain, headers={"Authorization": "Bearer " + up_token}, trust_env=False, timeout=3) as client:
                 try:
                     res = await client.get("/health", timeout=2)
                     brain_ok = res.status_code == 200
@@ -287,10 +306,11 @@ def gateway(
         await ws.accept()
         bucket = active_sockets.setdefault(device_id, set())
         bucket.add(ws)
-        upstream_url = _brain_ws_url(brain)
+        up_brain, up_token = current_upstream()
+        upstream_url = _brain_ws_url(up_brain)
         try:
-            async with websockets.connect(upstream_url, open_timeout=5, max_size=4 * 1024 * 1024) as upstream:
-                await upstream.send(json.dumps({"token": token}))
+            async with websockets.connect(upstream_url, open_timeout=5, max_size=16 * 1024 * 1024) as upstream:
+                await upstream.send(json.dumps({"token": up_token}))
 
                 async def client_to_upstream():
                     while True:
@@ -337,7 +357,8 @@ def gateway(
             return JSONResponse({"error": "Login required"}, 401)
         if not workers_ready():
             return JSONResponse({"error": "Service is restarting"}, 503)
-        async with httpx.AsyncClient(base_url=brain, headers=headers, trust_env=False, timeout=120) as client:
+        up_brain, up_token = current_upstream()
+        async with httpx.AsyncClient(base_url=up_brain, headers={"Authorization": "Bearer " + up_token}, trust_env=False, timeout=120) as client:
             try:
                 if request.method == "GET":
                     if request.url.path == "/jobs":
@@ -442,22 +463,29 @@ def main():
     pair = devices.ensure_pairing_code()
     ui_dir = _resolve_ui_dir(args.app.resolve(), args.ui_dir)
 
-    # Live-sync attach mode: proxy directly to the already running Desktop Brain (no duplicate DB/worker).
+    # Live-sync attach mode: proxy directly to the already running Desktop Brain (re-reads bridge.json dynamically).
     if attach_home is not None:
         bridge_file = attach_home / "Data" / "bridge.json"
-        if not bridge_file.is_file():
-            parser.error(f"No running Brain descriptor at {bridge_file}. Open Tandem Desktop first.")
-        meta = json.loads(bridge_file.read_text(encoding="utf-8"))
-        brain_port = int(meta["port"])
-        token = str(meta["token"])
+
+        def resolve_attach_upstream() -> tuple[str, str]:
+            meta = json.loads(bridge_file.read_text(encoding="utf-8"))
+            return f"http://127.0.0.1:{int(meta['port'])}", str(meta["token"])
+
+        init_brain, init_token = ("http://127.0.0.1:0", "")
+        if bridge_file.is_file():
+            try:
+                init_brain, init_token = resolve_attach_upstream()
+            except Exception:
+                pass
         print(f"Local companion (LIVE SYNC -> {attach_home}) http://127.0.0.1:{args.port} · pairing file {devices.code_path}", flush=True)
         app = gateway(
-            f"http://127.0.0.1:{brain_port}",
-            token,
+            init_brain,
+            init_token,
             pair,
-            workers_ready=lambda: True,
+            workers_ready=lambda: bridge_file.is_file(),
             devices=devices,
             ui_dir=ui_dir,
+            upstream_resolver=resolve_attach_upstream,
         )
         uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
         return
