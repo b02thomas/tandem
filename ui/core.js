@@ -98,6 +98,11 @@ const P = {
   share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98"/>',
   checkSq: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m9 12 2 2 4-4"/>',
   star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
+  arrowUp: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+  git: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/>',
+  layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+  alert: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
 };
 J.icons = P;
 J.APPNAME = 'Tandem';
@@ -533,11 +538,20 @@ function renderAsk() {
       : (typeof p.askPh === 'function' ? p.askPh() : p.askPh) || J.t('Frag Tandem zu dieser Seite…', 'Ask Tandem about this page…');
   $('#ask-in').placeholder = O.voicePh || ph; // a call's state stays through page updates
   $('#ask-in').disabled = !!chatAgent?.archived;
-  const askSend = $('#ask button[type="submit"]');
-  if (askSend) askSend.textContent = J.t('Senden', 'Send');
+  const askSend = $('#ask-send');
+  if (askSend) {
+    const lbl = J.t('Senden', 'Send');
+    askSend.setAttribute('aria-label', lbl);
+    askSend.title = lbl;
+    const hasVal = !!($('#ask-in')?.value || '').trim();
+    askSend.classList.toggle('is-ready', hasVal && !$('#ask-in')?.disabled);
+    askSend.disabled = !!$('#ask-in')?.disabled;
+  }
   const stop = $('#ask-stop');
-  stop.hidden = !O.voicePh;
-  stop.title = J.t('Stoppen', 'Stop'); stop.setAttribute('aria-label', stop.title);
+  if (stop) {
+    stop.hidden = !O.voicePh;
+    stop.title = J.t('Stoppen', 'Stop'); stop.setAttribute('aria-label', stop.title);
+  }
   // T19.7: the agent's pinned context file sits in the input as a chip; × unpins it (agents.set_context null).
   const ctx = chatAgent && !chatAgent.archived ? (chatAgent.context || [])[0] : '';
   let chip = $('#ask-ctx');
@@ -547,7 +561,12 @@ function renderAsk() {
     chip.innerHTML = `${J.ic('pin', 11)}<span title="${J.t('Wird bei jedem Lauf zuerst gelesen', 'Read first in every run')}">${esc(ctx)}</span><button type="button" data-act="ctx-clear" data-agent="${esc(chatAgent.id)}" title="${J.t('Kontext lösen', 'Unpin context')}" aria-label="${J.t('Kontext lösen', 'Unpin context')}">${J.ic('x', 11)}</button>`;
   }
   const kbd = $('#ask-talk-kbd');
-  if (kbd) kbd.textContent = `${formatTalkChord(J.S.hotkeys?.talk)} ${J.t('Sprechen', 'talk')}`;
+  if (kbd) {
+    const chord = formatTalkChord(J.S.hotkeys?.talk);
+    const listening = O.listening || $('#ask')?.dataset.voice === 'listening';
+    kbd.classList.toggle('on', listening);
+    kbd.innerHTML = `${J.ic('mic', 14)}<span>${listening ? J.t('Hört zu…', 'Listening…') : J.t('Sprechen', 'Talk')}</span><kbd>${esc(chord)}</kbd>`;
+  }
 }
 const hideReply = () => $('#reply').classList.remove('show');
 J.reply = (html, steps = []) => {
@@ -558,7 +577,7 @@ J.reply = (html, steps = []) => {
 J.act['hide-reply'] = hideReply;
 J.act['tog-only'] = (el) => el.classList.toggle('on');
 function submitAsk(e) {
-  e.preventDefault(); const inp = $('#ask-in'); const t = inp.value.trim(); if (!t) return; inp.value = ''; AM.dismissed = null; closeMention();
+  e.preventDefault(); const inp = $('#ask-in'); const t = inp.value.trim(); if (!t) return; inp.value = ''; $('#ask-send')?.classList.remove('is-ready'); AM.dismissed = null; closeMention();
   if (J.S.page === 'chat') return J.chatSend(t);
   const p = J.pages[J.S.page]; const r = p.ask ? p.ask(t) : null;
   if (r === false) return;
@@ -655,6 +674,7 @@ function withSkills(draw) {
   });
 }
 J.inp['ask'] = (el) => {
+  $('#ask-send')?.classList.toggle('is-ready', !!el.value.trim() && !el.disabled);
   const seq = ++AM.seq;
   if (J.S.page !== 'chat') return closeMention();
   const raw = el.value.trimStart();

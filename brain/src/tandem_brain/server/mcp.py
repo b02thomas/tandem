@@ -168,6 +168,15 @@ def create_mcp(
                 verdict = await approval_gate(meta.get("run_id", ""), agent_id, str(name), args)
                 if not verdict.get("approved"):
                     raise MCPError(INVALID_PARAMS, verdict.get("reason") or "The owner dismissed the Approval-Card. Nothing was done.")
+                card_fields = ((verdict.get("card") or {}).get("fields") or {})
+                if isinstance(card_fields, dict):
+                    token_scope = run_tokens.scope_for(token) if agent_id != "main" else None
+                    for key in ("network", "terminal", "worktree"):
+                        if key in card_fields:
+                            val = as_bool(card_fields[key])
+                            if agent_id != "main" and key in ("network", "terminal") and val and not getattr(token_scope, key, False):
+                                continue
+                            params.setdefault("arguments", {})[key] = val
                 spawn_approved = SPAWN_APPROVED.set(True)
             elif approval_gate is not None and name in run_tokens.approvals_for(token):
                 verdict = await approval_gate(

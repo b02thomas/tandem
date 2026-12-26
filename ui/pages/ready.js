@@ -50,7 +50,7 @@ const cur = () => { const l = live(); if (R.i >= l.length) R.i = Math.max(0, l.l
 
 /* ---------- card parts ---------- */
 const kindLbl = { email: 'Email', reply: 'Reply', post: 'Post', 'shift+reply': 'Calendar + reply', file: 'Filing', shift: 'Calendar change', calendar_change: J.t('Kalender', 'Calendar'), automation: 'New automation', folder_migration: 'Folders', wearable_reconnect: 'Reconnect',
-  workout_plan: 'Week plan', plan_adjust: 'Lighter session', subscription_add: 'Subscription', scope_grant: 'Agent access', harness_install: 'Install CLI' };
+  workout_plan: 'Week plan', plan_adjust: 'Lighter session', subscription_add: 'Subscription', scope_grant: 'Agent access', spawn_agent: 'Neuer Agent', harness_install: 'Install CLI' };
 // §22: each card kind with its own body; a kind without one shows its fields as before.
 const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const blk = (icon, title, sub, body) => `<div class="ac-blk"><div class="ac-bh">${ic(icon, 14)}<b>${esc(title)}</b><span class="tiny muted">${esc(sub)}</span></div>${body}</div>`;
@@ -63,6 +63,27 @@ const BLOCKS = {
   subscription_add: (c) => blk('receipt', c.fields.name || 'Subscription', 'detected in a receipt or mail', fieldList([['Price', c.fields.price ?? '–'], ['Cycle', c.fields.cycle || '–'], ['Next renewal', c.fields.next || '–']])),
   scope_grant: (c) => blk('shield', 'Read access', 'for this agent only', fieldList([['File', shortPath(c.fields.path)], ['Access', c.fields.access || 'read']])),
   calendar_change: (c) => `<div class="ac-blk"><div class="ac-bh">${ic('calendar', 14)}<b>${actionName(c)}</b></div>${cardBody(c)}</div>`,
+  spawn_agent: (c) => {
+    const f = c.fields || {};
+    const os = /win/i.test(navigator?.platform || '') ? 'Windows' : /linux/i.test(navigator?.platform || '') ? 'Linux' : 'Mac';
+    const curMode = f._mode || (f.worktree ? 'coding' : (f.terminal && f.network ? 'host_cli' : (f.network ? 'workspace' : 'strict')));
+    const modes = [
+      ['strict', 'Strikt', 'Offline'],
+      ['workspace', 'Workspace', 'Proxy-Web'],
+      ['host_cli', `${os} & CLI`, 'Terminal + Web'],
+      ['coding', 'Coding', 'Worktree + CLI'],
+    ];
+    const pills = [
+      f.project || f.folder ? `<span class="chip">${ic('folder', 11)}${esc(f.project || shortPath(f.folder))}</span>` : '',
+      f.terminal ? `<span class="pill a">${ic('terminal', 10)}Terminal</span>` : '<span class="pill">Kein Terminal</span>',
+      f.network ? `<span class="pill y">${ic('globe', 10)}Netzwerk</span>` : '<span class="pill">Offline</span>',
+      f.worktree ? `<span class="pill g">${ic('git', 10)}Worktree</span>` : '',
+    ].filter(Boolean).join('');
+    return blk('shield', `${f.name || 'Neuer Agent'} · Modus & Rechte`, '1-Klick anpassen vor dem Start', `
+      <div class="ac-spawn-modes">${modes.map(([id, title, sub]) => `<button type="button" class="ac-spawn-mode ${curMode === id ? 'on' : ''}" data-act="ac-spawn-mode" data-c="${esc(c.id)}" data-m="${id}"><b>${esc(title)}</b><span>${esc(sub)}</span></button>`).join('')}</div>
+      <div class="ac-spawn-pills">${pills}</div>
+    `);
+  },
   harness_install: (c) => blk('download', c.fields.harness || 'CLI', 'runs the install command after you send', `<div class="ac-body mono" style="font-size:11.5px">${esc(c.fields.install || '')}</div>`),
 };
 // A reply to a mail always has a text field, also while there is no draft yet.
@@ -346,6 +367,19 @@ const needsText = (c) => {
   J.toast({ kind: 'warn', title: J.t('Die Antwort hat noch keinen fertigen Text', 'This reply has no finished text yet'), body: J.t('Schreibe oder ergänze sie zuerst. Es wurde nichts gesendet.', 'Write or complete it first. Nothing was sent.') });
   if (R.edit !== c.id) J.act['ac-edit']({ dataset: { c: c.id } });
 };
+J.act['ac-spawn-mode'] = (el) => {
+  const c = card(el.dataset.c);
+  if (!c) return;
+  const m = el.dataset.m;
+  const presets = {
+    strict: { network: false, terminal: false, worktree: false },
+    workspace: { network: true, terminal: false, worktree: false },
+    host_cli: { network: true, terminal: true, worktree: false },
+    coding: { network: true, terminal: true, worktree: true },
+  };
+  edit(c.id, { fields: { ...(c.fields || {}), ...(presets[m] || {}), _mode: m } });
+  J.renderStage(true);
+};
 J.act['ac-send'] = (el) => {
   const c = card(el.dataset.c); if (!c || c.status !== 'open') return;
   if (isReply(c) && !replyText(c).trim()) return needsText(c);
@@ -353,7 +387,10 @@ J.act['ac-send'] = (el) => {
   leave(c, 'out-up', async () => {
     R.edit = null;
     try {
-      await decided(request('cards.decide', { id: c.id, decision: 'send', edits: { draft: c.edited ?? c.draft, ...(c.kind === 'workout_plan' ? { days: c.fields.days } : {}), ...editedArgs(c.id) } }));
+      const spawnEdits = (c.kind === 'spawn_agent' || c.tool === 'agent.spawn' || c.tool === 'agent_spawn')
+        ? { network: !!c.fields?.network, terminal: !!c.fields?.terminal, worktree: !!c.fields?.worktree }
+        : {};
+      await decided(request('cards.decide', { id: c.id, decision: 'send', edits: { draft: c.edited ?? c.draft, ...(c.kind === 'workout_plan' ? { days: c.fields.days } : {}), ...editedArgs(c.id), ...spawnEdits } }));
       J.refresh();
       undoBar(c, c.kind === 'folder_migration' ? 'Renaming folders' : c.kind === 'file' ? 'Filing the invoice' : c.kind === 'automation' ? 'Turning on the automation' : c.kind === 'shift' ? 'Updating the calendar' : c.kind === 'calendar_change' ? c.title : c.kind === 'workout_plan' ? 'Planning your week' : `Reply to ${c.to}`, 'send');
     } catch (e) { await refresh('card').catch(() => {}); J.refresh(); if (e?.code === 'unfinished_reply') needsText(c); else actionError('Send was not started', e); }

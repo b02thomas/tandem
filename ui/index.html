@@ -4,8 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tandem">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.json">
 <title>Tandem</title>
 <link rel="stylesheet" href="tokens.css">
@@ -42,9 +44,9 @@
           <span class="orb-dock" id="orb-dock" title="Click the orb to talk"></span>
           <span class="vh" id="ask-status" role="status"></span>
           <input id="ask-in" data-in="ask" placeholder="Ask Tandem…" role="combobox" aria-autocomplete="list" aria-controls="mention" aria-expanded="false">
-          <button type="button" class="kbd" id="ask-talk-kbd" data-act="orb" title="Start or stop voice">⌥⌘ talk</button>
+          <button type="button" class="ask-mic" id="ask-talk-kbd" data-act="orb" title="Sprechen starten oder stoppen"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg><span>Sprechen</span><kbd>⌥⌘</kbd></button>
           <button type="button" class="ask-stop" id="ask-stop" data-act="voice-stop" hidden><i aria-hidden="true"></i></button>
-          <button class="btn p sm" type="submit">Send</button>
+          <button class="ask-send" id="ask-send" type="submit" aria-label="Senden" title="Senden"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
         </form>
       </div>
     </main>

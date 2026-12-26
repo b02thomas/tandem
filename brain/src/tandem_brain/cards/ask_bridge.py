@@ -102,6 +102,10 @@ def _decision(card: dict[str, Any]) -> str | dict[str, Any]:
     fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
     args = approved_args(card)
     if args is not None and card.get("tool"):
+        if card.get("kind") == "spawn_agent" or card.get("tool") in {"agent.spawn", "agent_spawn"}:
+            for key in ("network", "terminal", "worktree"):
+                if key in fields and bool(fields[key]) != bool(args.get(key)):
+                    args = {**args, key: bool(fields[key])}
         return "yes" if args == fields["args"] else {"type": "edit", "edited_action": {"name": card["tool"], "args": args}}
     edited_action = fields.get("edited_action")
     if edited_action is None and isinstance(card.get("draft"), str):

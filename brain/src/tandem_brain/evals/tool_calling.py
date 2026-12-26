@@ -153,12 +153,17 @@ def stand_ins(home: Path, store: Store) -> tuple[Callable[..., Any], ...]:
     from tandem_brain.cards import Cards
     from tandem_brain.main import cards_tool, memory_tools
     from tandem_brain.memory import Memory
+    from tandem_brain.server.run_tokens import RunTokens
     from tandem_brain.tools.agents_tools import create_tools as agent_tools
     from tandem_brain.tools.mail import create_tools as mail_tools
+    from tandem_brain.tools.orca_tools import create_orca_commands_and_tools
     from tandem_brain.tools.registry import create_registry
+    from tandem_brain.tools.shell import create_tools as shell_tools
     from tandem_brain.tools.web import create_tools as web_tools
 
     cards = Cards(home, store)
+    git_read_tools, terminal_shell_tools = shell_tools(home, RunTokens())
+    _, orca_agent_tools = create_orca_commands_and_tools(home, store)
     return tuple(_stand_in(fn) for fn in (
         *create_registry(store, home=home).functions,
         cards_tool(cards),
@@ -166,6 +171,9 @@ def stand_ins(home: Path, store: Store) -> tuple[Callable[..., Any], ...]:
         *mail_tools(store, None),
         *web_tools(),
         *agent_tools(home, store, harness=None, chat=None, agent_cmds_getter=dict),
+        *git_read_tools,
+        *terminal_shell_tools,
+        *orca_agent_tools,
     ))
 
 

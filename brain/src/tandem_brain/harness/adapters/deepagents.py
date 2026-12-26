@@ -18,24 +18,70 @@ from langgraph.types import Command
 
 from tandem_brain.folders import ReadOnly
 from tandem_brain.harness.adapters.tool_guard import tool_middleware
+from tandem_brain.harness.steps import format_tool_label, summarize_tool_result
+from tandem_brain.safety.policy import is_secret_path
 
 
 class _GuardedBackend(FilesystemBackend):
-    """A scope folder where nothing in a Second Brain's sources/ is ever written, edited or removed (§17). It checks the
-    real path a call leads to against the rule Scope uses, so every spelling the disk treats as the same, links and a
-    scope above the brain are covered; a folder can be removed when it holds nothing locked."""
+    """A scope folder where nothing in a Second Brain's sources/ is ever written, edited or removed (§17), and
+    protected secret paths (~/.ssh, ~/.aws, Keychains, .env, etc.) are never read or written."""
 
-    def __init__(self, *, rule: ReadOnly, **kwargs: Any):
+    def __init__(self, *, rule: ReadOnly, allow_secrets: frozenset[str] = frozenset(), **kwargs: Any):
         super().__init__(**kwargs)
         self._rule = rule
+        self._allow_secrets = allow_secrets
+
+    def _secret_refusal(self, file_path: str) -> str | None:
+        try:
+            target = self._resolve_path(file_path)
+        except (OSError, RuntimeError, ValueError):
+            return None
+        return f"Error: '{file_path}' is a protected secret path" if is_secret_path(target, allow_secrets=self._allow_secrets) else None
 
     def _refusal(self, file_path: str, *, tree: bool = False) -> str | None:
+        if (sec := self._secret_refusal(file_path)):
+            return sec
         try:
             target = self._resolve_path(file_path)
         except (OSError, RuntimeError, ValueError):
             return None  # the base call reports the bad path itself
+        if "sources" in self._allow_secrets:
+            return None
         locked = self._rule.locks_tree(target) if tree and target.is_dir() and not target.is_symlink() else self._rule.locks(target)
         return f"Error: '{file_path}' is in sources/, which is read-only" if locked else None
+
+    def read(self, file_path: str, *args: Any, **kwargs: Any) -> Any:
+        if (sec := self._secret_refusal(file_path)):
+            return sec
+        return super().read(file_path, *args, **kwargs)
+
+    def ls(self, path: str) -> Any:
+        if (sec := self._secret_refusal(path)):
+            return []
+        res = super().ls(path)
+        if isinstance(res, list):
+            return [item for item in res if not (isinstance(item, dict) and self._secret_refusal(str(item.get("path") or "")))]
+        return res
+
+    def glob(self, pattern: str, path: str = "/") -> Any:
+        if (sec := self._secret_refusal(path)):
+            return []
+        res = super().glob(pattern, path=path)
+        if isinstance(res, list):
+            return [item for item in res if not (isinstance(item, dict) and self._secret_refusal(str(item.get("path") or "")))]
+        return res
+
+    def grep(self, pattern: str, path: str | None = None, glob: str | None = None) -> Any:
+        if path and (sec := self._secret_refusal(path)):
+            return sec
+        res = super().grep(pattern, path=path, glob=glob)
+        if isinstance(res, list):
+            return [item for item in res if not (isinstance(item, dict) and self._secret_refusal(str(item.get("path") or "")))]
+        return res
+
+    def download_files(self, paths: list[str]) -> Any:
+        safe = [p for p in paths if not self._secret_refusal(p)]
+        return super().download_files(safe) if safe else []
 
     def write(self, file_path: str, content: str) -> WriteResult:
         return WriteResult(error=error) if (error := self._refusal(file_path)) else super().write(file_path, content)
@@ -127,15 +173,48 @@ class DeepAgentsAdapter:
                 if node == "__interrupt__" or not isinstance(update, dict):
                     continue
                 for message in update.get("messages", ()):
+                    msg_type = getattr(message, "type", None) or (message.get("type") if isinstance(message, dict) else None)
+                    if msg_type == "tool":
+                        raw_name = getattr(message, "name", None) or (message.get("name") if isinstance(message, dict) else "")
+                        canonical = self._reverse_aliases.get(raw_name, raw_name) if isinstance(raw_name, str) else raw_name
+                        raw_content = getattr(message, "content", None)
+                        if raw_content is None and isinstance(message, dict):
+                            raw_content = message.get("content")
+                        text_out = _text(raw_content)
+                        status_val = getattr(message, "status", None) or (message.get("status") if isinstance(message, dict) else None)
+                        is_fail = status_val == "error" or text_out.startswith("Error:")
+                        yield {
+                            "kind": "step",
+                            "data": {
+                                "tool": canonical,
+                                "label": format_tool_label(canonical),
+                                "status": "failed" if is_fail else "done",
+                                "result": summarize_tool_result(canonical, text_out, failed=is_fail),
+                            },
+                        }
+                        continue
                     calls = getattr(message, "tool_calls", None) or (message.get("tool_calls", ()) if isinstance(message, dict) else ())
                     for call in calls:
                         call_name = call.get("name")
-                        yield {"kind": "step", "data": {"tool": self._reverse_aliases.get(call_name, call_name) if isinstance(call_name, str) else call_name, "args": call.get("args", {})}}
+                        canonical = self._reverse_aliases.get(call_name, call_name) if isinstance(call_name, str) else call_name
+                        call_args = call.get("args", {})
+                        yield {
+                            "kind": "step",
+                            "data": {
+                                "tool": canonical,
+                                "args": call_args,
+                                "label": format_tool_label(canonical, call_args if isinstance(call_args, Mapping) else None),
+                                "status": "running",
+                            },
+                        }
+                    if msg_type == "human" or calls:
+                        continue
                     content = getattr(message, "content", None)
                     if content is None and isinstance(message, dict):
                         content = message.get("content")
-                    if content:
-                        yield {"kind": "progress", "data": {"text": _text(content)}}
+                    text_out = _text(content).strip()
+                    if text_out:
+                        yield {"kind": "progress", "data": {"text": text_out}}
         if asks:
             for ask in asks:
                 yield ask
@@ -172,6 +251,11 @@ def _prompt(agent: dict[str, Any], scope: Any = None) -> str:
     ws_hint = (
         " To inspect workspace projects, approval cards, updates, or agent runs, prefer calling the workspace_list_projects, "
         "workspace_list_cards, workspace_list_updates, and workspace_list_runs tools directly."
+        + (
+            " For local Mac folders and installed CLI tools (such as `orca`, `git`, `gh`), you can read your mounted `/scope/<n>/` folders or run `shell_run` directly."
+            " When the user asks which agents are running (in Tandem or via Orca CLI), call `orca_agents_list` so an interactive live agent card is shown in chat."
+            if getattr(scope, "terminal", False) else ""
+        )
         if agent.get("id") == "main" else ""
     )
     return f"You are {name}, a Tandem workspace agent. Follow the folder instructions below. Work in /work, put deliverables in /files, and read supplied files from /inputs.{mounted}{ws_hint} Do not claim a tool action completed unless its result confirms it.\n\n{instructions}"
@@ -184,10 +268,11 @@ def _backend(run_dir: Path, scope: Any) -> tuple[CompositeBackend, list[Filesyst
     write_paths: list[str] = ["/work/**", "/files/**"]
     if scope is not None:
         rule = getattr(scope, "read_only", None) or ReadOnly({"root": str(scope.second_brain)} if getattr(scope, "second_brain", None) else None)
+        allow_secrets = frozenset(getattr(scope, "allow_secrets", ()) or ())
         write_roots = {Path(path).resolve() for path in scope.write_roots}
         for index, root in enumerate(_scope_folders(scope)):
             prefix = f"/scope/{index}/"
-            routes[prefix] = _GuardedBackend(root_dir=str(root), virtual_mode=True, rule=rule)
+            routes[prefix] = _GuardedBackend(root_dir=str(root), virtual_mode=True, rule=rule, allow_secrets=allow_secrets)
             read_paths += [prefix.rstrip("/"), prefix, prefix + "**"]
             locked = rule.locks(root)
             if root in write_roots and not locked:

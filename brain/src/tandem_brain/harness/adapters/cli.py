@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from tandem_brain.harness import LIVE
+from tandem_brain.harness.steps import clean_tool_name, format_tool_label, summarize_tool_result
 from tandem_brain.safety.policy import profile_for
 from tandem_brain.safety.shell import GuardedRequest, open_guarded
 
@@ -79,10 +80,77 @@ def _progress_text(value: Any) -> str:
             if isinstance(v, str) and v.strip():
                 return v.strip()
         if kind in {"tool_use", "mcp_tool_call", "function_call"}:
-            name = str(value.get("name") or value.get("tool") or "").strip()
-            return f"→ {name}" if name else ""
+            return ""
         return ""
     return ""
+
+
+def _normalize_step(record: dict[str, Any]) -> dict[str, Any] | None:
+    # Codex item events (mcp_tool_call, command_execution, file_change, web_search, etc.)
+    item = record.get("item")
+    if isinstance(item, dict):
+        ev_type = str(record.get("type") or "")
+        item_type = str(item.get("type") or "")
+        if item_type in {"reasoning", "agent_message", "message", "error"}:
+            return None
+        if ev_type and ev_type not in {"item.started", "item.completed"}:
+            return None
+        tool_name = clean_tool_name(item.get("tool") or item.get("name") or item_type)
+        raw_args: dict[str, Any] = {}
+        if isinstance(item.get("arguments"), dict):
+            raw_args = item["arguments"]
+        elif isinstance(item.get("input"), dict):
+            raw_args = item["input"]
+        elif isinstance(item.get("command"), str):
+            raw_args = {"command": item["command"]}
+        label = format_tool_label(tool_name, raw_args)
+        is_done = ev_type == "item.completed"
+        is_fail = bool(item.get("error") or item.get("status") in {"failed", "error"} or (isinstance(item.get("exit_code"), int) and item["exit_code"] != 0))
+        data = {
+            **record,
+            "tool": tool_name,
+            "label": label,
+            "status": ("failed" if is_fail else "done") if is_done else "running",
+        }
+        if is_done:
+            out = item.get("error") or item.get("result") or item.get("aggregated_output") or item.get("output")
+            if out is not None:
+                data["result"] = summarize_tool_result(tool_name, out, failed=is_fail)
+        return data
+
+    # Claude Code stream-json assistant events: extract tool_use blocks; skip text-only assistant chunks
+    msg = record.get("message")
+    if record.get("type") == "assistant" and isinstance(msg, dict) and isinstance(msg.get("content"), list):
+        tool_blocks = [b for b in msg["content"] if isinstance(b, dict) and b.get("type") in {"tool_use", "mcp_tool_call", "function_call"}]
+        if not tool_blocks:
+            return None
+        blk = tool_blocks[-1]
+        tool_name = clean_tool_name(blk.get("name") or blk.get("tool"))
+        raw_args = blk.get("input") if isinstance(blk.get("input"), dict) else {}
+        return {
+            **record,
+            "tool": tool_name,
+            "args": raw_args,
+            "label": format_tool_label(tool_name, raw_args),
+            "status": "running",
+        }
+
+    # Gemini CLI tool_use events
+    if record.get("type") == "tool_use":
+        tool_name = clean_tool_name(record.get("tool_name") or record.get("name") or record.get("tool"))
+        raw_args = record.get("parameters") if isinstance(record.get("parameters"), dict) else (record.get("args") if isinstance(record.get("args"), dict) else {})
+        return {
+            **record,
+            "tool": tool_name,
+            "args": raw_args,
+            "label": format_tool_label(tool_name, raw_args),
+            "status": "running",
+        }
+
+    # Generic / scripted harness step records
+    tool_name = clean_tool_name(record.get("tool") or record.get("name") or record.get("step"))
+    label = str(record.get("label") or "").strip() or (format_tool_label(tool_name, record.get("args") if isinstance(record.get("args"), dict) else None) if tool_name else "")
+    return {**record, **({"tool": tool_name} if tool_name else {}), **({"label": label} if label else {})}
 
 
 def _event(kind: str, record: dict[str, Any], value: Any) -> dict[str, Any] | None:
@@ -92,17 +160,10 @@ def _event(kind: str, record: dict[str, Any], value: Any) -> dict[str, Any] | No
             return None
         return {"kind": kind, "data": {"text": text}}
     if kind == "step":
-        # Codex emits item.started + item.updated + item.completed for reasoning/messages/tools alike.
-        # Only count completed tool/command items as tool steps so reasoning never trips the step limit.
-        item = record.get("item")
-        if isinstance(item, dict):
-            ev_type = str(record.get("type") or "")
-            item_type = str(item.get("type") or "")
-            if ev_type and ev_type != "item.completed":
-                return None
-            if item_type and item_type in {"reasoning", "agent_message", "message", "error"}:
-                return None
-        return {"kind": kind, "data": record}
+        normalized = _normalize_step(record)
+        if normalized is None:
+            return None
+        return {"kind": kind, "data": normalized}
     if kind == "ask":
         return {"kind": kind, "data": {
             "askId": str(record.get("id", "")), "tool": record.get("tool"),
