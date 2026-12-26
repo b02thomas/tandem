@@ -8,6 +8,7 @@ import { formatHotkey, normalizeHotkeys, sameChord, swapTalkTypeHotkeys } from '
 const { ic, esc } = J;
 
 const TALK_PRESETS = [['control,option', '⌃⌥'], ['option,command', '⌥⌘'], ['control,shift', '⌃⇧']];
+import { qrSvg } from '../qr.js';
 const TYPE_PRESETS = [['option,shift', '⌥⇧'], ['option,command', '⌥⌘'], ['control,option', '⌃⌥'], ['control,shift', '⌃⇧']];
 const AREA_PRESETS = [['control,command', '⌃⌘ + Drag'], ['control,option', '⌃⌥ + Drag'], ['option,shift', '⌥⇧ + Drag']];
 const WS_PRESETS = [['Control+Alt+KeyJ', '⌃⌥J'], ['Control+Alt+KeyT', '⌃⌥T'], ['Alt+Command+KeyJ', '⌥⌘J']];
@@ -161,12 +162,21 @@ function remoteTabHtml() {
   const ts = r.tailscale || {};
   const tsBadge = ts.running ? '<span class="pill g">Tailnet aktiv</span>' : ts.installed ? '<span class="pill y">Tailscale gestoppt</span>' : '<span class="pill">Nicht installiert</span>';
   const devs = (r.devices || []).filter((d) => !d.revoked);
+  const canPairQr = Boolean(r.url && r.url.startsWith('https://') && r.url.includes('.ts.net') && r.pairingCode);
+  let pairQrMarkup = '';
+  if (canPairQr) {
+    try {
+      const pairUri = `tandem://pair?host=${encodeURIComponent(r.url)}&code=${encodeURIComponent(r.pairingCode)}`;
+      pairQrMarkup = qrSvg(pairUri, 136);
+    } catch { pairQrMarkup = ''; }
+  }
   return `${ST.remoteErr ? `<div class="card" style="margin-bottom:12px;border-color:var(--red)"><div class="small" style="color:var(--red)">${esc(ST.remoteErr)}</div></div>` : ''}
     <div class="card" style="margin-bottom:14px"><div class="row" style="gap:14px"><div class="sp"><div class="row" style="gap:8px"><b>Tailscale-Fernzugriff</b>${r.serveActive ? '<span class="pill a">HTTPS aktiv</span>' : tsBadge}</div><div class="small sub" style="margin-top:4px;line-height:1.5">${r.serveActive ? 'Dieser Mac ist über <code>tailscale serve</code> im privaten Tailnet erreichbar. Kein öffentlicher Port, kein Funnel.' : 'Aktiviert <code>tailscale serve</code> ausschließlich in deinem privaten Tailnet – ideal für Handy-Sprachsteuerung unterwegs.'}</div></div>${tog(r.serveActive, 'remote-toggle', ST.remoteBusy ? 'disabled' : '')}</div></div>
+    ${pairQrMarkup ? `<div class="card" style="margin-bottom:14px"><div class="row" style="gap:18px;align-items:center;flex-wrap:wrap"><div style="background:#fff;padding:8px;border-radius:12px;line-height:0;box-shadow:0 8px 24px rgba(0,0,0,.28);flex:none">${pairQrMarkup}</div><div class="sp" style="min-width:210px"><div class="row" style="gap:8px;margin-bottom:6px"><b>iPhone App koppeln</b><span class="pill a">Tailnet only</span></div><div class="small sub" style="line-height:1.5;margin-bottom:10px">Öffne die <b>Tandem iOS App</b> auf deinem iPhone und scanne diesen QR-Code. Die Verbindung bleibt komplett privat über dein Tailscale-Netz.</div><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn xs a" data-act="remote-copy-pair">iOS Link kopieren</button><button class="btn xs" data-act="remote-rotate">Neuer QR-Code</button></div></div></div></div>` : ''}
     <div class="grid g2" style="margin-bottom:16px">
       <div class="card"><div class="row" style="margin-bottom:8px"><b class="sp">Privater Weblink</b><span class="pill">MagicDNS</span></div>
         <div class="row" style="gap:8px;padding:7px 9px;border-radius:8px;background:var(--bg);box-shadow:0 0 0 1px var(--line)"><code class="mono sp" style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.url || 'http://127.0.0.1:' + r.port)}</code><button class="btn xs" data-act="remote-copy">Kopieren</button></div>
-        <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><span class="small muted">Gerätecode:</span><code class="mono" style="font-size:11.5px">${esc(r.pairingCode || '—')}</code><button class="btn xs" data-act="remote-rotate">Neu</button></div>
+        <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><span class="small muted">Gerätecode:</span><code class="mono" style="font-size:11.5px">${esc(r.pairingCode || '—')}</code><button class="btn xs" data-act="remote-rotate">Neu</button>${r.url && r.pairingCode ? '<button class="btn xs a" data-act="remote-copy-pair">iOS Link</button>' : ''}</div>
       </div>
       <div class="card"><div class="row" style="margin-bottom:8px"><b class="sp">System-Check</b>${tsBadge}</div>
         <div class="col small sub" style="gap:5px;line-height:1.45">
@@ -497,6 +507,13 @@ J.act['remote-copy'] = async () => {
   const url = ST.remote?.url || '';
   if (!url) return;
   try { await navigator.clipboard.writeText(url); J.toast({ kind: 'ok', title: 'Link kopiert', body: url }); } catch { J.toast({ kind: 'ok', title: 'Link bereit', body: url }); }
+};
+J.act['remote-copy-pair'] = async () => {
+  const url = ST.remote?.url || '';
+  const code = ST.remote?.pairingCode || '';
+  if (!url || !code) return;
+  const pairUri = `tandem://pair?host=${encodeURIComponent(url)}&code=${encodeURIComponent(code)}`;
+  try { await navigator.clipboard.writeText(pairUri); J.toast({ kind: 'ok', title: 'iOS Pairing-Link kopiert', body: 'In TandemRemote öffnen oder als QR teilen.' }); } catch { J.toast({ kind: 'ok', title: 'iOS Pairing-Link bereit', body: pairUri }); }
 };
 J.act['remote-rotate'] = async () => {
   try { const res = await request('remote.rotate_code'); ST.remote = res.status || ST.remote; J.toast({ kind: 'ok', title: 'Neuer Gerätecode', body: res.pairingCode }); }
