@@ -266,11 +266,44 @@ function settingsBody() {
   ) + setSec(
     J.t('E-Mail-Ansicht', 'Mail rendering'),
     J.t('Wie E-Mails im Posteingang dargestellt werden.', 'How emails are rendered in the Inbox.'),
-    pickCards('set-mail-view', S.mailView || 'smart_adaptive', J.t('E-Mail-Ansicht', 'Mail rendering'), [
-      ['smart_adaptive', J.t('Smart Adaptive Digest (Standard)', 'Smart Adaptive Digest (Default)'), J.t('Auto-Reader für Text & Briefbogen für Rich-HTML plus einklappbare Kurzfassung — bei sehr kurzen Mails automatisch ohne Zusammenfassung.', 'Auto-Reader for text & Sheet for rich HTML plus collapsible summary — automatically hidden on very short emails.')],
-      ['adaptive', J.t('Adaptive Reader', 'Adaptive Reader'), J.t('Sauberer Reader für Text/Promos, Briefbogen für Rechnungen & Spam-Leiste bei Newslettern — ohne Kurzfassung.', 'Clean Reader for text/promos, Paper Sheet for rich HTML & unsubscribe strip — without summary box.')],
-      ['digest', J.t('Smart Digest', 'Smart Digest'), J.t('Zeigt immer Kurzfassung, extrahierte Links & Schnellaktionen direkt über der bereinigten E-Mail.', 'Always shows summary, extracted links & quick actions above the cleaned email body.')],
-    ]),
+    `<div class="mv-grid" role="radiogroup" aria-label="${esc(J.t('E-Mail-Ansicht', 'Mail rendering'))}">${[
+      [
+        'smart_adaptive',
+        'Smart Adaptive',
+        J.t('Empfohlen', 'Recommended'),
+        'a',
+        J.t('Auto-Reader & Briefbogen mit Kurzfassung — entfällt bei kurzen Mails.', 'Auto-Reader & Sheet with summary — hidden on short mails.'),
+        `<div class="mv-prev mv-p-mix" aria-hidden="true">
+          <div class="mv-p-dig"><i class="mv-p-dot v"></i><span class="mv-p-l w72"></span><span class="mv-p-pill">Auto</span></div>
+          <div class="mv-p-body"><span class="mv-p-l w88"></span><span class="mv-p-l w64"></span><span class="mv-p-cta"></span></div>
+        </div>`,
+      ],
+      [
+        'adaptive',
+        'Adaptive Reader',
+        J.t('Ohne Summary', 'No summary'),
+        '',
+        J.t('Ruhiger Reader für Text & Briefbogen für Rich-HTML, ohne Kurzfassung.', 'Calm Reader for text & Sheet for rich HTML, without summary.'),
+        `<div class="mv-prev mv-p-read" aria-hidden="true">
+          <div class="mv-p-bar"><span class="mv-p-pill a">Auto</span><span class="mv-p-seg"><i></i><i></i></span></div>
+          <div class="mv-p-body"><span class="mv-p-l w82"></span><span class="mv-p-l w92"></span><span class="mv-p-l w58"></span><span class="mv-p-cta"></span></div>
+        </div>`,
+      ],
+      [
+        'digest',
+        'Smart Digest',
+        J.t('Immer Digest', 'Always digest'),
+        'v',
+        J.t('Immer mit Kurzfassung, extrahierten Links & Schnellaktionen oben.', 'Always shows summary, extracted links & quick actions on top.'),
+        `<div class="mv-prev mv-p-digonly" aria-hidden="true">
+          <div class="mv-p-dig tall"><div class="mv-p-r"><i class="mv-p-dot v"></i><span class="mv-p-l w78"></span></div><div class="mv-p-r"><i class="mv-p-dot v"></i><span class="mv-p-l w60"></span></div><div class="mv-p-chips"><span></span><span></span></div></div>
+          <div class="mv-p-body"><span class="mv-p-l w85"></span><span class="mv-p-l w52"></span></div>
+        </div>`,
+      ],
+    ].map(([k, title, tag, tagTone, desc, prev]) => {
+      const on = (S.mailView || 'smart_adaptive') === k;
+      return `<button type="button" class="mv-card${on ? ' on' : ''}" role="radio" aria-checked="${on}" data-act="set-mail-view" data-v="${k}">${prev}<div class="mv-title">${title}</div><span class="mv-desc">${desc}</span><div class="mv-foot"><span class="mv-tag${tagTone ? ' ' + tagTone : ''}">${tag}</span><span class="mv-radio" aria-hidden="true"></span></div></button>`;
+    }).join('')}</div>`,
   ) + setSec(
     J.t('Zeilenabstand', 'Row spacing'),
     J.t('Kompakt zeigt mehr Zeilen auf einmal.', 'Compact shows more rows at once.'),
