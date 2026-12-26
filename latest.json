@@ -1,0 +1,23 @@
+{
+  "version": "0.2.24",
+  "notes": "Tandem v0.2.24",
+  "pub_date": "2026-12-26T13:43:31.801Z",
+  "platforms": {
+    "darwin-aarch64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMmFyMDVSZ080cE1JbDh4bFpGQkg3R1VYemI5R3lHSjh3Y0ozenVJUTdvNFF6RS9Icm9nU3R4M1kzQ2YrOEtZbTEweGdnNVVEalk1bndjZ3FiS0VURVlzNW5zY1FvTlFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjkxNjgzCWZpbGU6VGFuZGVtLmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjQKcG1KNk8yZElXUjhOcGlRSGhjVHpVdjFhY21nQmlLQ3VLellJZ2RkbzNtNGNMUlc1QlFYUm5QNzNxRGQwQ0piT014MHJSRXlmRnBIY25PN2xIcWZiQ2c9PQo=",
+      "url": "https://github.com/b02thomas/tandem/releases/download/v0.2.24/Tandem-macos-arm64.app.tar.gz"
+    },
+    "darwin-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMmFyMDVSZ080cE9VTGl0NkV0dlc4M2hLaG9oVjJKZmtld1pseGRONWpsdC84b3lyc2hacWh1WFZDZVVSSEU1b0dUemYrWUY4Zk5qa3FKbys3NmNLcDdGZThkSkdQc3dBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjkyNDg0CWZpbGU6VGFuZGVtLmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjQKUm1rRmJ6aDBlcnBPeFA4ZTYrQjhBVGVUTXpPQWVLL2JiRnZtSlNHSXpHQjBqdEhvQ1padVRNYytNOFgzcUdEbDhldVZPVFM5RU9HODBibFFVOUtuQ0E9PQo=",
+      "url": "https://github.com/b02thomas/tandem/releases/download/v0.2.24/Tandem-macos-x64.app.tar.gz"
+    },
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMmFyMDVSZ080cExRMlUrc0RlOWZzTm1hMWVOZ0RiSEtnMENzVTFDeEZTRFYyeVRuY3NSWWlpSE13R1JJYWU4dE1NMnl4OEZabk5uZGlGU0pzS3l0VFh3ODMvQ0xEWkFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjkxNjk0CWZpbGU6VGFuZGVtXzAuMi4yNF94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjI0CmFCMFNtcGczY3lKWjBsS09wUXVJTlBjRDVmb1NXcU5qVzdVdnRIcWcxYXpuZStHUWI3WjJ5bDVjWXlHZFRkQnk5NWpJNmY1QzFnZFNBV1NndkdkWUJnPT0K",
+      "url": "https://github.com/b02thomas/tandem/releases/download/v0.2.24/Tandem-windows-x64-setup.exe"
+    },
+    "linux-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMmFyMDVSZ080cEFxUnpyMVpUcVp5TWFWMUp5WmpLV2ZkOFl2OTdwMitXS0dmODZkUWEwN2x3T0gzR2ZscVBUT1czdmRsaVF1dVUxUGNIZld1eU5mZnhJTEk1d2FNb2dzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjkxNDQ0CWZpbGU6VGFuZGVtXzAuMi4yNF9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjAuMi4yNApuSHZkdmJGQWpXNWZxalhtSEg1WmdVRFFHcm5RZTJaNzRScTBZQnlyUkthaCs5bHFZNUFPbzc2N2VYV0Zub1cydTY2b1Y1K013UUVXK3VLSEhzS01DZz09Cg==",
+      "url": "https://github.com/b02thomas/tandem/releases/download/v0.2.24/Tandem-linux-x64.AppImage"
+    }
+  }
+}
