@@ -18,7 +18,16 @@ const routeLabel = (r) => {
   return p ? `Projects · ${p.name}` : r;
 };
 J.inboxSrc = 'all';
-const IB = { tab: 'all', sel: 't1', mailTheme: 'light', selectMode: false, selected: new Set(), lastIdx: null };
+const IB = {
+  tab: 'all',
+  sel: 't1',
+  mailTheme: 'paper', // 'paper' | 'dimmed' (for Layout Sheet mode)
+  viewOverride: {}, // threadId -> 'auto' | 'reader' | 'sheet'
+  digestClosed: {}, // threadId -> boolean
+  selectMode: false,
+  selected: new Set(),
+  lastIdx: null,
+};
 const looksLikeHtml = (s) => /<(?:!doctype|html|body|div|table|style|meta|head|p|br)(?=[\s/>])/i.test(String(s || ''));
 const SKIPPED = /<!--|<(style|script|title|noscript)(?=[\s/>])/gi;
 const BLOCKS = /^(?:br|p|div|tr|li|h[1-6]|blockquote|ul|ol|table|section|article|header|footer|pre|hr)$/;
@@ -57,16 +66,262 @@ function collapseLiteralUrls(html) {
     return prefix + cleaned;
   });
 }
+const UNSUB_SIGNAL_RE = /\b(unsubscribe|abmelden|abbestellen|manage preferences|email preferences|opt[\s-]?out|list-unsubscribe|newsletter|werbung|marketing)\b/i;
+const FOOTER_LINE_RE = /^(?:unsubscribe|abmelden|abbestellen|manage preferences|update preferences|view in browser|im browser ansehen|privacy policy|datenschutz|impressum|copyright\s*©|©\s*\d{4}|sent by|you(?:'re| are) receiving this|du erhältst diese|sie erhalten diese|to stop receiving|no longer wish to receive)/i;
+const QUOTE_START_RE = /^(?:on\s+.{4,80}\s+wrote:|am\s+.{4,80}\s+schrieb\s+.+:|from:\s*.+|von:\s*.+|----+ ?original message ?----+|_{8,}|>)/i;
+const URL_IN_TEXT_RE = /https?:\/\/[^\s)<>"]+/gi;
+
+function safeHttpUrl(raw) {
+  try {
+    const u = new URL(String(raw || '').replace(/&amp;/g, '&').trim());
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.href;
+  } catch {}
+  return '';
+}
+
+function linkHost(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'Link'; }
+}
+
+function detectMailLayout(raw, plainText) {
+  const s = String(raw || '');
+  if (!looksLikeHtml(s)) return 'reader';
+  if (s.length > 260_000) return 'sheet';
+  const tdCount = (s.match(/<td[\s>]/gi) || []).length;
+  const imgTags = s.match(/<img\b[^>]*>/gi) || [];
+  const realImgs = imgTags.filter((tag) => !/(?:width|height)\s*=\s*["']?1["']?/i.test(tag)).length;
+  const hasStyledCards = /background(?:-color)?\s*:\s*(?!transparent|inherit|initial|none|#fff\b|#ffffff\b|rgb\(255)/i.test(s)
+    && (tdCount >= 4 || realImgs >= 1);
+  if (tdCount >= 6 || realImgs >= 2 || hasStyledCards) return 'sheet';
+  if (plainText.length < 30 && realImgs >= 1) return 'sheet';
+  return 'reader';
+}
+
+function extractMailLinks(raw, plainText) {
+  const seen = new Set();
+  const out = [];
+  const add = (href, label) => {
+    const cleanHref = safeHttpUrl(href);
+    if (!cleanHref) return;
+    const host = linkHost(cleanHref);
+    if (seen.has(cleanHref) || out.length >= 6) return;
+    if (/unsubscribe|optout|opt-out|preferences|tracking|pixel|beacon/i.test(cleanHref) && out.length >= 1) return;
+    seen.add(cleanHref);
+    const cleanLabel = String(label || '').replace(/\s+/g, ' ').trim();
+    out.push({
+      href: cleanHref,
+      host,
+      label: cleanLabel && cleanLabel.length <= 96 && !/^https?:\/\//i.test(cleanLabel) ? cleanLabel : host,
+    });
+  };
+  const s = String(raw || '');
+  if (looksLikeHtml(s) && s.length <= 260_000) {
+    const aRe = /<a\b[^>]*href\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]*?)<\/a>/gi;
+    let m;
+    while ((m = aRe.exec(s)) && out.length < 10) {
+      const href = m[1] || m[2] || '';
+      const txt = stripMailHtml(m[3] || '');
+      add(href, txt);
+    }
+  }
+  const plainMatches = String(plainText || '').match(URL_IN_TEXT_RE) || [];
+  for (const u of plainMatches) add(u, '');
+  return out;
+}
+
+function analyzeMail(t) {
+  const raw = String(t?.body || t?.snip || '');
+  const plain = stripMailHtml(raw);
+  const rawLines = plain.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const bodyLines = [];
+  const footerLines = [];
+  const quoteLines = [];
+  let inQuote = false;
+  let inFooter = false;
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i];
+    if (!inQuote && i > 0 && QUOTE_START_RE.test(line)) inQuote = true;
+    if (inQuote) { quoteLines.push(line); continue; }
+    if (!inFooter && i >= Math.max(2, rawLines.length - 5) && FOOTER_LINE_RE.test(line)) inFooter = true;
+    if (inFooter) footerLines.push(line);
+    else bodyLines.push(line);
+  }
+
+  const coreText = bodyLines.join('\n');
+  const coreLen = coreText.replace(/\s+/g, ' ').trim().length;
+  const wordCount = coreText ? coreText.split(/\s+/).filter(Boolean).length : 0;
+  const links = extractMailLinks(raw, plain);
+  const hasUnsub = UNSUB_SIGNAL_RE.test(raw) || UNSUB_SIGNAL_RE.test(plain) || J.bucket(t?.score ?? 0) === 'noise';
+  const autoLayout = detectMailLayout(raw, plain);
+  // Short-mail rule: truly short emails (< 300 chars and <= 50 words, single message without quotes/rich layout) need no summary.
+  const isVeryShort = coreLen < 300 && wordCount <= 50 && quoteLines.length === 0 && autoLayout === 'reader';
+
+  // Deterministic 1–2 bullet digest (zero AI latency).
+  const digestBullets = [];
+  const sentences = coreText
+    .replace(URL_IN_TEXT_RE, (u) => linkHost(u))
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((x) => x.replace(/\s+/g, ' ').trim())
+    .filter((x) => x.length >= 16);
+  if (sentences[0]) digestBullets.push(sentences[0].slice(0, 170) + (sentences[0].length > 170 ? '…' : ''));
+  const actionSent = sentences.slice(1).find((x) => /\?|€|\$|eur\b|usd\b|frist|deadline|termin|rechnung|invoice|bitte|please|confirm|bestätig/i.test(x));
+  const second = actionSent || sentences[1];
+  if (second && second !== sentences[0]) {
+    digestBullets.push(second.slice(0, 170) + (second.length > 170 ? '…' : ''));
+  }
+
+  const senderEmail = (String(t?.from || '').match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i)?.[0] || String(t?.from || '')).trim();
+  const senderKey = senderEmail.toLowerCase();
+  const sameSenderCount = senderKey
+    ? J.inbox.threads.filter((x) => String(x.from || '').toLowerCase().includes(senderKey.includes('@') ? senderKey.split('@')[1] : senderKey)).length
+    : 0;
+
+  return {
+    raw,
+    plain,
+    bodyLines,
+    footerLines,
+    quoteLines,
+    coreLen,
+    wordCount,
+    links,
+    hasUnsub,
+    autoLayout,
+    isVeryShort,
+    digestBullets,
+    senderEmail,
+    sameSenderCount,
+  };
+}
+
+function renderInlineTextWithLinks(line, knownLinks) {
+  // Match known link labels or bare URLs cleanly into clickable anchors.
+  const trimmed = line.trim();
+  const exactLink = knownLinks.find((l) => l.label && l.label.toLowerCase() === trimmed.toLowerCase());
+  if (exactLink) {
+    return `<a class="mail-cta-pill" href="${esc(exactLink.href)}" target="_blank" rel="noopener noreferrer"><span>↗ ${esc(exactLink.label)}</span><span class="mail-cta-host">${esc(exactLink.host)}</span></a>`;
+  }
+  const parts = [];
+  let last = 0;
+  URL_IN_TEXT_RE.lastIndex = 0;
+  let m;
+  while ((m = URL_IN_TEXT_RE.exec(trimmed))) {
+    if (m.index > last) parts.push(esc(trimmed.slice(last, m.index)));
+    const href = safeHttpUrl(m[0]);
+    if (href) {
+      parts.push(`<a class="mail-inline-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer">↗ ${esc(linkHost(href))}</a>`);
+    } else {
+      parts.push(esc(m[0]));
+    }
+    last = m.index + m[0].length;
+  }
+  if (last < trimmed.length) parts.push(esc(trimmed.slice(last)));
+  return parts.join('');
+}
+
+function renderCleanReaderBody(t, info) {
+  if (!info.bodyLines.length && !info.footerLines.length && !info.quoteLines.length) {
+    return `<div class="mail-reader"><div class="mail-reader-prose"><p class="muted">${J.t('Kein Textinhalt in dieser E-Mail.', 'No text content in this email.')}</p></div></div>`;
+  }
+  // Group short consecutive single-line punch items smoothly while keeping normal paragraphs clean.
+  const htmlBlocks = info.bodyLines.map((line, idx) => {
+    const rendered = renderInlineTextWithLinks(line, info.links);
+    if (rendered.startsWith('<a class="mail-cta-pill"')) return `<div class="mail-cta-row">${rendered}</div>`;
+    return `<p class="${idx === 0 && line.length <= 90 ? 'lead' : ''}">${rendered}</p>`;
+  }).join('');
+
+  const quoteFold = info.quoteLines.length
+    ? `<details class="mail-fold"><summary>··· ${J.t(`Zitierten Verlauf anzeigen (${info.quoteLines.length} Zeilen)`, `Show quoted history (${info.quoteLines.length} lines)`)}</summary><div class="mail-fold-body">${esc(info.quoteLines.join('\n'))}</div></details>`
+    : '';
+  const footerFold = info.footerLines.length
+    ? `<details class="mail-fold"><summary>▸ ${J.t(`Newsletter-Footer & Hinweise (${info.footerLines.length} Zeilen)`, `Newsletter footer & notices (${info.footerLines.length} lines)`)}</summary><div class="mail-fold-body">${esc(info.footerLines.join('\n'))}</div></details>`
+    : '';
+
+  return `<div class="mail-reader"><div class="mail-reader-prose">${htmlBlocks}${quoteFold}${footerFold}</div></div>`;
+}
+
 function buildMailSrcdoc(body, theme) {
-  const dark = theme === 'dark';
-  const baseStyle = dark
-    ? '<style>*{box-sizing:border-box}html,body{background:#0f1117!important;color:#e5e7eb!important;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.55;margin:0;padding:18px;overflow-x:hidden;overflow-wrap:anywhere;word-break:break-word}a{color:#60a5fa!important}table{max-width:100%!important;width:100%!important}table,td,tr,div,section,p,span{background-color:transparent!important;color:#e5e7eb!important;border-color:rgba(255,255,255,.12)!important;max-width:100%!important;overflow-wrap:anywhere}img{max-width:100%!important;height:auto!important}</style>'
-    : '<style>*{box-sizing:border-box}html,body{background:#ffffff;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.55;margin:0;padding:18px;overflow-x:hidden;overflow-wrap:anywhere;word-break:break-word}table{max-width:100%!important}td,div,p,a{overflow-wrap:anywhere;word-break:break-word}img{max-width:100%!important;height:auto!important}</style>';
+  const dimmed = theme === 'dimmed' || theme === 'dark';
+  const baseTag = '<base target="_blank" rel="noopener noreferrer">';
+  const baseStyle = dimmed
+    ? '<style>*{box-sizing:border-box}html,body{background:#14161d;color:#e4e4e7;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.6;margin:0;padding:20px 24px;overflow-x:hidden;overflow-wrap:anywhere;word-break:break-word;color-scheme:dark}a{color:#60a5fa}table{max-width:100%!important}img{max-width:100%!important;height:auto!important}</style>'
+    : '<style>*{box-sizing:border-box}html,body{background:#faf9f6;color:#18181b;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.6;margin:0;padding:20px 24px;overflow-x:hidden;overflow-wrap:anywhere;word-break:break-word;color-scheme:light}a{color:#0062d6}table{max-width:100%!important}img{max-width:100%!important;height:auto!important}</style>';
   const raw = String(body || '');
   const content = looksLikeHtml(raw)
     ? collapseLiteralUrls(raw)
-    : `<div style="white-space:pre-wrap">${collapseLiteralUrls(esc(raw))}</div>`;
-  return /<head[\s>]/i.test(content) ? content.replace(/<\/head>/i, `${baseStyle}</head>`) : `${baseStyle}${content}`;
+    : `<div style="white-space:pre-wrap;max-width:62ch">${collapseLiteralUrls(esc(raw))}</div>`;
+  const inject = `${baseTag}${baseStyle}`;
+  return /<head[\s>]/i.test(content) ? content.replace(/<head([^>]*)>/i, `<head$1>${inject}`) : `${inject}${content}`;
+}
+
+function estimateFrameHeight(info) {
+  const lines = Math.max(4, info.bodyLines.length + Math.min(8, info.footerLines.length));
+  const chars = Math.max(120, info.plain.length);
+  const est = Math.round(140 + lines * 26 + Math.min(chars, 4000) * 0.08);
+  return Math.max(240, Math.min(680, est));
+}
+
+function renderMailViewer(t) {
+  const pref = J.S.mailView || 'smart_adaptive'; // 'smart_adaptive' (Nr. 6) | 'adaptive' (Nr. 5) | 'digest' (Nr. 3)
+  const info = analyzeMail(t);
+  const canMailAct = ['gmail', 'outlook'].includes(t.src);
+  const override = IB.viewOverride[t.id] || 'auto';
+  const activeLayout = override === 'auto' ? info.autoLayout : override;
+  const sheetTheme = IB.mailTheme === 'dimmed' ? 'dimmed' : 'paper';
+
+  // Nr. 6 (smart_adaptive): show summary ONLY when mail is NOT very short; Nr. 3 (digest): always show if bullets exist; Nr. 5 (adaptive): never show summary.
+  const showSummary = pref === 'digest'
+    ? info.digestBullets.length > 0
+    : (pref === 'smart_adaptive' && !info.isVeryShort && info.digestBullets.length > 0);
+  const digestOpen = !IB.digestClosed[t.id];
+  const showActionZone = showSummary || (info.hasUnsub && canMailAct) || (pref === 'digest' && (info.links.length > 0 || t.attach));
+
+  const muteBtn = canMailAct && info.hasUnsub
+    ? `<button class="btn xs danger" data-act="ib-mute" data-t="${esc(t.id)}" title="${J.t('Per RFC 8058 abmelden, alte Mails in Spam verschieben und Absender dauerhaft blockieren', 'Unsubscribe via RFC 8058, move past mails to Spam and block sender')}">${J.t('⊘ Abmelden & Blockieren', '⊘ Unsubscribe & Block')}${info.sameSenderCount > 1 ? ` (${info.sameSenderCount})` : ''}</button>`
+    : '';
+  const topLinks = info.links.slice(0, 2).map((l) => `<a class="btn xs mail-link-btn" href="${esc(l.href)}" target="_blank" rel="noopener noreferrer">↗ ${esc(l.host)}</a>`).join('');
+
+  const digestZone = showActionZone ? `
+    <div class="mail-digest ${info.hasUnsub ? 'spam-tint' : ''}" data-mail-digest>
+      <div class="mail-digest-head">
+        ${showSummary ? `<span class="pill v">✦ ${J.t('Kurzfassung', 'Summary')}</span>` : ''}
+        ${info.hasUnsub ? `<span class="pill y">${J.t('Newsletter / Werbung erkannt', 'Newsletter / bulk detected')}${info.sameSenderCount > 1 ? ` · ${info.sameSenderCount} Mails` : ''}</span>` : ''}
+        ${t.route ? `<span class="pill a">→ ${esc(routeLabel(t.route))}</span>` : ''}
+        ${showSummary ? `<button class="btn xs ghost" style="margin-left:auto" data-act="ib-digest-tog" data-t="${esc(t.id)}">${digestOpen ? J.t('Kompakt ▴', 'Compact ▴') : J.t('Anzeigen ▾', 'Show ▾')}</button>` : ''}
+      </div>
+      ${showSummary && digestOpen ? `<ul class="mail-digest-bullets">${info.digestBullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
+      ${(topLinks || t.attach || muteBtn) ? `<div class="mail-digest-actions">${topLinks}${t.attach ? `<span class="chip">${ic('doc', 11)}${esc(t.attach)}</span>` : ''}<span class="sp"></span>${muteBtn}</div>` : ''}
+    </div>` : '';
+
+  const engineLabel = activeLayout === 'sheet'
+    ? J.t('Layout Sheet', 'Layout Sheet')
+    : J.t('Clean Reader', 'Clean Reader');
+  const engineBar = `
+    <div class="mail-engine-bar">
+      <div class="row" style="gap:7px">
+        <span class="mail-engine-tag">⚡ ${override === 'auto' ? `Auto · ${engineLabel}` : engineLabel}</span>
+        ${pref === 'smart_adaptive' && info.isVeryShort ? `<span class="tiny muted">${J.t('Kurze Mail · direkt lesbar', 'Short mail · direct view')}</span>` : ''}
+      </div>
+      <div class="row" style="gap:6px">
+        ${activeLayout === 'sheet' ? `<div class="seg sm"><button class="${sheetTheme === 'paper' ? 'on' : ''}" data-act="ib-mail-theme" data-v="paper">${J.t('Papier', 'Paper')}</button><button class="${sheetTheme === 'dimmed' ? 'on' : ''}" data-act="ib-mail-theme" data-v="dimmed">${J.t('Gedimmt', 'Dimmed')}</button></div>` : ''}
+        <div class="seg sm">
+          <button class="${override === 'auto' ? 'on' : ''}" data-act="ib-view-mode" data-t="${esc(t.id)}" data-v="auto">Auto</button>
+          <button class="${override === 'reader' ? 'on' : ''}" data-act="ib-view-mode" data-t="${esc(t.id)}" data-v="reader">Reader</button>
+          <button class="${override === 'sheet' ? 'on' : ''}" data-act="ib-view-mode" data-t="${esc(t.id)}" data-v="sheet">Sheet</button>
+        </div>
+      </div>
+    </div>`;
+
+  const bodyHtml = activeLayout === 'sheet'
+    ? `<iframe class="mail-frame ${sheetTheme === 'dimmed' ? 'dark' : ''}" style="min-height:${estimateFrameHeight(info)}px" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" aria-label="${esc(t.subj || 'Email content')}" srcdoc="${esc(buildMailSrcdoc(info.raw, sheetTheme))}"></iframe>`
+    : renderCleanReaderBody(t, info);
+
+  const attachRow = t.attach && !showActionZone
+    ? `<div class="row" style="padding:10px 16px;border-top:1px solid var(--line)"><span class="chip">${ic('doc', 12)}${esc(t.attach)}</span></div>`
+    : '';
+
+  return `<div class="mail-unified" data-mail-view="${esc(pref)}" data-mail-layout="${esc(activeLayout)}">${digestZone}${engineBar}${bodyHtml}${attachRow}</div>`;
 }
 
 /* =================== INBOX =================== */
@@ -222,7 +477,40 @@ J.act['ib-trash-batch'] = async (el) => {
     el.disabled = false;
   }
 };
-J.act['ib-mail-theme'] = () => { IB.mailTheme = IB.mailTheme === 'dark' ? 'light' : 'dark'; J.renderStage(true); };
+J.act['ib-mail-theme'] = (el) => {
+  IB.mailTheme = el?.dataset?.v ? el.dataset.v : (IB.mailTheme === 'dimmed' ? 'paper' : 'dimmed');
+  J.renderStage(true);
+};
+J.act['ib-view-mode'] = (el) => {
+  const tid = el.dataset.t;
+  const v = el.dataset.v || 'auto';
+  if (tid) IB.viewOverride[tid] = v;
+  J.renderStage(true);
+};
+J.act['ib-digest-tog'] = (el) => {
+  const tid = el.dataset.t;
+  if (tid) IB.digestClosed[tid] = !IB.digestClosed[tid];
+  J.renderStage(true);
+};
+J.act['ib-mute'] = async (el) => {
+  const t = J.inbox.threads.find((x) => x.id === el.dataset.t);
+  if (!t) return;
+  el.disabled = true;
+  try {
+    const res = await request('connectors.mute_sender', { id: t.id, confirmed: true, unsubscribe: true, mode: 'spam' });
+    await refresh('thread', 'card');
+    await setSettings({});
+    J.refresh();
+    const parts = [];
+    if (res?.unsubscribed) parts.push(J.t('per RFC 8058 abgemeldet', 'unsubscribed via RFC 8058'));
+    if (res?.swept) parts.push(J.t(`${res.swept} Mail(s) in Spam verschoben`, `${res.swept} mail(s) moved to Spam`));
+    parts.push(J.t('Absender dauerhaft blockiert', 'sender blocked'));
+    J.toast({ kind: 'ok', title: J.t('Absender stummgeschaltet', 'Sender muted'), body: `${res?.sender || t.from} · ${parts.join(' · ')}` });
+  } catch (e) {
+    J.toast({ kind: 'warn', title: J.t('Stummschalten fehlgeschlagen', 'Could not mute sender'), body: e?.message || String(e) });
+    el.disabled = false;
+  }
+};
 J.act['ib-file-proj'] = async el => {
   const sel = $('#ib-proj-sel');
   const project = sel?.value;
@@ -258,9 +546,9 @@ function detail(t) {
       ${linkedCard ? `<button class="btn sm a" data-go="ready" data-card="${esc(linkedCard.id)}">${ic('sparkles', 12)}In Prepared öffnen</button>` : `<button class="btn sm a" data-act="ib-draft-ctx" data-t="${esc(t.id)}">${ic('sparkles', 12)}Mit Kontext entwerfen</button>`}
       <button class="btn sm" data-act="ib-chat" data-t="${esc(t.id)}">${ic('chat', 12)}Mit Tandem besprechen</button>
       <button class="btn sm" data-act="ib-cal" data-t="${esc(t.id)}">${ic('calendar', 12)}${J.t('Termin anlegen', 'Create event')}</button>
-      ${canFile ? `<button class="btn sm" data-act="ib-file" data-t="${esc(t.id)}" data-folder="${t.route === 'finance' ? 'Finance' : 'Archive'}">${ic('archive', 12)}Save in ${t.route === 'finance' ? 'Finance' : 'Archive'}</button>${projects.length ? `<select id="ib-proj-sel" class="inp" style="height:30px;padding:0 8px;width:auto;min-width:140px;font-size:12px" aria-label="Choose project">${projects.map((p) => `<option value="${esc(p.id)}" ${p.id === t.route ? 'selected' : ''}>${esc(p.name)} / sources</option>`).join('')}</select><button class="btn sm" data-act="ib-file-proj" data-t="${esc(t.id)}">${ic('folder', 12)}Save to project</button>` : ''}<button class="btn sm ghost danger" data-act="ib-trash" data-t="${esc(t.id)}" title="In Gmail/Outlook in den Papierkorb verschieben">${ic('trash', 12)}Löschen</button>` : ''}
+      ${canFile ? `<button class="btn sm" data-act="ib-file" data-t="${esc(t.id)}" data-folder="${t.route === 'finance' ? 'Finance' : 'Archive'}">${ic('archive', 12)}Save in ${t.route === 'finance' ? 'Finance' : 'Archive'}</button>${projects.length ? `<select id="ib-proj-sel" class="inp" style="height:30px;padding:0 8px;width:auto;min-width:140px;font-size:12px" aria-label="Choose project">${projects.map((p) => `<option value="${esc(p.id)}" ${p.id === t.route ? 'selected' : ''}>${esc(p.name)} / sources</option>`).join('')}</select><button class="btn sm" data-act="ib-file-proj" data-t="${esc(t.id)}">${ic('folder', 12)}Save to project</button>` : ''}<button class="btn sm ghost danger" data-act="ib-mute" data-t="${esc(t.id)}" title="${J.t('Absender abmelden, Mails in Spam verschieben und künftig blockieren', 'Unsubscribe, move mails to Spam and block future messages')}">${J.t('Spam & Block', 'Spam & Block')}</button><button class="btn sm ghost danger" data-act="ib-trash" data-t="${esc(t.id)}" title="In Gmail/Outlook in den Papierkorb verschieben">${ic('trash', 12)}Löschen</button>` : ''}
     </div>
-    <div class="card flat" style="padding:8px"><div class="row" style="justify-content:flex-end;margin-bottom:6px"><button class="btn xs ghost" data-act="ib-mail-theme" title="Ansicht hell/dunkel umschalten">${IB.mailTheme === 'dark' ? '☀ Hell' : '☾ Dunkel'}</button></div><iframe class="mail-frame ${IB.mailTheme === 'dark' ? 'dark' : ''}" sandbox="" referrerpolicy="no-referrer" title="${esc(t.subj)}" srcdoc="${esc(buildMailSrcdoc(t.body, IB.mailTheme))}"></iframe>${t.attach ? `<div class="row" style="margin-top:10px;padding:0 6px"><span class="chip">${ic('doc', 12)}${esc(t.attach)}</span></div>` : ''}</div>
+    ${renderMailViewer(t)}
     ${t.cal ? `<div class="card" style="box-shadow:0 0 0 1px var(--accent)"><div class="card-h"><h3>${ic('calendar', 14)}${J.t('Termin in dieser Mail', 'Event in this mail')}</h3></div><div class="small" style="margin-bottom:10px">${esc(t.cal)}</div><div class="row"><button class="btn sm" data-go="calendar">${J.t('Kalender öffnen', 'Open calendar')}</button></div></div>` : ''}
     ${t.fin ? `<div class="card"><div class="card-h"><h3>${ic('receipt', 14)}Finance & Admin</h3><span class="pill y">Needs review</span></div><div class="small" style="margin-bottom:10px">${esc(t.fin)}</div><button class="btn sm" data-go="finance">Review in Finance ${ic('arrow', 11)}</button></div>` : ''}
     ${t.draft && !J.isLive ? (t.sent ? `<div class="card"><div class="row grn">${ic('check', 15, 2.4)}<b>Sent via ${J.APPS[t.src].name} at ${t.sent}</b></div>${t.styleNote ? `<div class="small sub" style="margin-top:6px">${ic('brain', 12)} Style note saved for the drafting agent: “${esc(t.styleNote)}”</div>` : ''}</div>`

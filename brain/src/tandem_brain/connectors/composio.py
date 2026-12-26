@@ -964,11 +964,28 @@ class _MailSync:
             if sent and received and sent >= received:
                 _put_waiting(self.store, rid, None)  # answered
         changes = []
+        blocked_senders = settings.get("blockedSenders") or []
+        from tandem_brain.tools.mail import is_sender_blocked
         for conv, msg in reversed(threads.items()):
             await asyncio.sleep(0)  # a page of large mails takes a while; the brain goes on in between
             rid = f"{self.toolkit}:{account}:{conv}"
             mid = self._ids(msg)[0]
             data = {"src": self.toolkit, "acct": account, "time": self._time(msg), "unread": bool(self._unread(msg)), **self._content(msg)}
+            if blocked_senders and not self._own(msg) and is_sender_blocked(str(data.get("from") or ""), blocked_senders):
+                # Auto-sweep blocked sender out of provider inbox and keep it out of Tandem.
+                if self.store.read({"entity": "thread", "id": rid}):
+                    delete_thread_local(self.store, rid, cards=self.cards, by="agent")
+                try:
+                    auto_card = "mute_auto_" + hashlib.sha256(f"{rid}:{mid}".encode("utf-8")).hexdigest()[:14]
+                    if self.toolkit == "gmail":
+                        grant = await self.client.request_grant("GMAIL_BATCH_MODIFY_MESSAGES", account, auto_card)
+                        await self.client.execute("GMAIL_BATCH_MODIFY_MESSAGES", account, {"messageIds": [mid], "addLabelIds": ["SPAM"], "removeLabelIds": ["INBOX"]}, grant=grant)
+                    elif self.toolkit == "outlook":
+                        grant = await self.client.request_grant("OUTLOOK_MOVE_MESSAGE", account, auto_card)
+                        await self.client.execute("OUTLOOK_MOVE_MESSAGE", account, {"message_id": mid, "destination_id": "junkemail"}, grant=grant)
+                except Exception as exc:
+                    log.debug("mail: auto-sweep for blocked sender failed (%s)", exc)
+                continue
             rows = self.store.read({"entity": "thread", "id": rid})
             same = False
             if rows:
@@ -2281,6 +2298,54 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
         })
         return {"ok": True, "cardId": card_id, "platform": platform, "tool": tool}
 
+    async def mute_sender(args: dict[str, Any]) -> dict[str, Any]:
+        """Unsubscribe (RFC 8058), move past mails to Spam/Trash, and block sender/domain permanently."""
+        if args.get("confirmed") is not True:
+            raise CommandError("not_approved", "Muting and moving mails requires confirmed=True")
+        from tandem_brain.tools.mail import mute_sender_core
+
+        tid = str(args.get("id") or "").strip()
+        sender = str(args.get("sender") or "").strip()
+        account = str(args.get("account") or "").strip()
+        sample_mid = ""
+        if tid:
+            rows = store.read({"entity": "thread", "id": tid})
+            if rows:
+                row = rows[0]
+                if not sender:
+                    sender = str(row.get("from") or "")
+                if not account:
+                    account = str(row.get("acct") or "")
+                sample_mid = str(store.settings_get().get(f"mailMsgId.{tid}") or "")
+        if not account or not sender:
+            raise CommandError("bad_args", "Provide an imported thread id or both account and sender")
+        card_id = "mute_" + hashlib.sha256(f"{account}:{sender}:{time.time():.0f}".encode("utf-8")).hexdigest()[:16]
+        return await mute_sender_core(
+            store,
+            client,
+            account=account,
+            sender=sender,
+            scope=str(args.get("scope") or "sender"),
+            mode=str(args.get("mode") or "spam"),
+            unsubscribe=args.get("unsubscribe", True) is not False,
+            card_id=card_id,
+            sample_message_id=sample_mid,
+            cards=cards,
+        )
+
+    def unmute_sender(args: dict[str, Any]) -> dict[str, Any]:
+        """Remove a sender or domain from Tandem's blockedSenders list."""
+        target = str(args.get("sender") or "").strip().lower()
+        if not target:
+            raise CommandError("bad_args", "sender is required")
+        current = list(store.settings_get().get("blockedSenders") or [])
+        kept = [x for x in current if str(x.get("sender") if isinstance(x, dict) else x).strip().lower() != target]
+        store.settings_set({"blockedSenders": kept})
+        return {"ok": True, "sender": target, "remaining": len(kept)}
+
+    def blocked_senders(_args: dict[str, Any]) -> dict[str, Any]:
+        return {"items": list(store.settings_get().get("blockedSenders") or [])}
+
     return {
         **gmail_commands(store, senses, sync_mail=sync),
         "connectors.link": link,
@@ -2292,6 +2357,9 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
         "connectors.file_mail": file_and_move_mail,
         "connectors.trash_mail": trash_mail,
         "connectors.trash_mail_batch": trash_mail_batch,
+        "connectors.mute_sender": mute_sender,
+        "connectors.unmute_sender": unmute_sender,
+        "connectors.blocked_senders": blocked_senders,
         "mail.cleanup_propose": cleanup_propose,
         "mail.draft_with_context": draft_with_context,
         "social.prepare_post": prepare_social_post,

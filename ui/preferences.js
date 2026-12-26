@@ -66,7 +66,7 @@ export function swapTalkTypeHotkeys(raw) {
 }
 
 export const DEFAULTS = {
-  theme: 'dark', accent: 'blue', chat: 'slack', orbTheme: 'amber', orbStyle: 'mond', orbDensity: 'normal', orbTempo: 'normal', orbGlow: 'normal', orbMotion: 'system', orbFollow: true, orbShow: true, jarvisAv: 'orb', density: 'comfortable', presence: 'active',
+  theme: 'dark', accent: 'blue', chat: 'slack', mailView: 'smart_adaptive', orbTheme: 'amber', orbStyle: 'mond', orbDensity: 'normal', orbTempo: 'normal', orbGlow: 'normal', orbMotion: 'system', orbFollow: true, orbShow: true, jarvisAv: 'orb', density: 'comfortable', presence: 'active',
   calH0: 7, calH1: 22, workH0: 9, workH1: 18, evLen: 60, sideOff: false, rightOff: false,
   sources: [],
   sleepGoalH: 7.5, bedtime: '23:15', // M21: Health's sleep goal and target bedtime (± 30 min)
