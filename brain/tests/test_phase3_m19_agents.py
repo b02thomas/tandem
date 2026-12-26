@@ -449,7 +449,7 @@ async def test_archive_prevents_pending_approval_after_restart(ws):
     assert error.value.code in {"agent_archived", "run_not_waiting"}
 
 
-async def test_set_scope_toggles_network_and_terminal(ws):
+async def test_set_scope_toggles_network_and_terminal(ws, tmp_path):
     commands = ws["commands"]
     await commands["agents.create"]({"name": "Orca Studium", "role": "Studium", "harness": "claude-code", "project": "verein"})
     initial = next(a for a in (await commands["agents.list"]())["agents"] if a["id"] == "orca-studium")
@@ -509,14 +509,38 @@ async def test_set_scope_toggles_network_and_terminal(ws):
         finally:
             CURRENT_TOKEN.reset(context)
 
-    res3 = await commands["agents.set_scope"]({"id": "orca-studium", "network": False, "terminal": False})
+    res3 = await commands["agents.set_scope"]({"id": "orca-studium", "network": False, "terminal": False, "machine_read": False})
     assert res3["scope"]["network"] is False
     assert res3["scope"]["terminal"] is False
+    assert res3["scope"]["machine_read"] is False
     assert allowed()[1] == ()
 
-    with pytest.raises(CommandError) as err_main:
-        await commands["agents.set_scope"]({"id": "main", "terminal": True})
-    assert err_main.value.code == "bad_args"
+    extra_dir = tmp_path / "extra-project"
+    extra_dir.mkdir()
+    res_add = await commands["agents.set_scope"]({"id": "orca-studium", "add_read": str(extra_dir)})
+    assert str(extra_dir.resolve()) in res_add["scope"]["read"]
+    res_rm = await commands["agents.set_scope"]({"id": "orca-studium", "remove_read": str(extra_dir)})
+    assert str(extra_dir.resolve()) not in res_rm["scope"]["read"]
+
+    # Main Tandem agent can also update its permissions & folders cleanly
+    main_dir = ws["home"] / "Agents" / "main"
+    main_dir.mkdir(parents=True, exist_ok=True)
+    (main_dir / "AGENT.md").write_text(
+        "---\nname: Tandem\nharness: deepagents\ntype: organizer\nscope:\n  read: [.]\n  write: [Prepared, Memory]\n---\nMain\n",
+        encoding="utf-8",
+    )
+    main_res = await commands["agents.set_scope"]({"id": "main", "terminal": False, "add_read": str(extra_dir)})
+    assert main_res["scope"]["terminal"] is False
+    assert main_res["scope"]["network"] is True
+    assert main_res["scope"]["machine_read"] is True
+    assert str(extra_dir.resolve()) in main_res["scope"]["read"]
+
+    # Sensitive credential folders are always rejected
+    ssh_dir = tmp_path / ".ssh"
+    ssh_dir.mkdir()
+    with pytest.raises(CommandError) as err_secret:
+        await commands["agents.set_scope"]({"id": "main", "add_read": str(ssh_dir)})
+    assert err_secret.value.code == "scope_denied"
 
     with pytest.raises(CommandError) as err_type:
         await commands["agents.set_scope"]({"id": "orca-studium", "network": "yes"})
@@ -525,3 +549,49 @@ async def test_set_scope_toggles_network_and_terminal(ws):
     with pytest.raises(CommandError) as err_empty:
         await commands["agents.set_scope"]({"id": "orca-studium"})
     assert err_empty.value.code == "bad_args"
+
+
+async def test_set_scope_allow_secrets_requires_confirmation_and_selectively_unlocks(ws, tmp_path):
+    from tandem_brain.safety.policy import evaluate_command, is_secret_path
+    from tandem_brain.workspace import Scope
+
+    commands = ws["commands"]
+    await commands["agents.create"]({"name": "Coder", "role": "Coding", "harness": "claude-code", "project": "verein"})
+
+    # Adding secret categories without confirmed=True is refused.
+    with pytest.raises(CommandError) as err:
+        await commands["agents.set_scope"]({"id": "coder", "allow_secrets": ["env", "ssh"]})
+    assert err.value.code == "approval_required"
+
+    # With confirmed=True it persists allow_secrets + worktree + add_project.
+    res = await commands["agents.set_scope"]({
+        "id": "coder",
+        "allow_secrets": ["env", "ssh"],
+        "confirmed": True,
+        "worktree": True,
+        "add_project": "verein",
+        "project_mode": "read_write",
+    })
+    assert sorted(res["scope"]["allow_secrets"]) == ["env", "ssh"]
+    assert res["scope"]["worktree"] is True
+    assert str(ws["project"].resolve()) in res["scope"]["write"]
+
+    # Selective unlocking: .env and .ssh are allowed, while .aws and Keychains remain blocked.
+    env_file = ws["project"] / ".env"
+    env_file.write_text("API_KEY=demo\n", encoding="utf-8")
+    aws_file = tmp_path / ".aws" / "credentials"
+    aws_file.parent.mkdir(parents=True, exist_ok=True)
+    aws_file.write_text("secret\n", encoding="utf-8")
+
+    assert is_secret_path(env_file, allow_secrets=res["scope"]["allow_secrets"]) is False
+    assert is_secret_path(aws_file, allow_secrets=res["scope"]["allow_secrets"]) is True
+
+    scope = Scope(ws["home"], "coder", {"root": str(ws["brain"]), "projects": str(ws["brain"] / "Projekte")})
+    assert scope.read(env_file) == "API_KEY=demo\n"
+    assert evaluate_command("cat .env", ws["project"], home=tmp_path, allow_secrets=scope.allow_secrets).level == "safe"
+    assert evaluate_command("cat ~/.aws/credentials", ws["project"], home=tmp_path, allow_secrets=scope.allow_secrets).level == "block"
+
+    # Narrowing back to [] does not require confirmation.
+    res_lock = await commands["agents.set_scope"]({"id": "coder", "allow_secrets": []})
+    assert res_lock["scope"].get("allow_secrets", []) == []
+    assert is_secret_path(env_file, allow_secrets=[]) is True

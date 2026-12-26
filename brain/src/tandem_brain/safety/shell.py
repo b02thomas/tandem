@@ -31,10 +31,12 @@ class GuardedRequest:
     home: Path
     profile: SandboxProfile
     write_roots: tuple[Path, ...]
+    read_roots: tuple[Path, ...] = ()
     read_only_roots: tuple[Path, ...] = ()
     env: Mapping[str, str] = field(default_factory=dict)
     keep_env: frozenset[str] = frozenset()
     allow_localhost_ports: tuple[int, ...] = ()
+    allow_secrets: frozenset[str] = frozenset()
     command_text: str | None = None
     timeout_sec: int = 60
     stdin: int | None = asyncio.subprocess.DEVNULL
@@ -79,11 +81,13 @@ async def open_guarded(
             cwd=request.cwd,
             env=env,
             write_roots=request.write_roots,
+            read_roots=request.read_roots,
             read_only_roots=request.read_only_roots,
             allow_localhost_ports=tuple(dict.fromkeys(ports)),
             keep_env=request.keep_env,
             profile=request.profile,
             home=request.home,
+            allow_secrets=request.allow_secrets,
         )
         plan = adapter.prepare(spec)
         proc: asyncio.subprocess.Process | None = None

@@ -82,13 +82,21 @@ def describe_spawn_ask(tool: str, args: Mapping[str, Any]) -> dict[str, Any] | N
     rights_text = " and ".join(rights) or "elevated access"
     harness_id = str(args.get("harness_id") or "deepagents").strip() or "deepagents"
     return {
-        "kind": "action",
+        "kind": "spawn_agent",
         "app": "tandem",
         "title": f"Allow {name} with {rights_text}",
         "goal": f"Create agent {name} ({harness_id}) with {rights_text}.",
         "why": f"Creating an agent with {rights_text} requires your approval.",
         "cta": "Allow",
-        "fields": {},
+        "fields": {
+            "name": name,
+            "harness_id": harness_id,
+            "project": str(args.get("project") or ""),
+            "folder": str(args.get("folder") or ""),
+            "network": as_bool(args.get("network")),
+            "terminal": as_bool(args.get("terminal")),
+            "worktree": as_bool(args.get("worktree")),
+        },
     }
 
 
