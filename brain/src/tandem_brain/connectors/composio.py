@@ -177,6 +177,8 @@ DEFAULT_MAIL_AUTO_PREPARE: dict[str, Any] = {
 }
 OUTLOOK_MAIL = ["id", "conversationId", "subject", "from", "receivedDateTime", "isRead", "bodyPreview", "body", "parentFolderId"]
 OUTLOOK_PREVIEW = 255
+OUTLOOK_BODY_CHECKED = "outlookBodyChecked"
+OUTLOOK_HYDRATE_BATCH = 15  # old Outlook mails hydrated per sync (newest first)
 DRAFT_WITHIN = timedelta(days=2)  # older mail comes from an import; nobody waits for that answer now
 DRAFT_ROOM = 6000
 MAIL_ROOM = 200_000
@@ -736,6 +738,10 @@ def _instant(value: Any) -> datetime | None:
 def delete_thread_local(store: Store, tid: str, *, cards: Any = None, by: str = "you") -> None:
     """Drop a mail that left the inbox, together with its open cards. Filed copies stay."""
     store.apply({"entity": "thread", "op": "delete", "id": tid}, by=by)
+    checked = store.settings_get().get(OUTLOOK_BODY_CHECKED)
+    if isinstance(checked, dict) and tid in checked:
+        remaining = {k: v for k, v in checked.items() if k != tid}
+        store.settings_set({OUTLOOK_BODY_CHECKED: remaining})
     for card in store.read({"entity": "card"}):
         if card.get("thread") != tid or card.get("status") != "open":
             continue
@@ -745,6 +751,38 @@ def delete_thread_local(store: Store, tid: str, *, cards: Any = None, by: str = 
             cards.decide(card["id"], "dismiss")  # writes the card file, so a restart does not reopen it
         except CommandError:
             store.apply({"entity": "card", "op": "update", "id": card["id"], "data": {"status": "dismissed"}}, by=by)
+
+
+async def _hydrate_outlook_body(store: Store, client: Any, row: dict[str, Any]) -> tuple[str, bool]:
+    """Fetch and persist the full body for an Outlook thread that only has its 255-char preview."""
+    body = str(row.get("body") or "")
+    if row.get("src") != "outlook" or len(body) > OUTLOOK_PREVIEW:
+        return body, False
+    tid = str(row.get("id") or "")
+    account = str(row.get("acct") or "").strip()
+    settings = store.settings_get()
+    provider_mid = str(settings.get(f"mailMsgId.{tid}") or "").strip()
+    if not tid or not account or not provider_mid:
+        return body, False
+    checked = settings.get(OUTLOOK_BODY_CHECKED)
+    if isinstance(checked, dict) and checked.get(tid) == provider_mid:
+        return body, False
+    fetched = await client.outlook_text(account, provider_mid)
+    if str(store.settings_get().get(f"mailMsgId.{tid}") or "").strip() != provider_mid:
+        latest = store.read({"entity": "thread", "id": tid})
+        return (str(latest[0].get("body") or body) if latest else body), False
+    if not store.read({"entity": "thread", "id": tid}):
+        return body, False
+    next_body = fetched or body
+    updated = bool(fetched and fetched != body)
+    if updated:
+        store.apply({"entity": "thread", "op": "update", "id": tid, "data": {"body": next_body}}, by="agent")
+    if len(next_body) <= OUTLOOK_PREVIEW:
+        done = dict(store.settings_get().get(OUTLOOK_BODY_CHECKED) or {})
+        if done.get(tid) != provider_mid:
+            done[tid] = provider_mid
+            store.settings_set({OUTLOOK_BODY_CHECKED: done})
+    return next_body, updated
 
 
 class _MailSync:
@@ -998,6 +1036,11 @@ class _MailSync:
                 if same and not rows[0].get("unread"):
                     data["unread"] = False  # read in Tandem; only a new message makes it news again
             self._set_changed({f"mailMsgId.{rid}": mid})
+            if self.toolkit == "outlook" and isinstance(msg.get("body"), dict) and len(str(data.get("body") or "")) <= OUTLOOK_PREVIEW:
+                done = dict(self.store.settings_get().get(OUTLOOK_BODY_CHECKED) or {})
+                if done.get(rid) != mid:
+                    done[rid] = mid
+                    self.store.settings_set({OUTLOOK_BODY_CHECKED: done})
             if rows and all(rows[0].get(k) == v for k, v in data.items()):
                 continue
             # Scored on what a person reads: markup and styles would match keywords too.
@@ -1714,6 +1757,42 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
     if calendar_locks is None:
         calendar_locks = defaultdict(asyncio.Lock)
     mail_locks: dict[tuple[str, str], asyncio.Lock] = {}
+    body_locks: dict[str, asyncio.Lock] = {}
+
+    async def _ensure_outlook_body(tid: str) -> tuple[str, bool]:
+        lock = body_locks.setdefault(tid, asyncio.Lock())
+        async with lock:
+            rows = store.read({"entity": "thread", "id": tid})
+            if not rows:
+                return "", False
+            return await _hydrate_outlook_body(store, client, rows[0])
+
+    async def _backfill_outlook_bodies(account: str) -> int:
+        prefix = f"outlook:{account}:"
+        settings = store.settings_get()
+        checked = settings.get(OUTLOOK_BODY_CHECKED)
+        checked_map = checked if isinstance(checked, dict) else {}
+        candidates = [
+            row for row in store.read({"entity": "thread"})
+            if row.get("src") == "outlook"
+            and str(row.get("id") or "").startswith(prefix)
+            and len(str(row.get("body") or "")) <= OUTLOOK_PREVIEW
+            and (mid := str(settings.get(f"mailMsgId.{row['id']}") or "").strip())
+            and checked_map.get(row["id"]) != mid
+        ]
+        candidates.sort(key=lambda r: str(r.get("time") or ""), reverse=True)
+        hydrated = 0
+        for row in candidates[:OUTLOOK_HYDRATE_BATCH]:
+            try:
+                _body, updated = await _ensure_outlook_body(str(row["id"]))
+                if updated:
+                    hydrated += 1
+            except CommandError as error:
+                if error.code == "already_trashed":
+                    continue
+                log.warning("mail: Outlook body backfill stopped (%s)", error.code)
+                break
+        return hydrated
 
     async def link(args: dict[str, Any]) -> dict[str, Any]:
         return await client.link(str(args.get("toolkit") or ""), str(args.get("alias") or ""))
@@ -1738,6 +1817,11 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
             async with lock:
                 mailbox = connector(store, client, cards=cards, home=home, draft_fn=draft_fn)
                 result: dict[str, Any] = {"changed": len(await mailbox.sync(account))}
+                if toolkit == "outlook":
+                    hydrated = await _backfill_outlook_bodies(account)
+                    if hydrated:
+                        result["changed"] += hydrated
+                        result["hydrated"] = hydrated
                 if args.get("mirror") is True:
                     try:
                         result["mirror"] = await mailbox.reconcile(account)
@@ -2044,9 +2128,7 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
         provider_mid = message()
         if row.get("src") == "outlook" and len(body) <= OUTLOOK_PREVIEW and provider_mid:  # saved before the whole text was fetched
             try:
-                body = await client.outlook_text(str(row.get("acct") or ""), provider_mid) or body
-                if message() == provider_mid and store.read({"entity": "thread", "id": tid}):
-                    store.apply({"entity": "thread", "op": "update", "id": tid, "data": {"body": body}}, by="agent")
+                body, _ = await _ensure_outlook_body(tid)
             except CommandError as error:
                 log.warning("mail: the whole text could not be fetched (%s)", error.code)
         route = str(row.get("route") or "")
@@ -2346,6 +2428,19 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
     def blocked_senders(_args: dict[str, Any]) -> dict[str, Any]:
         return {"items": list(store.settings_get().get("blockedSenders") or [])}
 
+    async def ensure_body(args: dict[str, Any]) -> dict[str, Any]:
+        """Fetch and persist the full Outlook body for a thread that only has its 255-char preview."""
+        tid = str(args.get("id") or "").strip()
+        rows = store.read({"entity": "thread", "id": tid})
+        if not rows:
+            raise CommandError("not_found", f"No thread {tid}")
+        try:
+            body, updated = await _ensure_outlook_body(tid)
+        except CommandError as error:
+            log.warning("mail: the whole text could not be fetched (%s)", error.code)
+            return {"ok": True, "id": tid, "updated": False, "error": error.code}
+        return {"ok": True, "id": tid, "updated": updated, "length": len(body)}
+
     return {
         **gmail_commands(store, senses, sync_mail=sync),
         "connectors.link": link,
@@ -2362,6 +2457,7 @@ def connector_commands(store: Store, senses: Any, *, cards: Any = None, home: An
         "connectors.blocked_senders": blocked_senders,
         "mail.cleanup_propose": cleanup_propose,
         "mail.draft_with_context": draft_with_context,
+        "mail.ensure_body": ensure_body,
         "social.prepare_post": prepare_social_post,
         "connectors.drive_search": drive_search,
     }

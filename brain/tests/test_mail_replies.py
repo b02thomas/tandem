@@ -237,6 +237,64 @@ async def test_outlook_mail_arrives_whole(world):
     assert "Passt dir Dienstag?" in world.asked[-1][1] and world.store.read({"entity": "thread"})[0]["body"] == long
 
 
+async def test_outlook_ensure_body_and_sync_backfill(world):
+    long_html = "<html><body><p>Hallo Anna, " + "Absatz " * 60 + "viele Grüße vom Team.</p></body></html>"
+    short_text = "Ok, passt!"
+    calls = []
+
+    class Wire:
+        async def call(self, _method, _path, body):
+            slug = body["slug"]
+            args = body["arguments"]
+            calls.append((slug, args))
+            if slug == "OUTLOOK_LIST_MESSAGES":
+                return {"value": []}
+            if slug == "OUTLOOK_GET_MESSAGE":
+                mid = args["message_id"]
+                content = long_html if mid == "m_long" else short_text
+                return {"id": mid, "body": {"contentType": "html" if mid == "m_long" else "text", "content": content}}
+            raise AssertionError(f"unexpected slug {slug}")
+
+    tid_long = f"outlook:{ACC}:c_long"
+    tid_short = f"outlook:{ACC}:c_short"
+    tid_backfill = f"outlook:{ACC}:c_backfill"
+    for tid, mid, ts, preview in (
+        (tid_long, "m_long", "2026-12-23T15:03:09Z", "Hallo Anna, " + "x" * 243),
+        (tid_short, "m_short", "2026-12-23T14:00:00Z", short_text),
+        (tid_backfill, "m_long", "2026-12-23T13:00:00Z", "Hallo Anna, " + "y" * 243),
+    ):
+        world.store.apply({
+            "entity": "thread", "op": "insert", "id": tid,
+            "data": {"src": "outlook", "acct": ACC, "from": "recruiting@example.com", "subj": "Bewerbung",
+                     "snip": preview[:220], "body": preview, "time": ts, "unread": False, "score": 0, "why": [], "route": None},
+        }, by="agent")
+        world.store.settings_set({f"mailMsgId.{tid}": mid})
+
+    cmds = connector_commands(world.store, Wire(), cards=world.cards, home=world.home, draft_fn=world.writer)
+
+    # 1) On-demand hydration loads full body and persists it; second call makes no extra API request.
+    res1 = await cmds["mail.ensure_body"]({"id": tid_long})
+    assert res1["ok"] is True and res1["updated"] is True and res1["length"] == len(long_html)
+    assert world.store.read({"entity": "thread", "id": tid_long})[0]["body"] == long_html
+    before = len(calls)
+    res2 = await cmds["mail.ensure_body"]({"id": tid_long})
+    assert res2["updated"] is False and len(calls) == before
+
+    # 2) Genuinely short Outlook mail is checked once and remembered so it is not re-fetched.
+    res_short1 = await cmds["mail.ensure_body"]({"id": tid_short})
+    assert res_short1["updated"] is False
+    after_short = len(calls)
+    res_short2 = await cmds["mail.ensure_body"]({"id": tid_short})
+    assert res_short2["updated"] is False and len(calls) == after_short
+
+    # 3) Outlook sync backfills remaining truncated threads automatically without re-fetching already checked ones.
+    sync_res = await cmds["connectors.sync"]({"toolkit": "outlook", "account": ACC})
+    assert sync_res["hydrated"] == 1 and sync_res["changed"] >= 1
+    assert world.store.read({"entity": "thread", "id": tid_backfill})[0]["body"] == long_html
+    get_mids = [args["message_id"] for slug, args in calls if slug == "OUTLOOK_GET_MESSAGE"]
+    assert get_mids == ["m_long", "m_short", "m_long"]
+
+
 async def test_the_reply_comes_from_the_chosen_chat_model(tmp_path, monkeypatch):
     from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
