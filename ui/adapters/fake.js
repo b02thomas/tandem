@@ -592,6 +592,7 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
     'connectors.blocked_senders': () => ({ items: Array.isArray(saved.blockedSenders) ? saved.blockedSenders : [] }),
     'connectors.load_older': () => ({ ok: true, synced: 0 }),
     'mail.draft_with_context': ({ id }) => ({ ok: true, cardId: `card_${id}`, threadId: id, cites: [], styleNotes: [], priorCount: 0 }),
+    'mail.ensure_body': ({ id }) => ({ ok: true, id, updated: false, length: String((db.thread || []).find((t) => t.id === id)?.body || '').length }),
     'mail.cleanup_propose': () => ({ ok: true, proposed: 0, groups: [] }),
     'remote.status': () => ({ serveActive: false, port: 18765, pairingCode: '000000', devices: [], autostart: false, caffeinate: false, screenStream: false }),
     'remote.enable': () => ({ serveActive: true, port: 18765, pairingCode: '000000', devices: [] }),

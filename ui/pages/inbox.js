@@ -27,7 +27,30 @@ const IB = {
   selectMode: false,
   selected: new Set(),
   lastIdx: null,
+  loadingBody: new Set(),
+  bodyChecked: new Set(),
 };
+const OUTLOOK_PREVIEW_LEN = 255;
+
+function ensureMailBody(t) {
+  if (!t || t.src !== 'outlook' || !t.acct) return;
+  if (String(t.body || '').length > OUTLOOK_PREVIEW_LEN) return;
+  const key = `${t.id}@${t.time || ''}`;
+  if (IB.loadingBody.has(t.id) || IB.bodyChecked.has(key)) return;
+  IB.loadingBody.add(t.id);
+  request('mail.ensure_body', { id: t.id })
+    .then(async (res) => {
+      IB.loadingBody.delete(t.id);
+      IB.bodyChecked.add(key);
+      if (res?.updated) await refresh('thread');
+      J.refresh();
+    })
+    .catch(() => {
+      IB.loadingBody.delete(t.id);
+      IB.bodyChecked.add(key);
+      J.refresh();
+    });
+}
 const looksLikeHtml = (s) => /<(?:!doctype|html|body|div|table|style|meta|head|p|br)(?=[\s/>])/i.test(String(s || ''));
 const SKIPPED = /<!--|<(style|script|title|noscript)(?=[\s/>])/gi;
 const BLOCKS = /^(?:br|p|div|tr|li|h[1-6]|blockquote|ul|ol|table|section|article|header|footer|pre|hr)$/;
@@ -294,6 +317,7 @@ function renderMailViewer(t) {
       ${(topLinks || t.attach || muteBtn) ? `<div class="mail-digest-actions">${topLinks}${t.attach ? `<span class="chip">${ic('doc', 11)}${esc(t.attach)}</span>` : ''}<span class="sp"></span>${muteBtn}</div>` : ''}
     </div>` : '';
 
+  const loadingFull = IB.loadingBody.has(t.id);
   const engineLabel = activeLayout === 'sheet'
     ? J.t('Layout Sheet', 'Layout Sheet')
     : J.t('Clean Reader', 'Clean Reader');
@@ -301,7 +325,9 @@ function renderMailViewer(t) {
     <div class="mail-engine-bar">
       <div class="row" style="gap:7px">
         <span class="mail-engine-tag">⚡ ${override === 'auto' ? `Auto · ${engineLabel}` : engineLabel}</span>
-        ${pref === 'smart_adaptive' && info.isVeryShort ? `<span class="tiny muted">${J.t('Kurze Mail · direkt lesbar', 'Short mail · direct view')}</span>` : ''}
+        ${loadingFull
+          ? `<span class="tiny muted">${J.t('Volltext wird geladen…', 'Loading full email…')}</span>`
+          : (pref === 'smart_adaptive' && info.isVeryShort ? `<span class="tiny muted">${J.t('Kurze Mail · direkt lesbar', 'Short mail · direct view')}</span>` : '')}
       </div>
       <div class="row" style="gap:6px">
         ${activeLayout === 'sheet' ? `<div class="seg sm"><button class="${sheetTheme === 'paper' ? 'on' : ''}" data-act="ib-mail-theme" data-v="paper">${J.t('Papier', 'Paper')}</button><button class="${sheetTheme === 'dimmed' ? 'on' : ''}" data-act="ib-mail-theme" data-v="dimmed">${J.t('Gedimmt', 'Dimmed')}</button></div>` : ''}
@@ -340,6 +366,7 @@ J.page('inbox', {
     for (const id of [...IB.selected]) if (!J.inbox.threads.some((x) => x.id === id)) IB.selected.delete(id);
     if (!list.find((t) => t.id === IB.sel) && list[0]) IB.sel = list[0].id;
     const t = list.find((x) => x.id === IB.sel);
+    if (!IB.selectMode && t) ensureMailBody(t);
     const selList = J.inbox.threads.filter((x) => IB.selected.has(x.id) && ['gmail', 'outlook'].includes(x.src));
     const deletableList = list.filter((x) => ['gmail', 'outlook'].includes(x.src));
     const allChk = deletableList.length > 0 && deletableList.every((x) => IB.selected.has(x.id));
@@ -584,6 +611,7 @@ J.act['ib-sync'] = async (el) => {
         errs.push(`${t.label}: ${e?.message || e}`);
       }
     }
+    IB.bodyChecked.clear();
     await refresh('thread', 'card');
     J.refresh();
     if (errs.length) J.toast({ kind: 'warn', title: 'Mail-Sync mit Hinweis', body: errs.join(' · ') });

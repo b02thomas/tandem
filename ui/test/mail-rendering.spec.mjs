@@ -94,3 +94,48 @@ test('mail rendering modes (Smart Adaptive, Adaptive, Smart Digest) work in Sett
 
   expect(errors).toEqual([]);
 });
+
+test('selecting a truncated Outlook preview triggers mail.ensure_body and renders the full body', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?page=inbox');
+  await expect(page.locator('.ilist-b .th').first()).toBeVisible();
+
+  await page.evaluate(async () => {
+    const { apply, read, reloadAll, useAdapter } = await import('/brain.js');
+    const { fakeAdapter } = await import('/adapters/fake.js');
+    const { J } = await import('/core.js');
+    const fullText = 'Hallo Anna,\n\nvielen Dank für deine Nachricht.\n\nLeider können wir deinen Termin dieses Mal nicht wahrnehmen, melden uns aber Anfang nächster Woche mit einem neuen Vorschlag!';
+    const preview = 'Hallo Anna,\n\nvielen Dank für deine Nachricht.\n\nLeider können wir deinen Termin dieses ';
+
+    // Wrap a fake adapter so `mail.ensure_body` hydrates the thread just like the real brain does.
+    const base = fakeAdapter();
+    window.__ensureCalls = [];
+    useAdapter({
+      on: (ev, fn) => base.on(ev, fn),
+      request: async (cmd, args) => {
+        if (cmd === 'mail.ensure_body' && args?.id === 'outlook-trunc') {
+          window.__ensureCalls.push(args.id);
+          await base.request('store.apply', { entity: 'thread', op: 'update', id: 'outlook-trunc', data: { body: fullText } });
+          return { ok: true, id: args.id, updated: true, length: fullText.length };
+        }
+        return base.request(cmd, args);
+      },
+    });
+    await reloadAll();
+
+    for (const t of read('thread')) await apply({ entity: 'thread', op: 'delete', id: t.id });
+    if (!J.S.sources.includes('outlook')) J.S.sources.push('outlook');
+    await apply({
+      entity: 'thread', op: 'insert', data: {
+        id: 'outlook-trunc', src: 'outlook', acct: 'ca_o', from: 'recruiting@example.com',
+        subj: 'Deine Bewerbung', snip: preview.slice(0, 220), body: preview,
+        time: '2026-12-23T15:03:09Z', unread: false, score: 0, why: [], route: null,
+      },
+    });
+    J.go('inbox');
+  });
+
+  await expect(page.locator('.mail-reader-prose')).toContainText('Anfang nächster Woche mit einem neuen Vorschlag');
+  expect(await page.evaluate(() => window.__ensureCalls)).toEqual(['outlook-trunc']);
+  expect(errors).toEqual([]);
+});
