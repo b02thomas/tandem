@@ -162,7 +162,8 @@ async def run(
                 if harness.get("mcp_format") == "gemini":
                     env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"] = config_path
         env.update({key: value for key, value in (probe or {}).get("env", {}).items() if not key.startswith("TANDEM_")})
-        claude_tools = ",".join(f"mcp__tandem__{name}" for name in tool_names)
+        # Claude Code offers `calendar.read` as `calendar_read`, and refuses a tool this list spells any other way.
+        claude_tools = ",".join("mcp__tandem__" + re.sub(r"[^a-zA-Z0-9_-]", "_", name) for name in tool_names)
         values = {"scope": str(scope), "task": task, "mcp_config": config_path or "", "model": model or "", "allowed_tools": claude_tools}
         argv = [arg.replace("{scope}", values["scope"]).replace("{task}", task).replace("{mcp_config}", values["mcp_config"]).replace("{model}", values["model"]).replace("{allowed_tools}", values["allowed_tools"]) for arg in args]
         mcp_port = urlparse(mcp_url).port if mcp_url else None
