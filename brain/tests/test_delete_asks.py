@@ -19,7 +19,7 @@ from tandem_brain.store import Store
 from tandem_brain.workspace.onboarding import TEMPLATE_ROOT, copy_missing_templates
 
 TAKES_AWAY = re.compile(r"delete|remove|trash|discard|purge|erase|clear|drop|send|reply|forward|pay|invite", re.I)
-HARMLESS = {"agent.cancel": "stops a run, everything it made stays"}
+HARMLESS = {"agent.cancel": "stops a run, everything it made stays", "orca.agent_send": "a message to another agent on this Mac"}
 
 
 class Model(FakeMessagesListChatModel):
