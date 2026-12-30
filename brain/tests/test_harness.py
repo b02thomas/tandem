@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -9,6 +10,7 @@ import pytest
 
 from tandem_brain.harness import Harness, Run, approval_tools
 from tandem_brain.server.run_tokens import RunTokens
+from tandem_brain.store import Store
 
 
 class Models:
@@ -280,6 +282,23 @@ async def test_cli_maps_jsonl_and_removes_tandem_environment(tmp_path):
     assert [event["kind"] for event in events] == ["step", "progress", "result"]
     assert events[1]["data"]["text"] == "working"
     assert events[2]["data"] == {"type": "final", "result": {"text": "done", "tandem": [], "allowed": "mcp__tandem__sample_tool"}}
+
+
+@pytest.mark.asyncio
+async def test_claude_code_may_use_every_tool_the_run_has(tmp_path):
+    """Claude Code offers `calendar.read` as mcp__tandem__calendar_read and refuses what its allow-list spells differently."""
+    from tandem_brain.harness.adapters import cli
+    from tandem_brain.tools.registry import create_registry
+
+    (tmp_path / "work").mkdir()
+    names = [fn.__name__ for fn in create_registry(Store(":memory:"), home=tmp_path).functions]
+    assert "calendar.read" in names
+    harness = {"name": "Fake CLI", "command": sys.executable, "mcp": False, "events": {"result": "$.allowed"},
+               "args": ["-c", "import json,sys; print(json.dumps({'allowed': sys.argv[1]}))", "{allowed_tools}"]}
+    [event] = [event async for event in cli.run(harness, run_dir=tmp_path, task="x", tool_names=names, base_env={})]
+    allowed = event["data"]["allowed"].split(",")
+    assert "mcp__tandem__calendar_read" in allowed
+    assert len(allowed) == len(names) and all(re.fullmatch(r"mcp__tandem__[A-Za-z0-9_-]+", name) for name in allowed)
 
 
 @pytest.mark.asyncio
