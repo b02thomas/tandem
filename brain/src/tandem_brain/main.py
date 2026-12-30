@@ -25,6 +25,7 @@ from tandem_brain.fitness import Fitness
 from tandem_brain.updates import ROUTE as UPDATES_ROUTE, TICK as UPDATES_TICK, Updates
 from tandem_brain.calendar_service import WRITE_TOOLS as CALENDAR_WRITE_TOOLS, CalendarService
 from tandem_brain.connectors.composio import SensesComposioClient, close_unfinished_drafts, connector_commands
+from tandem_brain.consent import describe_consent
 from tandem_brain.evals import benchmark
 from tandem_brain.events import Hub
 from tandem_brain.folders import config_file
@@ -48,7 +49,7 @@ from tandem_brain.server.run_tokens import RunTokens
 from tandem_brain.store import Store
 from tandem_brain.store.commands import store_commands
 from tandem_brain.suggestions import Suggestions
-from tandem_brain.tasks import Tasks
+from tandem_brain.tasks import Tasks, language
 from tandem_brain.tools.agents_tools import describe_spawn_ask
 from tandem_brain.tools.mail import WRITE_TOOLS as MAIL_WRITE_TOOLS, create_tools as mail_tools, describe_ask
 from tandem_brain.briefing import BriefingService
@@ -114,7 +115,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     calendar_writes = {fn.__name__: fn for fn in tool_registry.functions if fn.__name__ in CALENDAR_WRITE_TOOLS}
 
     def describe_call(tool: str, args: dict[str, Any], agent: str = "main") -> dict[str, Any] | None:
-        return describe_ask(store, tool, args) or describe_spawn_ask(tool, args) or calendar.describe(tool, args, agent)
+        return describe_ask(store, tool, args) or describe_spawn_ask(tool, args) or describe_consent(tool, args, language(store)) or calendar.describe(tool, args, agent)
     card_commands: dict[str, Callable[..., Any]] = {}
 
     def resume_card(card: dict[str, Any]) -> Any:

@@ -14,6 +14,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.errors import GraphBubbleUp
 
 from tandem_brain.approval import OFFERED, running
+from tandem_brain.consent import COMMANDS, DELETES, needs_yes
 from tandem_brain.errors import CommandError
 from tandem_brain.tools.agents_tools import SPAWN_APPROVED, SPAWN_TOOL_NAMES, can_request_spawn, spawn_needs_approval
 from tandem_brain.tools.arguments import without_nulls
@@ -86,7 +87,8 @@ class ToolGuard(AgentMiddleware):
         spawn_gated = name in SPAWN_TOOL_NAMES and (
             name in self._approved or can_request_spawn(args, scope=self._scope, confined=self._confined)
         )
-        if name not in self._approved and not spawn_gated and (reason := _repeat(call, request.state.get("messages", ()))):
+        asked = name in self._approved or spawn_gated or needs_yes(name, args)
+        if not asked and (reason := _repeat(call, request.state.get("messages", ()))):
             return ToolMessage(content=reason, name=name, tool_call_id=call["id"], status="error")
         if request.tool is not None:
             required = request.tool.get_input_schema().model_json_schema().get("required", ())
@@ -95,7 +97,7 @@ class ToolGuard(AgentMiddleware):
         # the owner explicitly approved it. Mark this single invocation approved for agent.spawn's own check.
         grant_token = SPAWN_APPROVED.set(True) if (spawn_gated and spawn_needs_approval(args)) else None
         offered = OFFERED.get()
-        approval = offered if (name in self._approved or spawn_gated) and offered is not None and offered.take(name) else None
+        approval = offered if asked and offered is not None and offered.take(name) else None
         try:
             with running(approval, pauses=(GraphBubbleUp,)):
                 result = await handler(request)
@@ -133,6 +135,9 @@ def tool_middleware(approved: Sequence[str], *, scope: Any = None, confined: boo
     }
     for spawn_name in SPAWN_TOOL_NAMES:
         interrupt_on.setdefault(spawn_name, spawn_config)
+    consent_config = {"allowed_decisions": ["approve", "reject"], "when": lambda req: needs_yes(req.tool_call["name"], req.tool_call.get("args"))}
+    for consent_name in COMMANDS | DELETES.keys():
+        interrupt_on.setdefault(consent_name, consent_config)
     return [
         HumanInTheLoopMiddleware(interrupt_on=interrupt_on, interrupt_mode="per_call"),
         ToolGuard(approved, scope=scope, confined=confined),

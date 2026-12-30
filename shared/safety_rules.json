@@ -109,8 +109,18 @@
     "env", "printenv", "true", "false", "test", "seq", "expr", "bc", "md5", "shasum", "cksum", "xxd", "od", "man",
     "tldr", "pytest", "ruff", "mypy", "eslint", "tsc"
   ],
+  "acting_flags": {
+    "find": "\\s-(delete|exec|execdir|ok|okdir|fprint\\w*)\\b",
+    "fd": "\\s(-[a-zA-Z]*[xX]|--exec(-batch)?)\\b",
+    "rg": "\\s--(pre|hostname-bin)\\b",
+    "sort": "\\s(-[a-zA-Z]*o|--output|--compress-program)",
+    "tree": "\\s-o\\b",
+    "git": "\\s--(output|ext-diff|textconv)\\b"
+  },
   "safe_subcommands": {
-    "git": "^(status|rev-parse|ls-files|shortlog|describe|diff|log|config\\s+--get\\b|stash\\s+list|--version|-v)\\b",
+    "git": "^(status|rev-parse|ls-files|shortlog|describe|diff|log|show|blame|config\\s+--get\\b|stash\\s+list|--version|-v)\\b",
+    "gh": "^((pr|issue|run|release|repo|workflow)\\s+(list|view|status|diff|checks)|status|--version)\\b",
+    "orca": "^((worktree|terminal|repo|automation|account|reference)\\s+(list|ps|show|read|current|find)|status|search|agent-context)\\b",
     "npm": "^(ls|list|view|info|outdated|audit|test|--version|-v|-h|help|config\\s+get|root|prefix|bin|search|explain|why)\\b",
     "brew": "^(list|ls|info|search|outdated|deps|leaves|config|doctor|--version|--prefix|home)\\b",
     "cargo": "^(--version|-V|tree|metadata|search|test|check)\\b",

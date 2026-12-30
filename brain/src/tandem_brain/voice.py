@@ -16,6 +16,7 @@ from tandem_brain.approval import CallFailed
 from tandem_brain.briefing import prompt_block
 from tandem_brain.cards import TOOL_SCHEMA as CARDS_TOOL_SCHEMA
 from tandem_brain.cards.ask_bridge import run_from_card
+from tandem_brain.consent import needs_yes
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import config_file
 from tandem_brain.harness.runner import approval_tools
@@ -187,7 +188,7 @@ class VoiceBridge:
         call_args = dict(args or {})
 
         canonical, fn = self._find(clean_name)
-        if {canonical, _safe_alias(canonical)} & approval_tools(self.home):
+        if needs_yes(canonical, call_args) or {canonical, _safe_alias(canonical)} & approval_tools(self.home):
             return await self._ask_owner(canonical, fn, call_args)
         if canonical == "tandem.delegate":
             return await self._delegate(call_args)

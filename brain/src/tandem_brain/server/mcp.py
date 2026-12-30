@@ -14,6 +14,7 @@ from typing import Any
 from tandem_brain import __version__
 from tandem_brain.approval import ApprovedCall, running
 from tandem_brain.cards.ask_bridge import approved_args
+from tandem_brain.consent import needs_yes
 from tandem_brain.errors import CommandError
 from tandem_brain.harness.context import CURRENT_RUN
 from tandem_brain.server.run_tokens import CURRENT_TOKEN, RunTokens
@@ -169,7 +170,9 @@ def create_mcp(
                 if not verdict.get("approved"):
                     raise MCPError(INVALID_PARAMS, verdict.get("reason") or "The owner dismissed the Approval-Card. Nothing was done.")
                 spawn_approved = SPAWN_APPROVED.set(True)
-            elif approval_gate is not None and name in run_tokens.approvals_for(token):
+            elif (always := needs_yes(str(name), args)) or (approval_gate is not None and name in run_tokens.approvals_for(token)):
+                if always and approval_gate is None:
+                    raise MCPError(INVALID_PARAMS, f"approval_required: {name} needs the owner's approval, which cannot be asked for right now")
                 verdict = await approval_gate(
                     meta.get("run_id", ""),
                     meta.get("agent_id", ""),
