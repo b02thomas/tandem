@@ -17,6 +17,7 @@ from langchain_core.tools import BaseTool, tool
 from langgraph.types import Command
 
 from tandem_brain.folders import ReadOnly
+from tandem_brain.harness.adapters import tool_guard
 from tandem_brain.harness.adapters.tool_guard import tool_middleware
 
 
@@ -73,7 +74,8 @@ class DeepAgentsAdapter:
     def __init__(self, *, agent: dict[str, Any], run_id: str, run_dir: Path, model: Any, tools: Sequence[Any], checkpointer: Any, scope: Any = None, approved_tools: Sequence[str] = (), checkpoint_thread_id: str | None = None):
         self.run_id = run_id
         self.checkpoint_thread_id = checkpoint_thread_id or run_id
-        self.config = {"configurable": {"thread_id": self.checkpoint_thread_id}}
+        # The run's id goes into every checkpoint: a conversation's thread holds many runs, and only the last can go on.
+        self.config = {"configurable": {"thread_id": self.checkpoint_thread_id}, "metadata": {"tandem_run": run_id}}
         self.agent = agent
         self.scope = scope
         self.run_dir = Path(run_dir)
@@ -97,16 +99,33 @@ class DeepAgentsAdapter:
             checkpointer=checkpointer,
         )
 
+    async def unfinished(self) -> list[str] | None:
+        """After a crash: the calls that were under way and may have changed something already. Without any, `events`
+        can continue this run. None when the thread does not end with this run, so there is no place to continue at."""
+        state = await self.graph.aget_state(self.config)
+        if (state.metadata or {}).get("tandem_run") != self.run_id:
+            return None
+        if "tools" not in state.next:
+            return []
+        messages = state.values.get("messages", ())
+        results = [message for task in state.tasks if isinstance(task.result, Mapping) for message in task.result.get("messages", ())]
+        done = {getattr(message, "tool_call_id", None) for message in (*messages, *results)}
+        asked = next((message.tool_calls for message in reversed(messages) if getattr(message, "type", None) == "ai"), ())
+        return [self._reverse_aliases.get(call["name"], call["name"]) for call in asked if call["id"] not in done and call["name"] not in tool_guard.SAFE_AGAIN]
+
     async def events(self, task: str, thread_id: str, *, resume: Mapping[str, Any] | None = None) -> AsyncIterator[dict[str, Any]]:
         source: Any = {"messages": [{"role": "user", "content": task}]}
-        if resume:
+        if resume and resume.get("continue"):
+            source = None  # from the last checkpoint, without asking the task again
+        elif resume:
             decision = dict(resume["decision"])
             action = decision.get("edited_action")
             if isinstance(action, Mapping) and "name" in action:  # the model's name for it
                 decision["edited_action"] = {**action, "name": self._aliases.get(action["name"], action["name"])}
             source = Command(resume={resume["ask_id"]: decision})
         asks = []
-        async for chunk in self.graph.astream(source, self.config, stream_mode="updates", version="v2"):
+        # "sync": a step is on the disk before the next one starts, so after a crash nothing happened that is not known.
+        async for chunk in self.graph.astream(source, self.config, stream_mode="updates", version="v2", durability="sync"):
             data = chunk.get("data", chunk) if isinstance(chunk, dict) else chunk
             if not isinstance(data, dict):
                 continue

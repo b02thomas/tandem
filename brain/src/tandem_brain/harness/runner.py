@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import re
 import subprocess
 import uuid
@@ -24,6 +25,16 @@ from tandem_brain.harness.context import CURRENT_RUN
 from tandem_brain.harness.fs_tools import run_tool_names
 from tandem_brain import workspace
 from tandem_brain.server.run_tokens import RunTokens
+from tandem_brain.tasks import language
+
+log = logging.getLogger(__name__)
+
+INTERRUPTED = {
+    "de": "Tandem wurde beendet, während ich hieran gearbeitet habe: „{task}“ Ein Teil davon kann schon erledigt sein, deshalb mache ich "
+          "nicht von allein weiter. Soll ich nachsehen, was noch fehlt, und weitermachen?",
+    "en": "Tandem was closed while I was working on this: “{task}” Some of it may be done already, so I have not gone on by myself. "
+          "Shall I check what is still missing and carry on?",
+}
 
 
 def _now() -> datetime:
@@ -39,6 +50,7 @@ class Run:
         self.max_steps = int(max_steps) if max_steps is not None and int(max_steps) > 0 else None
         self.steps_count = 0
         self.last_result: dict[str, Any] | None = None
+        self.continued = False  # it went on after a restart; a second time it asks
         self.overrides: dict[str, Any] = {}  # model/scope/thread_id given to start() for this run only; kept across a restart
         self._queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         self._task: asyncio.Task[None] | None = None
@@ -47,6 +59,8 @@ class Run:
         data = {"id": self.id, "agent": self.agent["id"], "task": self.task, "state": self.state, "ask": self.ask}
         if self.overrides:
             data["overrides"] = self.overrides
+        if self.continued:
+            data["continued"] = True
         (self.folder / "run.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         self.manager._state_changed(self)
 
@@ -174,6 +188,8 @@ class Harness:
         self._run_tokens: dict[str, str] = {}
         # Called with an agent id whenever one of its runs changes state (§18: agents.list status, `changed` agent).
         self.on_state: Callable[[str], Any] | None = None
+        # Called with run id, agent id and thread id when a conversation's run from before a restart is taken up again.
+        self.on_restored: Callable[[str, str, str], Any] | None = None
         self._states: dict[str, str] = {}
 
     async def open(self) -> Harness:
@@ -546,32 +562,40 @@ class Harness:
                 continue
             if saved.get("state") != "waiting":
                 raise CommandError("run_not_waiting", f"Run {run_id} has no pending approval")
-            snapshot = workspace.load(self.root)
-            agent = next((item for item in snapshot.agents if item["id"] == saved.get("agent")), None)
-            if agent is None or agent.get("error"):
-                raise CommandError("invalid_agent", f"Agent {saved.get('agent')} is missing or invalid")
-            if agent.get("archived"):
-                raise CommandError("agent_archived", "Archived agents cannot resume approvals")
-            agent = await self._configured_agent(agent, snapshot)
-            overrides = saved.get("overrides") if isinstance(saved.get("overrides"), dict) else {}
-            agent = {**agent, **{key: overrides[key] for key in ("model", "scope") if key in overrides}, "sandboxed": "scope" in overrides}
-            harness_entry = next((item for item in snapshot.harnesses if item["id"] == agent.get("harness")), None)
-            if harness_entry is None:
-                raise CommandError("unknown_harness", f"Agent {agent['id']} references an invalid harness")
-            adapter = self._adapter(agent, harness_entry, run_id, descriptor.parent, self._effective_second_brain(snapshot), checkpoint_thread_id=overrides.get("thread_id"))
-            run = Run(self, run_id, descriptor.parent, agent, saved["task"], adapter, state="waiting", ask=saved.get("ask"), max_steps=self.max_steps)
-            run.overrides = {key: overrides[key] for key in ("model", "scope", "thread_id") if key in overrides}
-            self.runs[run_id] = run
-            return run
+            return await self._reopen(saved, descriptor.parent)
         raise CommandError("not_found", f"No run {run_id}")
 
-    async def recover_interrupted(self, store: Any = None) -> list[dict[str, Any]]:
-        """Inspect persisted runs left in `running` state after a crash/restart (P4.02).
+    async def _reopen(self, saved: dict[str, Any], folder: Path) -> Run:
+        """A run left by an earlier start of Tandem, as it was saved."""
+        run_id = folder.name
+        snapshot = workspace.load(self.root)
+        agent = next((item for item in snapshot.agents if item["id"] == saved.get("agent")), None)
+        if agent is None or agent.get("error"):
+            raise CommandError("invalid_agent", f"Agent {saved.get('agent')} is missing or invalid")
+        if agent.get("archived"):
+            raise CommandError("agent_archived", "Archived agents cannot resume approvals")
+        agent = await self._configured_agent(agent, snapshot)
+        overrides = saved.get("overrides") if isinstance(saved.get("overrides"), dict) else {}
+        agent = {**agent, **{key: overrides[key] for key in ("model", "scope") if key in overrides}, "sandboxed": "scope" in overrides}
+        harness_entry = next((item for item in snapshot.harnesses if item["id"] == agent.get("harness")), None)
+        if harness_entry is None:
+            raise CommandError("unknown_harness", f"Agent {agent['id']} references an invalid harness")
+        adapter = self._adapter(agent, harness_entry, run_id, folder, self._effective_second_brain(snapshot), checkpoint_thread_id=overrides.get("thread_id"))
+        run = Run(self, run_id, folder, agent, saved["task"], adapter, state=saved["state"], ask=saved.get("ask"), max_steps=self.max_steps)
+        run.overrides = {key: overrides[key] for key in ("model", "scope", "thread_id") if key in overrides}
+        run.continued = bool(saved.get("continued"))
+        self.runs[run_id] = run
+        if self.on_restored is not None and run.overrides.get("thread_id"):
+            self.on_restored(run_id, agent["id"], run.overrides["thread_id"])
+        return run
 
-        - If an external action for the run was in flight (`started` in ActionJournal), mark `blocked`
-          so Tandem never blindly replays a side-effecting action.
-        - If a LangGraph checkpoint exists, mark the run `resumable` and resume it cleanly.
-        - Otherwise mark `blocked` with a clear reason so no ghost `running` jobs remain.
+    async def recover_interrupted(self, store: Any = None) -> list[dict[str, Any]]:
+        """Settle the runs a crash or restart left in `running` (P4.02).
+
+        - A conversation's run that was thinking or reading goes on where it stopped, once.
+        - One that may have changed something already is never repeated blindly: it ends as `blocked`, and its
+          conversation gets a question.
+        - A run outside a conversation (an automation, a lane) ends as `blocked`: whoever started it says so.
         """
         from tandem_brain.action_journal import ActionJournal
 
@@ -582,58 +606,36 @@ class Harness:
                 saved = json.loads(descriptor.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if saved.get("state") != "running":
+            run_id = descriptor.parent.name
+            if saved.get("state") != "running" or run_id in self.runs:  # started since: this Tandem is working on it
                 continue
-            run_id = str(saved.get("id") or descriptor.parent.name)
-            uncertain = journal.uncertain_for_run(run_id)
-            has_checkpoint = False
-            if self.checkpointer is not None:
+            overrides = saved.get("overrides") if isinstance(saved.get("overrides"), dict) else {}
+            unfinished: list[str] | None = [str(entry.get("tool", "")) for entry in journal.uncertain_for_run(run_id)] or None
+            if unfinished is None and overrides.get("thread_id") and not saved.get("continued"):
                 try:
-                    cp_tid = overrides.get("thread_id") or run_id
-                    cp = await self.checkpointer.aget_tuple({"configurable": {"thread_id": cp_tid}})
-                    has_checkpoint = cp is not None
+                    run = await self._reopen(saved, descriptor.parent)
+                    unfinished = await run.adapter.unfinished() if hasattr(run.adapter, "unfinished") else None
+                    # A message sent since may not have reached the disk yet; the conversation belongs to it all the same.
+                    taken = any(other is not run and other.overrides.get("thread_id") == overrides["thread_id"] for other in self.runs.values())
+                    if unfinished == [] and not taken:
+                        run.continued = True
+                        run.launch({"continue": True})
+                        recovered.append({"runId": run_id, "outcome": "resumed"})
+                        continue
                 except Exception:
-                    has_checkpoint = False
-
-            if uncertain:
-                reason = f"Blocked after restart: external action {uncertain[0].get('tool', '')} was in flight; verify before retrying."
-                saved["state"] = "blocked"
-                saved["blockedReason"] = reason
-                descriptor.write_text(json.dumps(saved, indent=2), encoding="utf-8")
-                if store is not None and any(r.get("id") == run_id for r in store.read({"entity": "run", "id": run_id})):
-                    store.apply({"entity": "run", "op": "update", "id": run_id, "data": {"status": "blocked", "note": reason[:240]}}, by="agent")
-                recovered.append({"runId": run_id, "outcome": "blocked", "reason": reason})
-                continue
-
-            if has_checkpoint:
-                try:
-                    snapshot = workspace.load(self.root)
-                    agent = next((item for item in snapshot.agents if item["id"] == saved.get("agent")), None)
-                    if agent is None or agent.get("error") or agent.get("archived"):
-                        raise CommandError("invalid_agent", "Agent unavailable for resume")
-                    agent = await self._configured_agent(agent, snapshot)
-                    overrides = saved.get("overrides") if isinstance(saved.get("overrides"), dict) else {}
-                    agent = {**agent, **{k: overrides[k] for k in ("model", "scope") if k in overrides}, "sandboxed": "scope" in overrides}
-                    harness_entry = next((item for item in snapshot.harnesses if item["id"] == agent.get("harness")), None)
-                    if harness_entry is None:
-                        raise CommandError("unknown_harness", "Harness unavailable for resume")
-                    adapter = self._adapter(agent, harness_entry, run_id, descriptor.parent, self._effective_second_brain(snapshot))
-                    run = Run(self, run_id, descriptor.parent, agent, saved.get("task", ""), adapter, state="running")
-                    run.overrides = {k: overrides[k] for k in ("model", "scope") if k in overrides}
-                    self.runs[run_id] = run
-                    run.launch()
-                    recovered.append({"runId": run_id, "outcome": "resumed"})
-                    continue
-                except Exception as exc:
-                    reason = f"Blocked after restart: could not resume checkpoint ({exc})."
-            else:
-                reason = "Blocked after restart: run was interrupted without a resumable checkpoint."
-
-            saved["state"] = "blocked"
-            saved["blockedReason"] = reason
-            descriptor.write_text(json.dumps(saved, indent=2), encoding="utf-8")
-            if store is not None and any(r.get("id") == run_id for r in store.read({"entity": "run", "id": run_id})):
+                    log.exception("run %s cannot go on after the restart", run_id)
+                self.runs.pop(run_id, None)
+                self._revoke_token(run_id)
+            reason = (f"Blocked after restart: {unfinished[0]} was in flight; verify before retrying." if unfinished
+                      else "Blocked after restart: the run was interrupted and cannot go on by itself.")
+            descriptor.write_text(json.dumps({**saved, "state": "blocked", "blockedReason": reason}, indent=2), encoding="utf-8")
+            if store is not None and store.read({"entity": "run", "id": run_id}):
                 store.apply({"entity": "run", "op": "update", "id": run_id, "data": {"status": "blocked", "note": reason[:240]}}, by="agent")
+                if overrides.get("thread_id"):
+                    if self.on_restored is not None:
+                        self.on_restored(run_id, saved["agent"], overrides["thread_id"])
+                    text = INTERRUPTED["de" if language(store) == "de" else "en"].format(task=" ".join(str(saved.get("task", "")).split())[:160])
+                    await self._write_event({"runId": run_id, "agent": saved["agent"], "kind": "result", "data": {"status": "blocked", "text": text}})
             recovered.append({"runId": run_id, "outcome": "blocked", "reason": reason})
         return recovered
 

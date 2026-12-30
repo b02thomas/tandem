@@ -400,6 +400,7 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
         updates.on_run_event(event)
 
     harness_runner.on_event = on_run_event
+    harness_runner.on_restored = chat.follow
 
     async def dispatch_job(job: dict[str, Any] | None) -> str:
         if not isinstance(job, dict):
