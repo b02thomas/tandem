@@ -19,7 +19,7 @@ const brand = () => {
     rail.dataset.logo = 'tandem';
   }
   const title = $('.top-title');
-  if (title && !title.querySelector('img')) title.insertAdjacentHTML('afterbegin', logoImage(16));
+  if (title && !title.querySelector('img')) title.insertAdjacentHTML('afterbegin', logoImage(22));
 };
 const favicon = document.createElement('link');
 favicon.rel = 'icon';

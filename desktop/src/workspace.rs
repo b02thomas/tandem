@@ -12,6 +12,116 @@ use crate::supervisor::WORKSPACE_LABEL;
 /// On Windows and Linux Ctrl+Alt is AltGr on many keyboards, so it's Ctrl+Shift there (same rule as senses' keys).
 pub(crate) const SHORTCUT: &str = if cfg!(target_os = "macos") { "Control+Alt+KeyJ" } else { "Control+Shift+KeyJ" };
 const STATE_FILE: &str = "workspace-window.json";
+#[cfg(target_os = "macos")]
+const TITLEBAR_HEIGHT: f64 = 48.0;
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHT_X: f64 = 16.0;
+
+#[cfg(target_os = "macos")]
+mod mac_titlebar {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct NsPoint {
+        x: f64,
+        y: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct NsSize {
+        width: f64,
+        height: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct NsRect {
+        origin: NsPoint,
+        size: NsSize,
+    }
+
+    unsafe impl objc2::encode::Encode for NsPoint {
+        const ENCODING: objc2::encode::Encoding =
+            objc2::encode::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+    }
+    unsafe impl objc2::encode::Encode for NsSize {
+        const ENCODING: objc2::encode::Encoding =
+            objc2::encode::Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+    }
+    unsafe impl objc2::encode::Encode for NsRect {
+        const ENCODING: objc2::encode::Encoding =
+            objc2::encode::Encoding::Struct("CGRect", &[NsPoint::ENCODING, NsSize::ENCODING]);
+    }
+
+    // NSWindowButton raw values (NSUInteger): Close = 0, Miniaturize = 1, Zoom = 2.
+    const CLOSE_BUTTON: usize = 0;
+    const MINIATURIZE_BUTTON: usize = 1;
+    const ZOOM_BUTTON: usize = 2;
+
+    /// Vertically centers the native macOS traffic lights inside a custom overlay titlebar of `bar_h` points
+    /// at horizontal inset `x`. Tauri's `WebviewWindowBuilder::traffic_light_position` only stores the inset on
+    /// wry's parent view (not tao's), so AppKit resets the buttons after `set_size`, `show`, resize, or focus
+    /// changes — calling this directly and on the next main-thread turn keeps them locked to the UI midline.
+    pub(super) fn apply(win: &tauri::WebviewWindow, x: f64, bar_h: f64) {
+        if win.is_fullscreen().unwrap_or(false) {
+            return;
+        }
+        let Ok(raw) = win.ns_window() else { return };
+        let ns_win = raw as *mut AnyObject;
+        if ns_win.is_null() {
+            return;
+        }
+        unsafe {
+            let close: *mut AnyObject = msg_send![ns_win, standardWindowButton: CLOSE_BUTTON];
+            let mini: *mut AnyObject = msg_send![ns_win, standardWindowButton: MINIATURIZE_BUTTON];
+            let zoom: *mut AnyObject = msg_send![ns_win, standardWindowButton: ZOOM_BUTTON];
+            if close.is_null() || mini.is_null() {
+                return;
+            }
+            let titlebar_view: *mut AnyObject = msg_send![close, superview];
+            if titlebar_view.is_null() {
+                return;
+            }
+            let container: *mut AnyObject = msg_send![titlebar_view, superview];
+            if container.is_null() {
+                return;
+            }
+
+            let win_frame: NsRect = msg_send![ns_win, frame];
+            let mut container_frame: NsRect = msg_send![container, frame];
+            container_frame.size.height = bar_h;
+            container_frame.origin.y = win_frame.size.height - bar_h;
+            let _: () = msg_send![container, setFrame: container_frame];
+
+            let mut tb_frame: NsRect = msg_send![titlebar_view, frame];
+            tb_frame.origin.y = 0.0;
+            tb_frame.size.height = bar_h;
+            let _: () = msg_send![titlebar_view, setFrame: tb_frame];
+
+            let close_frame: NsRect = msg_send![close, frame];
+            let mini_frame: NsRect = msg_send![mini, frame];
+            let raw_pitch = (mini_frame.origin.x - close_frame.origin.x).abs();
+            let pitch = if (14.0..=30.0).contains(&raw_pitch) { raw_pitch } else { 20.0 };
+
+            for (i, btn) in [close, mini, zoom].into_iter().enumerate() {
+                if btn.is_null() {
+                    continue;
+                }
+                let f: NsRect = msg_send![btn, frame];
+                let y = ((bar_h - f.size.height) / 2.0).round();
+                let origin = NsPoint { x: x + (i as f64) * pitch, y };
+                let _: () = msg_send![btn, setFrameOrigin: origin];
+            }
+        }
+    }
+
+    pub(super) fn schedule(win: &tauri::WebviewWindow, x: f64, bar_h: f64) {
+        apply(win, x, bar_h);
+        let w2 = win.clone();
+        let _ = win.run_on_main_thread(move || apply(&w2, x, bar_h));
+    }
+}
 
 /// Where the window was, in logical points: with a 2x and a 1x screen side by side, physical pixels from one
 /// screen would be read with the other screen's scale.
@@ -138,6 +248,8 @@ pub(crate) fn show(app: &AppHandle) {
         let _ = w.set_focus();
         // A menu-bar app isn't activated from the background by macOS: put the window in front directly.
         crate::activate_window(app, WORKSPACE_LABEL);
+        #[cfg(target_os = "macos")]
+        mac_titlebar::schedule(&w, TRAFFIC_LIGHT_X, TITLEBAR_HEIGHT);
         return;
     }
     let pending = crate::data_base()
@@ -160,7 +272,7 @@ pub(crate) fn show(app: &AppHandle) {
         b = b
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
-            .traffic_light_position(LogicalPosition::new(16.0, 28.0));
+            .traffic_light_position(LogicalPosition::new(TRAFFIC_LIGHT_X, TITLEBAR_HEIGHT - 16.0));
     }
     let w = match b.build() {
         Ok(w) => w,
@@ -187,17 +299,33 @@ pub(crate) fn show(app: &AppHandle) {
             api.prevent_close();
             hide(&app2);
         }
-        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+        tauri::WindowEvent::Moved(_) => {
             if let (Ok(pos), Ok(size), Ok(scale), Ok(false)) = (win.outer_position(), win.inner_size(), win.scale_factor(), win.is_minimized()) {
                 let (p, s) = (pos.to_logical::<f64>(scale), size.to_logical::<f64>(scale));
                 save_place(&Place { x: p.x as i32, y: p.y as i32, w: s.width as u32, h: s.height as u32 });
             }
+        }
+        tauri::WindowEvent::Resized(_) => {
+            if let (Ok(pos), Ok(size), Ok(scale), Ok(false)) = (win.outer_position(), win.inner_size(), win.scale_factor(), win.is_minimized()) {
+                let (p, s) = (pos.to_logical::<f64>(scale), size.to_logical::<f64>(scale));
+                save_place(&Place { x: p.x as i32, y: p.y as i32, w: s.width as u32, h: s.height as u32 });
+            }
+            #[cfg(target_os = "macos")]
+            mac_titlebar::schedule(&win, TRAFFIC_LIGHT_X, TITLEBAR_HEIGHT);
+        }
+        tauri::WindowEvent::Focused(_)
+        | tauri::WindowEvent::ScaleFactorChanged { .. }
+        | tauri::WindowEvent::ThemeChanged(_) => {
+            #[cfg(target_os = "macos")]
+            mac_titlebar::schedule(&win, TRAFFIC_LIGHT_X, TITLEBAR_HEIGHT);
         }
         _ => {}
     });
     let _ = w.show();
     let _ = w.set_focus();
     crate::activate_window(app, WORKSPACE_LABEL);
+    #[cfg(target_os = "macos")]
+    mac_titlebar::schedule(&w, TRAFFIC_LIGHT_X, TITLEBAR_HEIGHT);
 }
 
 #[cfg(test)]
