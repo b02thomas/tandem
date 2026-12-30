@@ -327,6 +327,11 @@ def _check_segment(
     read_only_programs = frozenset(rules.get("safe_read_only_programs", ()))
     sub_rules: Mapping[str, str] = rules.get("safe_subcommands", {})
 
+    # A program that only reads can still be told to write a file or to run another program.
+    acting: Mapping[str, str] = rules.get("acting_flags", {})
+    if name in acting and re.search(acting[name], " " + joined):
+        return Verdict("ask", f"`{name}` here also changes or runs things.", tier=2, rule=f"{name}_exec")
+
     if name in sub_rules:
         if re.search(sub_rules[name], joined.strip()):
             if assigns:
@@ -337,8 +342,6 @@ def _check_segment(
     if name in read_only_programs:
         if assigns:
             return Verdict("ask", "Setting environment variables can change what that program runs.", tier=2, rule="env_assign")
-        if name == "find" and re.search(r"\s-(delete|exec|execdir|ok|okdir|fprint\w*)\b", " " + joined):
-            return Verdict("ask", "`find` here also changes or runs things.", tier=2, rule="find_exec")
         return Verdict("safe", tier=1, rule=f"read_only:{name}")
 
     if name in ("eval", "source", "."):
@@ -390,7 +393,7 @@ def evaluate_command(
             else:
                 cur_cwd = _normalize_path(target, home_s, cur_cwd)
 
-    if overall.level == "safe" and ("$(" in s or "`" in s):
+    if overall.level == "safe" and any(mark in s for mark in ("$(", "`", "<(", ">(")):
         overall = Verdict("ask", "Command substitution requires approval.", tier=2, rule="substitution")
 
     if profile is not None and not profile.allow_writes and overall.level == "safe":
