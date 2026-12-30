@@ -28,6 +28,12 @@ RETRY_READS = frozenset({"mail_accounts", "web_fetch", "web_search"} | (PROVIDER
 # These read something that changes by itself, so asking again is not a loop.
 LIVE_READS = frozenset({"agent_status", "agent_read_output", "browser_read_page", "screen_find", "screen_check", "screen_windows"})
 SAME_RESULT_LIMIT = 2
+# A crash may have cut these short, and doing them again changes nothing. Any other call is asked about first, also
+# mail_draft: it sends nothing, but a second time it leaves a second draft in the mailbox.
+SAFE_AGAIN = (RETRY_READS - {"mail_draft"}) | LIVE_READS | {
+    "calendar_free", "calendar_read", "doc_read", "glob", "grep", "ls", "read_file", "tasks_list",
+    "workspace_list_cards", "workspace_list_projects", "workspace_list_runs", "workspace_list_updates", "workspace_search_files",
+}
 
 
 def _key(call: Mapping[str, Any]) -> str:

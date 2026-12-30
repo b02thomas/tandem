@@ -301,6 +301,10 @@ class Chat:
             raise CommandError("bad_args", "A handoff target must be a different agent")
         return await self._start(source=source, target=target, text=text)
 
+    def follow(self, run_id: str, agent: str, thread_id: str) -> None:
+        """A run from before a restart goes on: what it says belongs to its old conversation."""
+        self._source_agents[run_id], self._run_threads[run_id] = agent, thread_id
+
     def on_run_event(self, event: dict[str, Any]) -> None:
         """Project each Harness event once to Store and the Bridge event stream."""
         run_id = event.get("runId")
@@ -335,7 +339,7 @@ class Chat:
                 self.publish_event("voice.state", {"state": "idle", "runId": run_id, "agent": row["agent"], "via": via, "waitingApproval": True})
         elif kind == "result":
             status = data.get("status")
-            terminal = "failed" if status == "failed" else "cancelled" if status == "cancelled" else "done"
+            terminal = status if status in ("failed", "cancelled", "blocked") else "done"
             note = data.get("text") or data.get("error") or terminal.capitalize()
             self.store.apply({"entity": "run", "op": "update", "id": run_id, "data": {"status": terminal, "pct": 100, "note": str(note)[:240]}}, by="agent")
             reply_text = ""

@@ -218,7 +218,7 @@ class Updates:
         if data.get("status") == "cancelled":
             return
         agent = str(event["agent"])
-        failed = bool(data.get("error")) or data.get("status") == "failed"
+        failed = bool(data.get("error")) or data.get("status") in ("failed", "blocked")
         name = (self.store.read({"entity": "agent", "id": agent}) or [{"name": agent}])[0].get("name") or agent
         raw_body = str(data.get("error") or data.get("text") or "")
         body = re.sub(r"\s+", " ", re.sub(r"[*_`#>~]+", "", raw_body)).strip()
