@@ -21,14 +21,25 @@ _MACOS_SYSTEM_READ_ROOTS = (
     "/bin",
     "/sbin",
     "/System",
+    "/Applications",
     "/Library/Frameworks",
     "/Library/Developer",
     "/opt/homebrew",
+    "/usr/local",
     "/private/etc",
     "/etc",
     "/private/var/select",
     "/private/var/db/dyld",
     "/dev",
+)
+
+_USER_CLI_READ_SUBPATHS = (
+    ".local",
+    ".cargo/bin",
+    ".bun",
+    ".volta",
+    ".nvm",
+    "bin",
 )
 
 _HOME_SECRET_SUBPATHS = (
@@ -58,12 +69,14 @@ class LaunchSpec:
     cwd: Path
     env: Mapping[str, str]
     write_roots: tuple[Path, ...]
+    read_roots: tuple[Path, ...] = ()
     read_only_roots: tuple[Path, ...] = ()
     allow_localhost_ports: tuple[int, ...] = ()
     keep_env: frozenset[str] = frozenset()
     profile: SandboxProfile = PROFILES["workspace"]
     home: Path | None = None
     deny_read_paths: tuple[Path, ...] = ()
+    allow_secrets: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -135,6 +148,18 @@ def render_seatbelt_profile(spec: LaunchSpec, *, tmpdir: Path) -> str:
     for p in _both_real(tmpdir):
         lines.append(f"(allow file-read* file-write* (subpath {_sb_quote(p)}))")
 
+    # User CLI toolchains (read-only) so installed user CLIs work inside Seatbelt
+    for rel in _USER_CLI_READ_SUBPATHS:
+        cli_dir = home / rel
+        if cli_dir.exists():
+            for p in _both_real(cli_dir):
+                lines.append(f"(allow file-read* (subpath {_sb_quote(p)}))")
+
+    # Explicit readable roots granted by agent scope (secrets are still denied below)
+    for root in spec.read_roots:
+        for p in _both_real(root):
+            lines.append(f"(allow file-read* (subpath {_sb_quote(p)}))")
+
     # Workspace / write roots
     for root in spec.write_roots:
         for p in _both_real(root):
@@ -147,13 +172,22 @@ def render_seatbelt_profile(spec: LaunchSpec, *, tmpdir: Path) -> str:
     for p in _both_real(spec.cwd):
         lines.append(f"(allow file-read* (subpath {_sb_quote(p)}))")
 
-    # Explicit deny overrides for read-only second-brain evidence (sources/, _raw/)
-    for ro in spec.read_only_roots:
-        for p in _both_real(ro):
-            lines.append(f"(deny file-write* (subpath {_sb_quote(p)}))")
+    # Explicit deny overrides for read-only second-brain evidence (sources/, _raw/) unless explicitly opted in
+    if "sources" not in spec.allow_secrets:
+        for ro in spec.read_only_roots:
+            for p in _both_real(ro):
+                lines.append(f"(deny file-write* (subpath {_sb_quote(p)}))")
 
-    # Explicit kernel-level deny overrides for credentials & secret paths
+    # Explicit kernel-level deny overrides for credentials & secret paths (skipping only explicitly approved categories)
+    _cat_map = {".ssh": "ssh", ".aws": "aws", "Library/Keychains": "keychains"}
     for rel in _HOME_SECRET_SUBPATHS:
+        cat = _cat_map.get(rel)
+        if cat and cat in spec.allow_secrets:
+            target = home / rel
+            if target.exists():
+                for p in _both_real(target):
+                    lines.append(f"(allow file-read* (subpath {_sb_quote(p)}))")
+            continue
         target = home / rel
         for p in _both_real(target):
             lines.append(f"(deny file-read* file-write* (subpath {_sb_quote(p)}))")

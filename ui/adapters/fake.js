@@ -443,22 +443,80 @@ export function fakeAdapter({ storage = globalThis.localStorage, tick = 900, und
       changed('agent', id);
       return { id, model: a.model };
     },
-    'agents.set_scope': ({ id, network, terminal }) => {
+    'agents.set_scope': (args) => {
+      const {
+        id, network, terminal, machine_read, worktree,
+        read, write, add_read, remove_read, add_write, remove_write,
+        add_project, project_mode, allow_secrets, confirmed,
+      } = args || {};
       const a = agentRow(id);
-      if (a.id === 'main') fail('bad_args', 'Tandem itself cannot be restricted or widened here');
-      if (network === undefined && terminal === undefined) fail('bad_args', 'Provide network and/or terminal');
-      const scope = { ...(a.scope || {}) };
-      if (network !== undefined) {
-        if (typeof network !== 'boolean') fail('bad_args', 'network must be a boolean');
-        scope.network = network;
+      if ([network, terminal, machine_read, worktree, read, write, add_read, remove_read, add_write, remove_write, add_project, allow_secrets].every((v) => v === undefined)) {
+        fail('bad_args', 'Provide network, terminal, machine_read, worktree, read, write, add_project, or allow_secrets');
       }
-      if (terminal !== undefined) {
-        if (typeof terminal !== 'boolean') fail('bad_args', 'terminal must be a boolean');
-        scope.terminal = terminal;
+      const isMain = a.id === 'main';
+      const scope = {
+        read: isMain ? ['.'] : [],
+        write: isMain ? ['Prepared', 'Memory'] : [],
+        ...(isMain ? { network: true, terminal: true, machine_read: true } : {}),
+        ...(a.scope || {}),
+      };
+      for (const [k, v] of [['network', network], ['terminal', terminal], ['machine_read', machine_read], ['worktree', worktree]]) {
+        if (v !== undefined) {
+          if (typeof v !== 'boolean') fail('bad_args', `${k} must be a boolean`);
+          scope[k] = v;
+        }
       }
+      if (allow_secrets !== undefined) {
+        if (!Array.isArray(allow_secrets)) fail('bad_args', 'allow_secrets must be a list');
+        const prev = new Set(scope.allow_secrets || []);
+        const adding = allow_secrets.filter((c) => !prev.has(c));
+        if (adding.length && confirmed !== true) fail('approval_required', 'Explicit confirmation required');
+        if (allow_secrets.length) scope.allow_secrets = [...new Set(allow_secrets)];
+        else delete scope.allow_secrets;
+      }
+      if (add_project !== undefined) {
+        const proj = db.project.find((p) => p.id === add_project);
+        const path = proj ? `~/Second Brain/Projekte/${proj.name}` : String(add_project);
+        if (!scope.read.includes(path)) scope.read = [...scope.read, path];
+        if (project_mode === 'write' && !scope.write.includes(path)) scope.write = [...scope.write, path];
+      }
+      if (read !== undefined) scope.read = [...read];
+      if (write !== undefined) scope.write = [...write];
+      if (add_read !== undefined && !scope.read.includes(add_read)) scope.read = [...scope.read, String(add_read)];
+      if (remove_read !== undefined) scope.read = scope.read.filter((p) => p !== remove_read);
+      if (add_write !== undefined && !scope.write.includes(add_write)) scope.write = [...scope.write, String(add_write)];
+      if (remove_write !== undefined) scope.write = scope.write.filter((p) => p !== remove_write);
       a.scope = scope;
       changed('agent', id);
       return { id, scope };
+    },
+    'agents.live_list': () => {
+      const tandemRuns = table('run').filter((r) => ['running', 'waiting'].includes(r.status)).map((r) => ({
+        id: `tandem:${r.id}`, source: 'tandem', runId: r.id, agentId: r.agent || 'main',
+        harness: r.agent === 'main' ? 'tandem' : 'deepagents',
+        name: (table('agent').find((a) => a.id === r.agent)?.name) || r.agent || 'Tandem',
+        subtitle: r.note || r.name || 'Tandem Lauf', status: r.status || 'running',
+        canSend: true, canStop: true, canRead: true,
+      }));
+      const orcaSessions = [
+        { id: 'orca:sess-claude-1', source: 'orca', sessionId: 'sess-claude-1', harness: 'claude-code', name: 'Pull request review', subtitle: 'DemoApp · feat/stage-browser', status: 'running', canSend: true, canStop: false, canRead: true, lastMessage: 'Prüfe offene PRs…' },
+        { id: 'orca:sess-codex-2', source: 'orca', sessionId: 'sess-codex-2', harness: 'codex', name: 'Security Audit', subtitle: 'DemoApp · main', status: 'done', canSend: true, canStop: false, canRead: true, lastMessage: 'Alle 12 Checks abgeschlossen.' },
+      ];
+      const items = [...tandemRuns, ...orcaSessions];
+      return { ok: true, orcaAvailable: true, activeCount: items.filter((x) => ['running', 'waiting', 'blocked'].includes(x.status)).length, items };
+    },
+    'agents.live_send': ({ source, sessionId, agentId, text }) => {
+      if (!String(text || '').trim()) fail('bad_args', 'Nachricht darf nicht leer sein');
+      return { ok: true, source, sessionId, agentId, output: `Gesendet: ${text}` };
+    },
+    'agents.live_read': ({ source, sessionId, runId }) => ({
+      ok: true, source, sessionId, runId,
+      text: source === 'orca' ? 'Orca Agent arbeitet an PR #452 (3/5 Dateien geprüft).' : 'Tandem Lauf aktiv.',
+    }),
+    'agents.live_stop': ({ source, runId }) => {
+      const r = table('run').find((x) => x.id === runId);
+      if (r) { r.status = 'cancelled'; changed('run', runId); }
+      return { ok: true, source, runId, status: 'cancelled' };
     },
     'skills.list': ({ project, agent } = {}) => {
       const ag = agent ? db.agent.find((x) => x.id === agent) : null;

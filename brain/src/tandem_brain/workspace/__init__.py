@@ -16,6 +16,7 @@ import yaml
 
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import RESEARCH, ReadOnly, below, pick
+from tandem_brain.safety.policy import SECRET_CATEGORIES, is_secret_path
 
 FRONTMATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)(.*)\Z", re.DOTALL)
 MAX_FRONTMATTER_BYTES = 8_192
@@ -344,13 +345,30 @@ class Scope:
         # (e.g. `["Projekte/Verein"]`) are strictly honored.
         raw_read = spec.get("read", [])
         raw_read_list = [raw_read] if isinstance(raw_read, str) else (raw_read if isinstance(raw_read, list) else [])
-        if agent.get("id") == "main" and agent.get("sandboxed") is not True and "." in raw_read_list:
+        is_main = agent.get("id") == "main" and agent.get("sandboxed") is not True
+        if is_main and "." in raw_read_list:
             for extra in (self.root, self.second_brain, sb_projects):
                 if extra is not None and extra.is_dir() and extra not in self.read_roots:
                     self.read_roots.append(extra)
-        # §18: no network and no terminal unless the agent's AGENT.md says so (A2).
-        self.network = spec.get("network") is True
-        self.terminal = spec.get("terminal") is True
+        # §18: confined agents get no network, no terminal and no host-wide read unless AGENT.md says so (A2).
+        # Main Tandem defaults to network + terminal + read-only Mac home access (minus secret paths) unless explicitly disabled.
+        self.network = (spec.get("network") is not False) if is_main else (spec.get("network") is True)
+        self.terminal = (spec.get("terminal") is not False) if is_main else (spec.get("terminal") is True)
+        self.machine_read = (
+            (spec.get("machine_read") is not False if "." in raw_read_list else spec.get("machine_read") is True)
+            if is_main
+            else (spec.get("machine_read") is True)
+        )
+        if self.machine_read:
+            user_home = Path.home().resolve()
+            if user_home.is_dir() and user_home not in self.read_roots:
+                self.read_roots.append(user_home)
+        raw_allow = spec.get("allow_secrets") or []
+        self.allow_secrets: frozenset[str] = frozenset(
+            str(item).strip().lower()
+            for item in (raw_allow if isinstance(raw_allow, list) else [])
+            if str(item).strip().lower() in SECRET_CATEGORIES
+        )
         # Where relative paths of the scoped file tools start: the project the agent reads.
         self.base = (self.read_roots or self.write_roots or [None])[0]
         context = agent.get("context") or []
@@ -387,9 +405,11 @@ class Scope:
         bases = [requested] if requested.is_absolute() else [base / requested for base in (self.second_brain, self.root) if base is not None]
         for candidate in bases:
             target = candidate.resolve()
+            if is_secret_path(target, allow_secrets=self.allow_secrets):
+                raise CommandError("scope_denied", "Secret path is protected")
             # Only folder names below the Second Brain count, in any letter case: a parent called "Sources" locks
             # nothing, and neither does a Sources/ in a folder outside it (a code repo in the agent's write scope).
-            if writing and self.read_only.locks(target):
+            if writing and self.read_only.locks(target) and "sources" not in self.allow_secrets:
                 raise CommandError("read_only", "sources/ is read-only")
             if writing and self._pinned(target):
                 raise CommandError("read_only", "The agent's context file is read-only")
@@ -426,7 +446,8 @@ class Scope:
 
     def search(self, query: str) -> list[str]:
         results: list[str] = []
-        roots = self.read_roots + self.write_roots
+        user_home = Path.home().resolve()
+        roots = [r for r in (self.read_roots + self.write_roots) if r != user_home]
         for root in roots:
             if not root.is_dir():
                 continue

@@ -11,9 +11,79 @@ Object.defineProperty(J, 'threads', { get: () => Object.groupBy(read('message'),
 J.typing = null;
 J.chatStreams = Object.create(null);
 J.chatRunThreads = Object.create(null);
-const CHAT_RUN_META = Object.create(null); // threadId -> { startedAt, steps: [{label, result, status}], currentLabel, echo, echoFail, askCardId }
+const CHAT_RUN_META = Object.create(null); // threadId -> { startedAt, steps: [{tool, label, result, status}], currentLabel, echo, echoFail, askCardId, expanded }
 let chatTimer = 0;
 let chatStickBottom = true;
+
+function formatElapsed(ms) {
+  const totalSec = Math.max(1, Math.round(ms / 1000));
+  if (totalSec < 60) return `${totalSec} s`;
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function formatStepLabel(data) {
+  const rawLabel = typeof data?.label === 'string' ? data.label.trim() : '';
+  if (rawLabel && !/^(mcp__|fs_|shell\.|git\.|workspace_|mail_|calendar_|tasks_|web_|agent_)/.test(rawLabel)) {
+    return rawLabel;
+  }
+  const rawTool = String(data?.tool || data?.name || data?.step || rawLabel || '').replace(/^mcp__[^_]+__/, '').trim();
+  if (!rawTool) return J.t('Arbeitet …', 'Working …');
+  const norm = rawTool.replace(/[-.]/g, '_').toLowerCase();
+  const args = (data?.args && typeof data.args === 'object') ? data.args : {};
+  const clip = (v, max = 38) => {
+    const s = String(v || '').replace(/\s+/g, ' ').trim();
+    return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  };
+  const shortPath = (v) => {
+    const s = String(v || '').replace(/^\/scope\/\d+\//, '').trim();
+    const parts = s.split('/').filter(Boolean);
+    return parts.length > 3 ? `…/${parts.slice(-2).join('/')}` : clip(s, 42);
+  };
+  if (['shell_run', 'command_execution', 'bash', 'exec'].includes(norm)) {
+    const cmd = clip(args.command || args.cmd, 40);
+    return cmd ? `Terminal: ${cmd}` : J.t('Terminal-Befehl ausführen', 'Running terminal command');
+  }
+  if (['fs_read', 'read_file'].includes(norm)) {
+    const p = shortPath(args.file_path || args.path);
+    return p ? J.t(`Liest ${p}`, `Reading ${p}`) : J.t('Datei lesen', 'Reading file');
+  }
+  if (['fs_list', 'ls', 'list_directory'].includes(norm)) {
+    const p = shortPath(args.path || args.dir);
+    return p && p !== '.' ? J.t(`Prüft Ordner ${p}`, `Checking folder ${p}`) : J.t('Ordner prüfen', 'Checking folder');
+  }
+  if (['fs_search', 'grep', 'grep_search', 'workspace_search_files'].includes(norm)) {
+    const q = clip(args.query || args.pattern, 32);
+    return q ? J.t(`Sucht „${q}“`, `Searching “${q}”`) : J.t('Dateien durchsuchen', 'Searching files');
+  }
+  if (['fs_glob', 'glob'].includes(norm)) {
+    const pat = clip(args.pattern, 28);
+    return pat ? J.t(`Findet Dateien (${pat})`, `Finding files (${pat})`) : J.t('Dateien suchen', 'Finding files');
+  }
+  if (['fs_write', 'write_file', 'create_file'].includes(norm)) {
+    const p = shortPath(args.file_path || args.path);
+    return p ? J.t(`Schreibt ${p}`, `Writing ${p}`) : J.t('Datei schreiben', 'Writing file');
+  }
+  if (['fs_edit', 'edit_file', 'edit', 'replace'].includes(norm)) {
+    const p = shortPath(args.file_path || args.path);
+    return p ? J.t(`Bearbeitet ${p}`, `Editing ${p}`) : J.t('Datei bearbeiten', 'Editing file');
+  }
+  if (['web_search', 'google_web_search'].includes(norm)) {
+    const q = clip(args.query || args.q, 34);
+    return q ? J.t(`Websuche: ${q}`, `Web search: ${q}`) : J.t('Im Web suchen', 'Searching web');
+  }
+  if (norm === 'web_fetch') {
+    const u = clip(args.url, 36);
+    return u ? J.t(`Lädt ${u}`, `Loading ${u}`) : J.t('Webseite laden', 'Loading page');
+  }
+  if (norm === 'git_status') return J.t('Git-Status prüfen', 'Checking git status');
+  if (norm === 'git_diff') return J.t('Git-Änderungen prüfen', 'Checking git diff');
+  if (norm === 'workspace_list_projects') return J.t('Projekte prüfen', 'Checking projects');
+  if (norm === 'workspace_list_cards') return J.t('Freigaben prüfen', 'Checking approvals');
+  const nice = rawTool.replace(/[._-]+/g, ' ').trim();
+  return nice ? nice[0].toUpperCase() + nice.slice(1) : J.t('Arbeitet …', 'Working …');
+}
 
 function ensureChatMeta(threadId, label) {
   if (!CHAT_RUN_META[threadId]) {
@@ -24,20 +94,24 @@ function ensureChatMeta(threadId, label) {
       echo: '',
       echoFail: false,
       askCardId: null,
+      expanded: false,
     };
   } else if (label) {
     CHAT_RUN_META[threadId].currentLabel = label;
   }
   if (!chatTimer) {
     chatTimer = setInterval(() => {
-      const el = document.querySelector('[data-fl-time]');
-      const activeId = el?.closest('[data-fl-run]')?.dataset.flRun;
-      const meta = activeId ? CHAT_RUN_META[activeId] : null;
-      if (!el || !meta) {
-        if (!Object.keys(CHAT_RUN_META).length) { clearInterval(chatTimer); chatTimer = 0; }
+      const els = document.querySelectorAll('[data-fl-time]');
+      if (!els.length && !Object.keys(CHAT_RUN_META).length) {
+        clearInterval(chatTimer);
+        chatTimer = 0;
         return;
       }
-      el.textContent = `${Math.max(1, Math.round((Date.now() - meta.startedAt) / 1000))} s`;
+      els.forEach((el) => {
+        const activeId = el.closest('[data-fl-run]')?.dataset.flRun;
+        const meta = activeId ? CHAT_RUN_META[activeId] : null;
+        if (meta) el.textContent = formatElapsed(Date.now() - meta.startedAt);
+      });
     }, 500);
   }
   return CHAT_RUN_META[threadId];
@@ -51,15 +125,75 @@ function clearChatMeta(threadId) {
   }
 }
 
+function hostOsLabel() {
+  const plat = String(navigator?.userAgentData?.platform || navigator?.platform || navigator?.userAgent || '').toLowerCase();
+  if (plat.includes('win')) return 'Windows';
+  if (plat.includes('linux')) return 'Linux';
+  return 'Mac';
+}
+
+function classifyStepMeta(s) {
+  const isObj = s && typeof s === 'object';
+  const rawLabel = isObj ? String(s.label || s.text || '') : String(s || '');
+  const rawTool = isObj ? String(s.tool || '').replace(/^mcp__[^_]+__/, '').toLowerCase() : '';
+  const st = isObj ? (s.status || 'done') : 'done';
+  const res = isObj ? String(s.result || '') : '';
+  let icon = 'terminal';
+  if (st === 'fail') icon = 'alert';
+  else if (/read|liest|file|doc/.test(rawTool + ' ' + rawLabel.toLowerCase())) icon = 'doc';
+  else if (/search|grep|sucht|find/.test(rawTool + ' ' + rawLabel.toLowerCase())) icon = 'search';
+  else if (/write|edit|schreibt|bearbeitet/.test(rawTool + ' ' + rawLabel.toLowerCase())) icon = 'pen';
+  else if (/list|folder|ordner|project|projekt/.test(rawTool + ' ' + rawLabel.toLowerCase())) icon = 'folder';
+  else if (/web|browser|mail|http/.test(rawTool + ' ' + rawLabel.toLowerCase())) icon = 'globe';
+  const parts = rawLabel.split(/:\s+/);
+  const verb = parts.length > 1 ? parts[0] : (rawLabel.split(' ')[0] || 'Schritt');
+  const arg = parts.length > 1 ? parts.slice(1).join(': ') : rawLabel.slice(verb.length).trim();
+  return { icon, verb, arg, label: rawLabel, res, st };
+}
+
+function renderStepRowsHtml(steps) {
+  return steps.map((s) => {
+    const m = classifyStepMeta(s);
+    const cls = m.st === 'fail' ? 'fail' : m.st === 'run' ? 'run' : 'done';
+    return `<div class="t3-entry xlog-row ${cls}">
+      ${ic(m.icon, 12)}
+      <span class="t3-v"><b>${esc(m.verb)}</b></span>
+      ${m.arg ? `<span class="t3-arg">${esc(m.arg)}</span>` : '<span class="t3-arg"></span>'}
+      ${m.res ? `<small class="t3-res">${esc(m.res)}</small>` : (m.st === 'run' ? `<small class="t3-res">${J.t('läuft …', 'running …')}</small>` : '')}
+    </div>`;
+  }).join('');
+}
+
+function renderT3SpinnerHtml(done = false, fail = false) {
+  if (fail) return `<span class="t3-spin fail">${ic('alert', 13, 2)}</span>`;
+  if (done) return `<span class="t3-spin done">${ic('check', 13, 2.2)}</span>`;
+  return `<svg class="t3-spin" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-opacity=".22" stroke-width="1.8"/><path d="M8 2a6 6 0 0 1 6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+}
+
 function renderFokuszeileHtml(threadId, meta) {
-  const doneCount = meta.steps.filter((s) => s.status === 'done').length;
-  const dots = '<i class="done"></i>'.repeat(doneCount) + `<i class="${meta.echoFail ? 'fail' : 'now'}"></i>`;
-  const sec = Math.max(1, Math.round((Date.now() - meta.startedAt) / 1000));
-  return `<div class="xfl" data-fl-run="${esc(threadId)}">
-    <em>${dots}</em>
-    <div class="sw"><span class="in">${esc(meta.currentLabel || J.t('Denkt nach …', 'Thinking …'))}</span></div>
-    <span data-fl-echo>${meta.echo ? `<span class="fl-echo ${meta.echoFail ? 'fail' : ''}">${meta.echoFail ? '✕' : '✓'} ${esc(meta.echo)}</span>` : ''}</span>
-    <time data-fl-time>${sec} s</time>
+  const elapsed = formatElapsed(Date.now() - meta.startedAt);
+  const total = meta.steps.length;
+  const failedSteps = meta.steps.filter((s) => s.status === 'fail');
+  const runningSteps = meta.steps.filter((s) => s.status === 'run');
+  const visibleRail = meta.expanded
+    ? meta.steps
+    : [...failedSteps.slice(-2), ...runningSteps.slice(-1)];
+  const countLabel = total
+    ? `${total} ${total === 1 ? J.t('Schritt', 'step') : J.t('Schritte', 'steps')}`
+    : J.t('Arbeitet', 'Working');
+  return `<div class="t3-wrap xfl-wrap" data-fl-run="${esc(threadId)}">
+    <div class="t3-head-row">
+      <button type="button" class="t3-head" data-act="chat-live-steps" data-agent="${esc(threadId)}" aria-expanded="${meta.expanded ? 'true' : 'false'}">
+        <span data-fl-spin>${renderT3SpinnerHtml(false, meta.echoFail)}</span>
+        <span class="t3-shimmer" data-fl-lbl>${esc(meta.currentLabel || J.t('Denkt nach …', 'Thinking …'))}</span>
+        <span data-fl-echo>${meta.echo ? `<span class="fl-echo ${meta.echoFail ? 'fail' : ''}">${meta.echoFail ? '✕' : '✓'} ${esc(meta.echo)}</span>` : ''}</span>
+        <span class="sp"></span>
+        <span class="t3-meta" data-fl-cnt>${esc(countLabel)}</span>
+        <time class="t3-time" data-fl-time>${elapsed}</time>
+        ${ic('chevd', 12)}
+      </button>
+    </div>
+    <div class="t3-rail-wrap xlog ${visibleRail.length ? 'open' : ''}" data-fl-log><div><div class="t3-rail xlog-in">${renderStepRowsHtml(visibleRail)}</div></div></div>
   </div>`;
 }
 
@@ -67,19 +201,11 @@ function patchFokuszeileDom(threadId) {
   const wrap = document.querySelector(`[data-fl-run="${CSS.escape(threadId)}"]`);
   const meta = CHAT_RUN_META[threadId];
   if (!wrap || !meta) return false;
-  const doneCount = meta.steps.filter((s) => s.status === 'done').length;
-  const em = wrap.querySelector('em');
-  if (em) em.innerHTML = '<i class="done"></i>'.repeat(doneCount) + `<i class="${meta.echoFail ? 'fail' : 'now'}"></i>`;
-  const sw = wrap.querySelector('.sw');
-  if (sw) {
-    const prev = sw.querySelector('.in');
-    if (!prev || prev.textContent !== meta.currentLabel) {
-      if (prev) { prev.className = 'out'; setTimeout(() => prev.remove(), 300); }
-      const sp = document.createElement('span');
-      sp.className = 'in';
-      sp.textContent = meta.currentLabel;
-      sw.append(sp);
-    }
+  const spinEl = wrap.querySelector('[data-fl-spin]');
+  if (spinEl) spinEl.innerHTML = renderT3SpinnerHtml(false, meta.echoFail);
+  const lblEl = wrap.querySelector('[data-fl-lbl]');
+  if (lblEl && lblEl.textContent !== meta.currentLabel) {
+    lblEl.textContent = meta.currentLabel;
   }
   const echoEl = wrap.querySelector('[data-fl-echo]');
   if (echoEl) {
@@ -87,40 +213,283 @@ function patchFokuszeileDom(threadId) {
       ? `<span class="fl-echo ${meta.echoFail ? 'fail' : ''}">${meta.echoFail ? '✕' : '✓'} ${esc(meta.echo)}</span>`
       : '';
   }
+  const total = meta.steps.length;
+  const cntEl = wrap.querySelector('[data-fl-cnt]');
+  if (cntEl) {
+    cntEl.textContent = total
+      ? `${total} ${total === 1 ? J.t('Schritt', 'step') : J.t('Schritte', 'steps')}`
+      : J.t('Arbeitet', 'Working');
+  }
+  const btn = wrap.querySelector('[data-act="chat-live-steps"]');
+  if (btn) btn.setAttribute('aria-expanded', meta.expanded ? 'true' : 'false');
+  const failedSteps = meta.steps.filter((s) => s.status === 'fail');
+  const runningSteps = meta.steps.filter((s) => s.status === 'run');
+  const visibleRail = meta.expanded
+    ? meta.steps
+    : [...failedSteps.slice(-2), ...runningSteps.slice(-1)];
+  const logWrap = wrap.querySelector('[data-fl-log]');
+  if (logWrap) logWrap.classList.toggle('open', visibleRail.length > 0);
+  const logIn = wrap.querySelector('[data-fl-log] .xlog-in');
+  if (logIn) logIn.innerHTML = renderStepRowsHtml(visibleRail);
   const tm = wrap.querySelector('[data-fl-time]');
-  if (tm) tm.textContent = `${Math.max(1, Math.round((Date.now() - meta.startedAt) / 1000))} s`;
+  if (tm) tm.textContent = formatElapsed(Date.now() - meta.startedAt);
+  const m = $('#msgs');
+  if (m && chatStickBottom) m.scrollTop = m.scrollHeight;
   return true;
 }
 
 function renderFoldedStepsHtml(steps, seconds = 0) {
   if (!Array.isArray(steps) || !steps.length) return '';
   const n = steps.length;
-  const label = seconds
-    ? J.t(`${n} ${n === 1 ? 'Schritt' : 'Schritte'}, ${seconds} s`, `${n} ${n === 1 ? 'step' : 'steps'}, ${seconds} s`)
-    : J.t(`${n} ${n === 1 ? 'Schritt' : 'Schritte'}`, `${n} ${n === 1 ? 'step' : 'steps'}`);
-  const rows = steps.map((s) => {
-    const isObj = s && typeof s === 'object';
-    const text = isObj ? (s.label || s.text || '') : String(s);
-    const res = isObj ? (s.result || '') : '';
-    const cls = isObj && s.status === 'fail' ? 'fail' : 'done';
-    return `<div class="xlog-row ${cls}"><i></i><span><b>${esc(text)}</b></span>${res ? `<small>${esc(res)}</small>` : ''}</div>`;
-  }).join('');
-  return `<div class="xth-done"><button type="button" class="xsum" data-act="chat-fold-steps" aria-expanded="false"><span>${label}</span>${ic('chevd', 13)}</button><div class="xlog"><div><div class="xlog-in">${rows}</div></div></div></div>`;
+  const derivedSec = seconds || Number(steps[steps.length - 1]?.totalSeconds || 0);
+  const dur = derivedSec ? formatElapsed(derivedSec * 1000) : '';
+  const failedSteps = steps.filter((s) => s && typeof s === 'object' && s.status === 'fail');
+  const label = dur
+    ? J.t(`Work Log · ${n} ${n === 1 ? 'Schritt' : 'Schritte'}, ${dur}`, `Work Log · ${n} ${n === 1 ? 'step' : 'steps'}, ${dur}`)
+    : J.t(`Work Log · ${n} ${n === 1 ? 'Schritt' : 'Schritte'}`, `Work Log · ${n} ${n === 1 ? 'step' : 'steps'}`);
+  return `<div class="xth-done t3-done">
+    <button type="button" class="xsum t3-sum" data-act="chat-fold-steps" aria-expanded="false">
+      ${renderT3SpinnerHtml(true, failedSteps.length > 0)}
+      <span>${label}</span>
+      ${failedSteps.length ? `<span class="pill r" style="height:17px;font-size:10px">${failedSteps.length} Fehler</span>` : ''}
+      ${ic('chevd', 12)}
+    </button>
+    <div class="xlog"><div><div class="t3-rail xlog-in">${renderStepRowsHtml(steps)}</div></div></div>
+    ${failedSteps.length ? `<div class="t3-rail t3-fail-surfaced">${renderStepRowsHtml(failedSteps)}</div>` : ''}
+  </div>`;
+}
+
+const AL_UI = { openSteer: null, outputs: new Map(), loading: new Set() };
+
+function agentLaneIconHtml(it) {
+  const h = String(it.harness || '').toLowerCase();
+  if (it.source === 'tandem') {
+    const ag = J.resolveAgent(it.agentId || 'main', 'main');
+    return it.agentId === 'main' ? J.orbSvg(30) : J.avatar(ag, 30);
+  }
+  if (J.HARNESS_LOGO?.[h]) {
+    return `<span class="al-ic ${esc(h)}">${J.harnessLogo(h, 17)}</span>`;
+  }
+  if (h === 'antigravity') {
+    return `<span class="al-ic agy" title="Antigravity">${ic('sparkles', 15)}</span>`;
+  }
+  return `<span class="al-ic orca" title="Orca">${ic('cpu', 15)}</span>`;
+}
+
+function agentLaneStatusHtml(st) {
+  if (st === 'running') return '<span class="dots" title="Läuft"><i></i><i></i><i></i></span><span class="pill a">Läuft</span>';
+  if (st === 'waiting' || st === 'blocked') return `<span class="dot y"></span><span class="pill y">${st === 'blocked' ? 'Blockiert' : 'Wartet'}</span>`;
+  if (st === 'failed') return `<span class="bad">${ic('x', 14, 2.4)}</span><span class="pill r">Fehler</span>`;
+  return `<span class="end">${ic('check', 14, 2.4)}</span><span class="pill g">Fertig</span>`;
+}
+
+function agentLaneRowHtml(it, msgId) {
+  const key = `${msgId || 'live'}:${it.id}`;
+  const isSteer = AL_UI.openSteer === key;
+  const output = AL_UI.outputs.get(key);
+  const busy = AL_UI.loading.has(key);
+  const srcTag = it.source === 'orca' ? 'Orca' : 'Tandem';
+  const payload = `data-m="${esc(msgId || '')}" data-id="${esc(it.id)}" data-src="${esc(it.source)}" data-sid="${esc(it.sessionId || '')}" data-aid="${esc(it.agentId || '')}" data-rid="${esc(it.runId || '')}"`;
+  return `<div class="al-row ${it.status === 'done' ? 'is-done' : ''}" data-al-row="${esc(it.id)}">
+    <div class="al-main">
+      ${agentLaneIconHtml(it)}
+      <div class="grow">
+        <div class="al-title"><b>${esc(it.name || 'Agent')}</b><span class="al-src ${esc(it.source)}">${srcTag}</span></div>
+        <small>${esc(it.subtitle || '')}</small>
+      </div>
+      <span class="ix">
+        ${agentLaneStatusHtml(it.status)}
+      </span>
+      <div class="al-acts">
+        ${it.canSend !== false ? `<button type="button" class="btn xs ${isSteer ? 'p' : ''}" data-act="al-steer" ${payload} title="Nachricht senden / Steuern">${ic('send', 11)}Steuern</button>` : ''}
+        ${it.canRead !== false ? `<button type="button" class="btn xs ghost" data-act="al-read" ${payload} ${busy ? 'disabled' : ''} title="Letzte Ausgabe lesen">${ic('eye', 12)}</button>` : ''}
+        ${it.canStop ? `<button type="button" class="btn xs ghost al-stop" data-act="al-stop" ${payload} title="Lauf stoppen">${ic('x', 12)}</button>` : ''}
+      </div>
+    </div>
+    ${isSteer ? `<div class="al-steer-box">
+      <input type="text" class="inp" data-al-input="${esc(key)}" placeholder="Anweisung an ${esc(it.name || 'Agent')} senden …">
+      <button type="button" class="btn sm p" data-act="al-send" ${payload}>Senden</button>
+    </div>` : ''}
+    ${output ? `<div class="al-out">${esc(output)}</div>` : ''}
+  </div>`;
+}
+
+function agentLanesCardHtml(card, msgId) {
+  const items = Array.isArray(card.items) ? card.items : [];
+  const activeN = items.filter((x) => ['running', 'waiting', 'blocked'].includes(x.status)).length;
+  return `<div class="al-card" data-al-card="${esc(msgId || '')}">
+    <div class="al-head">
+      <span class="al-head-ic">${ic('layers', 14)}</span>
+      <div class="al-head-txt">
+        <b>${esc(card.title || (activeN ? `${activeN} aktive Agenten` : 'Agenten · Tandem & Orca'))}</b>
+        <small>${items.length} ${items.length === 1 ? 'Agent' : 'Agenten'} · ${card.orcaAvailable === false ? 'Tandem' : 'Tandem & Orca CLI'}</small>
+      </div>
+      ${activeN ? `<span class="pill a">${activeN} aktiv</span>` : '<span class="pill g">Bereit</span>'}
+      <button type="button" class="btn xs ghost" data-act="al-refresh" data-m="${esc(msgId || '')}" title="Live-Status aktualisieren">${ic('refresh', 12)}</button>
+    </div>
+    <div class="al-list">
+      ${items.length ? items.map((it) => agentLaneRowHtml(it, msgId)).join('') : '<div class="tiny muted" style="padding:10px 12px">Aktuell laufen keine Agenten.</div>'}
+    </div>
+  </div>`;
 }
 
 function renderParallelLanesHtml(runs) {
   if (!runs.length) return '';
-  return `<div class="xpl-group" data-par-lanes>${runs.map((l) => {
+  const items = runs.map((l) => {
     const ag = J.resolveAgent(l.agent, 'main');
-    const isDone = l.status === 'done';
-    const isFail = l.status === 'failed' || l.status === 'blocked';
-    return `<div class="xpl ${isDone ? 'is-done' : ''}">
-      ${J.avatar(ag, 28)}
-      <div class="grow"><b>${esc(ag.name)}</b><small>${esc(l.note || l.name || '')}</small></div>
-      <span class="ix">${isDone ? `<span class="end">${ic('check', 16, 2.4)}</span>` : isFail ? `<span class="bad">${ic('x', 15, 2.4)}</span>` : '<span class="dots"><i></i><i></i><i></i></span>'}</span>
-    </div>`;
-  }).join('')}</div>`;
+    return {
+      id: `tandem:${l.id}`,
+      source: 'tandem',
+      runId: l.id,
+      agentId: ag.id,
+      harness: ag.harness || 'tandem',
+      name: ag.name,
+      subtitle: l.note || l.name || '',
+      status: l.status || 'running',
+      canSend: true,
+      canStop: ['running', 'waiting'].includes(l.status),
+      canRead: true,
+    };
+  });
+  return `<div class="xpl-group" data-par-lanes>${items.map((it) => agentLaneRowHtml(it, 'live')).join('')}</div>`;
 }
+
+J.act['al-steer'] = (el) => {
+  const key = `${el.dataset.m || 'live'}:${el.dataset.id}`;
+  AL_UI.openSteer = AL_UI.openSteer === key ? null : key;
+  J.renderStage(true);
+  if (AL_UI.openSteer === key) {
+    setTimeout(() => {
+      const inp = document.querySelector(`[data-al-input="${CSS.escape(key)}"]`);
+      if (inp) {
+        inp.focus();
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            inp.nextElementSibling?.click();
+          }
+        }, { once: true });
+      }
+    }, 20);
+  }
+};
+J.act['al-send'] = async (el) => {
+  const key = `${el.dataset.m || 'live'}:${el.dataset.id}`;
+  const inp = document.querySelector(`[data-al-input="${CSS.escape(key)}"]`);
+  const text = (inp?.value || '').trim();
+  if (!text) { inp?.focus(); return; }
+  el.disabled = true;
+  try {
+    await request('agents.live_send', {
+      source: el.dataset.src,
+      sessionId: el.dataset.sid || undefined,
+      agentId: el.dataset.aid || undefined,
+      text,
+    });
+    AL_UI.openSteer = null;
+    J.toast({ kind: 'ok', title: 'Nachricht gesendet', body: `An ${el.dataset.src === 'orca' ? 'Orca-Agent' : 'Tandem-Agent'} übermittelt.` });
+    await refresh('run', 'message');
+    J.renderStage(true);
+  } catch (e) {
+    J.toast({ kind: 'warn', title: 'Senden fehlgeschlagen', body: e?.message || String(e) });
+    el.disabled = false;
+  }
+};
+J.act['al-read'] = async (el) => {
+  const key = `${el.dataset.m || 'live'}:${el.dataset.id}`;
+  if (AL_UI.outputs.has(key)) {
+    AL_UI.outputs.delete(key);
+    J.renderStage(true);
+    return;
+  }
+  AL_UI.loading.add(key);
+  J.renderStage(true);
+  try {
+    const res = await request('agents.live_read', {
+      source: el.dataset.src,
+      sessionId: el.dataset.sid || undefined,
+      agentId: el.dataset.aid || undefined,
+      runId: el.dataset.rid || undefined,
+    });
+    AL_UI.outputs.set(key, (res?.text || '').trim() || 'Keine Ausgabe vorhanden.');
+  } catch (e) {
+    AL_UI.outputs.set(key, `Fehler: ${e?.message || String(e)}`);
+  } finally {
+    AL_UI.loading.delete(key);
+    J.renderStage(true);
+  }
+};
+J.act['al-stop'] = async (el) => {
+  el.disabled = true;
+  try {
+    await request('agents.live_stop', { source: el.dataset.src, runId: el.dataset.rid });
+    J.toast({ kind: 'ok', title: 'Agent gestoppt' });
+    await refresh('run', 'agent');
+    J.renderStage(true);
+  } catch (e) {
+    J.toast({ kind: 'warn', title: 'Stoppen fehlgeschlagen', body: e?.message || String(e) });
+    el.disabled = false;
+  }
+};
+J.act['al-refresh'] = async (el) => {
+  const msgId = el.dataset.m;
+  el.disabled = true;
+  try {
+    const res = await request('agents.live_list', { includeDone: false });
+    if (msgId) {
+      const m = read('message').find((x) => x.id === msgId);
+      if (m?.card?.kind === 'agent_lanes') {
+        const activeN = Number(res?.activeCount || 0);
+        await apply({
+          entity: 'message', op: 'update', id: msgId,
+          data: {
+            card: {
+              ...m.card,
+              title: activeN ? `${activeN} aktive Agenten` : 'Agenten · Tandem & Orca',
+              orcaAvailable: !!res?.orcaAvailable,
+              activeCount: activeN,
+              items: Array.isArray(res?.items) ? res.items : [],
+            },
+          },
+        });
+        await refresh('message');
+      }
+    }
+    J.renderStage(true);
+  } catch (e) {
+    J.toast({ kind: 'warn', title: 'Aktualisieren fehlgeschlagen', body: e?.message || String(e) });
+  } finally {
+    el.disabled = false;
+  }
+};
+J.act['chat-live-agents'] = async () => {
+  const id = current()?.id || 'main';
+  try {
+    const res = await request('agents.live_list', { includeDone: false });
+    const items = Array.isArray(res?.items) ? res.items : [];
+    const activeN = Number(res?.activeCount || 0);
+    const now = new Date().toTimeString().slice(0, 5);
+    const tid = THREAD_STATE.active[id];
+    await apply({
+      entity: 'message', op: 'insert',
+      data: {
+        id: 'msg_' + J.uid(), agent: id, who: id, t: now, text: '',
+        ...(tid ? { thread_id: tid } : {}),
+        card: {
+          kind: 'agent_lanes',
+          title: activeN ? `${activeN} aktive Agenten` : 'Agenten · Tandem & Orca',
+          orcaAvailable: !!res?.orcaAvailable,
+          activeCount: activeN,
+          items,
+        },
+      },
+    });
+    await refresh('message');
+    J.renderStage(true);
+  } catch (e) {
+    J.toast({ kind: 'warn', title: 'Konnte Agenten nicht laden', body: e?.message || String(e) });
+  }
+};
 
 J.act['chat-fold-steps'] = (el) => {
   const log = el.nextElementSibling;
@@ -128,6 +497,13 @@ J.act['chat-fold-steps'] = (el) => {
   const open = !log.classList.contains('open');
   log.classList.toggle('open', open);
   el.setAttribute('aria-expanded', String(open));
+};
+J.act['chat-live-steps'] = (el) => {
+  const aid = el.dataset.agent;
+  const meta = aid ? CHAT_RUN_META[aid] : null;
+  if (!meta) return;
+  meta.expanded = !meta.expanded;
+  patchFokuszeileDom(aid);
 };
 J.act['chat-jump-end'] = () => {
   const m = $('#msgs');
@@ -434,8 +810,10 @@ function msgHtml(m) {
       card = mailCleanupCardHtml(m.card, m.id);
     } else if (m.card.kind === 'document') {
       card = documentCardHtml(m.card, m.id);
+    } else if (m.card.kind === 'agent_lanes') {
+      card = agentLanesCardHtml(m.card, m.id);
     } else if (m.card.kind === 'approval') {
-      const liveCard = m.card.cardId ? read('card').find((c) => c.id === m.card.cardId) : m.card;
+      const liveCard = m.card.cardId ? (J.cards || read('card')).find((c) => c.id === m.card.cardId) : m.card;
       if (liveCard && J.renderApprovalCard) card = `<div class="chat-acard-wrap">${J.renderApprovalCard(liveCard)}</div>`;
     } else {
       const l = J.lanes.find((x) => x.id === m.card.lane) || { status: 'running', pct: 30 };
@@ -550,6 +928,10 @@ async function runSlashCommand(id, raw) {
   const trimmed = raw.trim();
   const [cmd, ...rest] = trimmed.split(/\s+/);
   const arg = rest.join(' ').trim();
+  if (cmd === '/agents') {
+    await J.act['chat-live-agents']();
+    return true;
+  }
   if (cmd === '/briefing') {
     if (id !== 'main') J.go('chat', { agent: 'main' }); // it always lands in Tandem's own chat
     ensureChatMeta(BRIEFING, J.t('Stellt dein Briefing zusammen', 'Putting your briefing together'));
@@ -743,26 +1125,45 @@ function handleRunEvent(event) {
   if (!thread) return;
   J.chatRunThreads[event.runId] = thread;
   if (event.kind === 'step') {
-    const lbl = String(event.data?.label || event.data?.name || event.data?.tool || event.data?.step || J.t('Arbeitet …', 'Working …'));
-    const res = String(event.data?.result || event.data?.summary || event.data?.detail || '').trim();
-    const fail = event.data?.status === 'failed' || event.data?.status === 'error';
+    const data = event.data || {};
+    const tool = String(data.tool || data.name || data.step || '').replace(/^mcp__[^_]+__/, '').trim();
+    const lbl = formatStepLabel(data);
+    const res = String(data.result || data.summary || data.detail || '').trim();
+    const status = String(data.status || '').toLowerCase();
+    const fail = status === 'failed' || status === 'fail' || status === 'error';
+    const isDone = status === 'done' || fail || !!res;
     J.thinkLbl = lbl;
     const meta = ensureChatMeta(thread, lbl);
-    const prev = meta.steps[meta.steps.length - 1];
-    if (prev && prev.status === 'run') prev.status = 'done';
-    if (event.data?.status === 'done' || event.data?.status === 'failed' || res) {
-      if (prev && prev.label === lbl) {
-        prev.status = fail ? 'fail' : 'done';
-        if (res) prev.result = res;
+    if (isDone) {
+      let matched = null;
+      for (let i = meta.steps.length - 1; i >= 0; i--) {
+        const s = meta.steps[i];
+        if (s.status === 'run' && ((tool && s.tool === tool) || s.label === lbl || !tool)) {
+          matched = s;
+          break;
+        }
+      }
+      if (matched) {
+        matched.status = fail ? 'fail' : 'done';
+        if (res) matched.result = res;
+        meta.currentLabel = matched.label;
       } else {
-        meta.steps.push({ label: lbl, result: res, status: fail ? 'fail' : 'done' });
+        meta.steps.push({ tool, label: lbl, result: res, status: fail ? 'fail' : 'done' });
       }
       meta.echo = res || '';
       meta.echoFail = fail;
     } else {
-      meta.steps.push({ label: lbl, result: '', status: 'run' });
+      for (const s of meta.steps) {
+        if (s.status === 'run') s.status = 'done';
+      }
+      meta.steps.push({ tool, label: lbl, result: '', status: 'run' });
       meta.echo = '';
       meta.echoFail = false;
+    }
+    const stream = J.chatStreams[event.runId];
+    if (stream) {
+      stream.steps = meta.steps.map((s) => ({ ...s }));
+      stream.stepSeconds = Math.max(1, Math.round((Date.now() - meta.startedAt) / 1000));
     }
     if (J.S.page === 'chat' && J.S.agent === thread) {
       if (!patchFokuszeileDom(thread)) J.renderStage(true);
@@ -775,19 +1176,20 @@ function handleRunEvent(event) {
   }
   if (event.kind === 'progress' && typeof event.data?.text === 'string') {
     const meta = CHAT_RUN_META[thread];
-    const frozenSteps = meta ? meta.steps.map((s) => ({ ...s, status: s.status === 'run' ? 'done' : s.status })) : [];
+    const liveSteps = meta ? meta.steps.map((s) => ({ ...s })) : [];
     const stepSeconds = meta ? Math.max(1, Math.round((Date.now() - meta.startedAt) / 1000)) : 0;
     const prevStream = J.chatStreams[event.runId];
     J.chatStreams[event.runId] = {
       thread,
       text: event.data.text,
-      steps: prevStream?.steps?.length ? prevStream.steps : frozenSteps,
-      stepSeconds: prevStream?.stepSeconds || stepSeconds,
+      steps: liveSteps.length ? liveSteps : (prevStream?.steps || []),
+      stepSeconds: stepSeconds || prevStream?.stepSeconds || 0,
     };
     if (J.S.page === 'chat' && J.S.agent === thread) {
       const liveNode = document.querySelector(`#msgs .msg.live[data-run="${CSS.escape(event.runId)}"] .m-text`);
       if (liveNode) {
         liveNode.innerHTML = renderMarkdownHtml(event.data.text, { streaming: true });
+        if (meta) patchFokuszeileDom(thread);
         const m = $('#msgs');
         if (m && chatStickBottom) m.scrollTop = m.scrollHeight;
       } else {
@@ -804,6 +1206,7 @@ function handleRunEvent(event) {
   }
 }
 on('run', handleRunEvent);
+J._handleRunEvent = handleRunEvent;
 watch((entity) => { if (entity === 'message' && !Object.keys(J.chatStreams).length) J.renderStage(true); });
 J.page('chat', {
   title: () => esc(nameOf(J.S.agent)), icon: 'chat', flush: true,
@@ -823,18 +1226,22 @@ J.page('chat', {
       : allMsgs;
     const liveStreams = Object.entries(J.chatStreams).filter(([, stream]) => stream.thread === a.id);
     const meta = CHAT_RUN_META[a.id];
+    const isRunning = !!meta || J.typing === a.id;
     const activeParallel = a.id === 'main' ? J.lanes.filter((l) => ['running', 'waiting'].includes(l.status)) : [];
-    const askCard = meta?.askCardId ? read('card').find((c) => c.id === meta.askCardId && c.status === 'open') : null;
-    const liveHtml = liveStreams.map(([runId, stream]) => `<div class="msg live" data-run="${esc(runId)}">
+    const askCard = meta?.askCardId ? (J.cards || read('card')).find((c) => c.id === meta.askCardId && c.status === 'open') : null;
+    const liveHtml = liveStreams.map(([runId, stream], idx) => `<div class="msg live" data-run="${esc(runId)}">
       <div class="m-av">${J.avatar(a, 34)}</div>
       <div class="m-body">
-        <div class="m-meta"><b>${esc(nameOf(a.id))}</b><span>${J.t('jetzt', 'now')}</span></div>
-        ${stream.steps?.length ? renderFoldedStepsHtml(stream.steps, stream.stepSeconds || 0) : ''}
+        <div class="m-meta"><b>${esc(nameOf(a.id))}</b><span>${isRunning ? J.t('arbeitet', 'working') : J.t('jetzt', 'now')}</span></div>
+        ${idx === liveStreams.length - 1 && meta
+          ? (activeParallel.length >= 2 ? renderParallelLanesHtml(activeParallel) : renderFokuszeileHtml(a.id, meta))
+          : (stream.steps?.length ? renderFoldedStepsHtml(stream.steps, stream.stepSeconds || 0) : '')}
         <div class="m-text md">${renderMarkdownHtml(stream.text, { streaming: true })}</div>
+        ${idx === liveStreams.length - 1 && askCard && J.renderApprovalCard ? `<div class="chat-acard-wrap">${J.renderApprovalCard(askCard)}</div>` : ''}
       </div>
     </div>`).join('');
-    const briefing = a.id === 'main' && J.typing !== 'main' && CHAT_RUN_META[BRIEFING];
-    const thinkingHtml = briefing ? `<div class="msg thinking"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>${J.t('arbeitet', 'working')}</span></div>${renderFokuszeileHtml(BRIEFING, briefing)}</div></div>` : (J.typing === a.id && !liveStreams.length) ? `<div class="msg thinking">
+    const briefing = a.id === 'main' && !isRunning && CHAT_RUN_META[BRIEFING];
+    const thinkingHtml = briefing ? `<div class="msg thinking"><div class="m-av">${J.avatar(a, 34)}</div><div class="m-body"><div class="m-meta"><b>${esc(a.name)}</b><span>${J.t('arbeitet', 'working')}</span></div>${renderFokuszeileHtml(BRIEFING, briefing)}</div></div>` : (isRunning && !liveStreams.length) ? `<div class="msg thinking">
       <div class="m-av">${J.avatar(a, 34)}</div>
       <div class="m-body">
         <div class="m-meta"><b>${esc(a.name)}</b><span>${J.t('arbeitet', 'working')}</span></div>
@@ -843,7 +1250,7 @@ J.page('chat', {
       </div>
     </div>` : '';
     return `<div class="chat">
-      ${a.archived ? archiveBanner(a) : ''}<div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${liveHtml}${thinkingHtml}${!th.length && !thinkingHtml && !a.archived ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}
+      ${a.archived ? archiveBanner(a) : ''}<div class="msgs" data-chat="${J.S.chat}" data-keep="msgs" id="msgs">${th.map(msgHtml).join('')}${liveHtml}${thinkingHtml}${!th.length && !thinkingHtml && !isRunning && !a.archived ? `<div class="empty" style="text-align:center;padding:48px 20px"><div style="font-size:18px;font-weight:600;color:var(--text);margin-bottom:6px">${esc(greetingText())}</div><div class="small muted" style="margin-bottom:16px">Womit soll ${esc(a.name)} dir heute helfen? Nutze <code>/commands</code> oder <code>@agent</code>.</div><div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="quick-ask" data-q="/briefing">Morning Briefing</button><button class="btn sm" data-act="quick-ask" data-q="/status">/status</button><button class="btn sm" data-act="quick-ask" data-q="/dream">/dream</button><button class="btn sm" data-act="quick-ask" data-q="/help">/help</button></div></div>` : ''}
       </div>
       <button type="button" class="btn sm chat-jump" id="chat-jump" data-act="chat-jump-end" hidden>${ic('chevd', 13)}${J.t('Zum Ende', 'Jump to end')}</button></div>`;
   },
@@ -913,13 +1320,14 @@ function chatHeader() {
     ? `<button class="btn sm" data-act="chat-thread-new" data-agent="${esc(a.id)}" title="${J.t('Neuen Chat-Thread starten', 'Start a new chat thread')}">${ic('plus', 12)}${J.t('Neuer Chat', 'New chat')}</button>`
     : '';
   return `<div class="chat-identity">
-    ${a.pinned ? J.orbSvg(32, 'amber') : J.avatar(a, 30)}
+    ${a.pinned ? J.orbSvg(32) : J.avatar(a, 30)}
     <h1 title="${esc(a.name)}">${esc(a.name)}</h1>
     <span class="pill a">${a.pinned ? 'Main' : 'Role agent'}</span>
     ${scopeChips(a)}
   </div>
   <div class="chat-actions">
     ${threadBtn}${newChatBtn}
+    <button class="btn sm" data-act="chat-live-agents" title="${J.t('Aktive Tandem- & Orca-Agenten im Chat anzeigen', 'Show active Tandem & Orca agents in chat')}">${ic('layers', 13)}${J.t('Agenten', 'Agents')}</button>
     <button class="btn sm" data-act="chat-access" aria-haspopup="dialog">${ic('shield', 14)}${J.t('Zugriff', 'Access')}</button>
     ${browserButton}${create}${agentControls(a)}
   </div>`;
@@ -1026,17 +1434,62 @@ J.act['chat-thread-new'] = async (el) => {
   }
 };
 
+function effectiveScopeOf(a) {
+  const scope = { ...(a?.scope || {}) };
+  const isMain = !!(a?.pinned || a?.id === 'main');
+  const readList = Array.isArray(scope.read) ? [...scope.read] : (scope.read ? [String(scope.read)] : (isMain ? ['.'] : []));
+  const writeList = Array.isArray(scope.write) ? [...scope.write] : (scope.write ? [String(scope.write)] : (isMain ? ['Prepared', 'Memory'] : []));
+  const allowSecrets = Array.isArray(scope.allow_secrets) ? [...scope.allow_secrets] : [];
+  return {
+    ...scope,
+    read: readList,
+    write: writeList,
+    network: isMain ? scope.network !== false : scope.network === true,
+    terminal: isMain ? scope.terminal !== false : scope.terminal === true,
+    machine_read: isMain ? (scope.machine_read !== false && (scope.machine_read === true || readList.includes('.'))) : scope.machine_read === true,
+    worktree: scope.worktree === true,
+    allow_secrets: allowSecrets,
+  };
+}
+
 function sandboxProfileOf(a) {
-  const scope = a?.scope || {};
+  const isMain = !!(a?.pinned || a?.id === 'main');
+  const scope = effectiveScopeOf(a);
+  const os = hostOsLabel();
   const raw = String(a?.sandbox?.policy || a?.sandbox || '').toLowerCase();
-  if (raw.includes('direct')) return { key: 'direct', label: 'Direct · Warnung', cls: 'r', desc: 'Keine OS-Sandbox (env bereinigt)' };
-  if (raw.includes('strict') || (scope.write && Array.isArray(scope.write) && !scope.write.length && !scope.network)) {
-    return { key: 'strict', label: 'Strict · Offline', cls: 'g', desc: 'Seatbelt read-only · kein Netzwerk' };
+  if (!scope.network && !scope.terminal && !scope.machine_read) {
+    return { key: 'strict', label: 'Strikt · Offline', cls: 'g', desc: 'Nur Lesen · kein Terminal, kein Netzwerk' };
   }
-  if (raw.includes('devbox') || raw.includes('proxy') || scope.network === true) {
-    return { key: 'devbox', label: 'Seatbelt · Proxy', cls: 'y', desc: 'Seatbelt + 127.0.0.1 Egress-Allowlist' };
+  if (scope.terminal && scope.machine_read) {
+    return { key: 'host_cli', label: `${os} · Direkt`, cls: 'a', desc: 'Lokale Ordner, Terminal & CLI-Tools · Geheimnisse geschützt' };
   }
-  return { key: 'workspace', label: 'Seatbelt · Offline', cls: 'g', desc: 'Seatbelt Worktree · kein Netzwerk' };
+  if (!isMain && scope.terminal && scope.worktree) {
+    return { key: 'coding', label: 'Coding · Worktree', cls: 'a', desc: 'Projektordner + Terminal + isolierter Git-Branch' };
+  }
+  if (raw.includes('direct') && !isMain) {
+    return { key: 'host_cli', label: `${os} · Direkt`, cls: 'r', desc: 'Keine OS-Sandbox (Umgebung bereinigt)' };
+  }
+  if (scope.network || scope.terminal) {
+    return { key: 'workspace', label: 'Workspace · Proxy', cls: 'y', desc: 'Projektordner + Egress-Allowlist' };
+  }
+  return { key: 'strict', label: 'Seatbelt · Offline', cls: 'g', desc: 'Lokale Sandbox · kein Netzwerk' };
+}
+
+const SECRET_OPTINS = [
+  { id: 'env', label: '.env', desc: 'Lokale Projekt-Konfiguration & Umgebungsvariablen' },
+  { id: 'ssh', label: '~/.ssh', desc: 'SSH-Schlüssel für Git/Server-Zugriffe' },
+  { id: 'aws', label: '~/.aws', desc: 'AWS-Profile & CLI-Konfiguration' },
+  { id: 'keychains', label: 'Keychains', desc: 'System-Schlüsselbund für lokale CLI-Logins' },
+  { id: 'sources', label: 'sources/', desc: 'Schreibzugriff auf Roh-Quellen im Second Brain' },
+];
+
+function formatScopePath(p) {
+  const s = String(p || '').trim();
+  if (!s) return '–';
+  if (s === '.') return 'Workspace (~/Tandem)';
+  if (/^\/Users\/[^/]+\//.test(s)) return '~/' + s.replace(/^\/Users\/[^/]+\//, '');
+  if (/^\/Users\/[^/]+$/.test(s)) return '~';
+  return s;
 }
 
 function scopeChips(a) {
@@ -1060,68 +1513,298 @@ function scopeChips(a) {
 J.act['chat-access'] = () => {
   const a = current();
   if (!a) return;
-  const scope = { ...(a.scope || {}) };
-  const sb = sandboxProfileOf(a);
-  const row = (key, label, value) => `<dt>${label}</dt><dd data-chip="${key}">${esc(value)}</dd>`;
-  const paths = value => Array.isArray(value) ? value.join(', ') : value;
+  const isMain = !!(a.pinned || a.id === 'main');
+  const os = hostOsLabel();
+  let scope = effectiveScopeOf(a);
+  let secretsOpen = scope.allow_secrets.length > 0;
+  let pendingSecret = null; // category id awaiting explicit confirmation click
   const dlg = document.createElement('dialog');
   dlg.className = 'chat-access';
   dlg.setAttribute('aria-label', 'Zugriff');
-  const controls = a.pinned ? '' : `<div class="chat-access-edit" role="group" aria-label="Zugriff anpassen">
-      <label class="chat-access-toggle">
-        <input type="checkbox" data-scope-toggle="network"${scope.network === true ? ' checked' : ''}>
-        <span><b>Netzwerk erlauben</b><small>Web- und externe Tools. Terminal-Netzwerk nur über die Allowlist.</small></span>
-      </label>
-      <label class="chat-access-toggle">
-        <input type="checkbox" data-scope-toggle="terminal"${scope.terminal === true ? ' checked' : ''}>
-        <span><b>Terminal erlauben</b><small>Auf macOS Dateien in freigegebenen Ordnern erstellen und verschieben</small></span>
-      </label>
-    </div>`;
-  dlg.innerHTML = `<h2>${esc(a.name)} · Zugriff</h2>
-    <dl>${row('sandbox', 'Sandbox', `${sb.label} (${sb.desc})`)}
-    ${row('protection', 'Schutz', '~/.ssh, ~/.aws, Keychains & sources/ gesperrt')}
-    ${row('read', 'Lesen', paths(scope.read) || (!a.scope && paths(a.scopes)) || '–')}
-    ${row('write', 'Schreiben', paths(scope.write) || '–')}
-    ${a.pinned ? '' : row('network', 'Netzwerk', scope.network === true ? 'Erlaubt' : 'Gesperrt') +
-      row('terminal', 'Terminal', scope.terminal === true ? 'Erlaubt' : 'Gesperrt')}</dl>
-    ${controls}
-    <p>${a.pinned ? 'Externe Aktionen erfordern eine Freigabe.' : 'Diese Rechte gelten für die Werkzeuge des Agenten ab dem nächsten Lauf. Du kannst den Browser selbst öffnen.'}</p>
-    <form method="dialog"><button class="btn sm p">Schließen</button></form>`;
-  const updateSummary = (nextScope) => {
-    const nextSb = sandboxProfileOf({ ...a, scope: nextScope });
-    const set = (key, text) => { const el = dlg.querySelector(`[data-chip="${key}"]`); if (el) el.textContent = text; };
-    set('sandbox', `${nextSb.label} (${nextSb.desc})`);
-    set('network', nextScope.network === true ? 'Erlaubt' : 'Gesperrt');
-    set('terminal', nextScope.terminal === true ? 'Erlaubt' : 'Gesperrt');
+
+  const pathChipsHtml = (list, kind, { extraMachine = false } = {}) => {
+    const items = [];
+    if (extraMachine) {
+      items.push(`<span class="ca-path-chip accent" title="Alle nicht-sensiblen Ordner im Home-Verzeichnis">${ic('folder', 11)}<span>~/ (Lokale Ordner)</span></span>`);
+    }
+    for (const raw of list) {
+      const removable = !(isMain && (raw === '.' || raw === 'Prepared' || raw === 'Memory'));
+      items.push(`<span class="ca-path-chip" title="${esc(raw)}">${ic('folder', 11)}<span>${esc(formatScopePath(raw))}</span>${removable ? `<span class="ca-rm" role="button" tabindex="0" data-scope-rm="${kind}" data-path="${esc(raw)}" aria-label="Ordner entfernen" title="Entfernen">${ic('x', 10)}</span>` : ''}</span>`);
+    }
+    return items.length ? items.join('') : '<span class="tiny muted">Keine Ordner freigegeben</span>';
   };
-  dlg.querySelectorAll('[data-scope-toggle]').forEach((input) => {
-    input.addEventListener('change', async () => {
-      const key = input.dataset.scopeToggle;
-      const desired = input.checked;
-      const prev = scope[key] === true;
+
+  const renderDialog = () => {
+    const sb = sandboxProfileOf({ ...a, scope });
+    const netLabel = scope.network ? 'Erlaubt' : 'Gesperrt';
+    const termLabel = scope.terminal ? 'Erlaubt' : 'Gesperrt';
+    const macLabel = scope.machine_read ? 'Erlaubt' : 'Nur Workspace';
+    const canPick = !!globalThis.__TAURI__?.core;
+    const projects = J.projects?.list || [];
+    const allowedSet = new Set(scope.allow_secrets || []);
+
+    const presets = [
+      { id: 'strict', icon: 'lock', title: 'Strikt Offline', sub: 'Nur Lesen, kein Terminal, kein Netzwerk' },
+      { id: 'workspace', icon: 'folder', title: 'Workspace', sub: 'Projektordner + Terminal + Proxy-Web' },
+      { id: 'host_cli', icon: 'terminal', title: `${os} & CLI`, sub: 'Lokale Ordner, Terminal, CLIs & Web' },
+      ...(!isMain ? [{ id: 'coding', icon: 'git', title: 'Coding', sub: 'Projekt + Worktree + Terminal + Web' }] : []),
+    ];
+
+    dlg.innerHTML = `<div class="ca-head">
+        <div class="ca-id">
+          ${isMain ? J.orbSvg(32) : J.avatar(a, 32)}
+          <div class="ca-titles">
+            <h2>${esc(a.name)} · Zugriff</h2>
+            <span class="ca-sub">${esc(isMain ? `Haupt-Agent · ${os} & Workspace` : (a.role || 'Rollen-Agent'))}</span>
+          </div>
+        </div>
+        <span class="pill ${sb.cls}" data-chip="sandbox-pill">${ic('shield', 11)}${esc(sb.label)}</span>
+        <span class="ca-x" role="button" tabindex="0" data-ca-close aria-label="×">${ic('x', 14)}</span>
+      </div>
+
+      <div class="ca-section">
+        <div class="lbl">Vertrauensstufe (1-Klick)</div>
+        <div class="ca-presets ${presets.length === 4 ? 'p4' : ''}" role="group" aria-label="Vertrauensstufe">
+          ${presets.map((p) => `<span class="ca-preset ${sb.key === p.id ? 'on' : ''}" role="button" tabindex="0" data-ca-preset="${p.id}">
+            <span class="ca-preset-top">${ic(p.icon, 12)}<b>${esc(p.title)}</b></span>
+            <small>${esc(p.sub)}</small>
+          </span>`).join('')}
+        </div>
+      </div>
+
+      <div class="ca-section">
+        <div class="lbl">Einzelrechte</div>
+        <div class="ca-card" role="group" aria-label="Berechtigungen anpassen">
+          <label class="ca-row ${scope.machine_read ? 'is-on' : ''}">
+            <span class="ca-ric">${ic('folder', 14)}</span>
+            <div class="ca-row-txt">
+              <div class="ca-row-h"><b>Lokale Ordner lesen</b><span class="ca-state ${scope.machine_read ? 'on' : ''}" data-chip="machine_read">${esc(macLabel)}</span></div>
+              <small>Dateien &amp; Ordner im Benutzerverzeichnis durchsuchen</small>
+            </div>
+            <span class="ca-sw"><input type="checkbox" data-scope-toggle="machine_read"${scope.machine_read ? ' checked' : ''}><span class="tog ${scope.machine_read ? 'on' : ''}" aria-hidden="true"></span></span>
+          </label>
+          <label class="ca-row ${scope.terminal ? 'is-on' : ''}">
+            <span class="ca-ric">${ic('terminal', 14)}</span>
+            <div class="ca-row-txt">
+              <div class="ca-row-h"><b>Terminal &amp; lokale CLIs</b><span class="ca-state ${scope.terminal ? 'on' : ''}" data-chip="terminal">${esc(termLabel)}</span></div>
+              <small>Shell-Befehle &amp; installierte CLI-Werkzeuge ausführen</small>
+            </div>
+            <span class="ca-sw"><input type="checkbox" aria-label="Terminal erlauben" data-scope-toggle="terminal"${scope.terminal ? ' checked' : ''}><span class="tog ${scope.terminal ? 'on' : ''}" aria-hidden="true"></span></span>
+          </label>
+          <label class="ca-row ${scope.network ? 'is-on' : ''}">
+            <span class="ca-ric">${ic('globe', 14)}</span>
+            <div class="ca-row-txt">
+              <div class="ca-row-h"><b>Netzwerk &amp; Web</b><span class="ca-state ${scope.network ? 'on' : ''}" data-chip="network">${esc(netLabel)}</span></div>
+              <small>${isMain ? 'Web-Suche, externe Dienste &amp; verbundene Werkzeuge' : 'Egress-Proxy (Allowlist) für Web- &amp; externe Tools'}</small>
+            </div>
+            <span class="ca-sw"><input type="checkbox" aria-label="Netzwerk erlauben" data-scope-toggle="network"${scope.network ? ' checked' : ''}><span class="tog ${scope.network ? 'on' : ''}" aria-hidden="true"></span></span>
+          </label>
+          ${!isMain ? `<label class="ca-row ${scope.worktree ? 'is-on' : ''}">
+            <span class="ca-ric">${ic('git', 14)}</span>
+            <div class="ca-row-txt">
+              <div class="ca-row-h"><b>Git Worktree-Isolation</b><span class="ca-state ${scope.worktree ? 'on' : ''}" data-chip="worktree">${scope.worktree ? 'Aktiv' : 'Direkt'}</span></div>
+              <small>Änderungen laufen isoliert auf eigenem Branch pro Lauf</small>
+            </div>
+            <span class="ca-sw"><input type="checkbox" data-scope-toggle="worktree"${scope.worktree ? ' checked' : ''}><span class="tog ${scope.worktree ? 'on' : ''}" aria-hidden="true"></span></span>
+          </label>` : ''}
+        </div>
+      </div>
+
+      <div class="ca-section">
+        <div class="lbl">Ordner &amp; Schreibrechte</div>
+        <div class="ca-card ca-folders">
+          <div class="ca-frow">
+            <span class="ca-flbl">Lesen</span>
+            <div class="ca-chips" data-chip="read">${pathChipsHtml(scope.read, 'read', { extraMachine: scope.machine_read })}</div>
+          </div>
+          <div class="ca-frow">
+            <span class="ca-flbl">Schreiben</span>
+            <div class="ca-chips" data-chip="write">${pathChipsHtml(scope.write, 'write')}</div>
+          </div>
+          ${projects.length ? `<div class="ca-add">
+            <select class="ca-mode-sel ca-proj-sel" data-ca-proj aria-label="Projektordner wählen">
+              <option value="">Projektordner hinzufügen…</option>
+              ${projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}/</option>`).join('')}
+            </select>
+            <select class="ca-mode-sel" data-ca-proj-mode aria-label="Projekt-Zugriffsart">
+              <option value="read">Lesen</option>
+              <option value="write">Schreiben</option>
+            </select>
+            <span class="btn sm ca-act-btn" role="button" tabindex="0" data-ca-proj-add>${ic('plus', 12)}Projekt</span>
+          </div>` : ''}
+          <div class="ca-add">
+            <input type="text" class="inp ca-path-in" data-ca-path placeholder="~/Projekte/…" aria-label="Ordnerpfad hinzufügen">
+            <select class="ca-mode-sel" data-ca-mode aria-label="Zugriffsart">
+              <option value="read">Lesen</option>
+              <option value="write">Schreiben</option>
+            </select>
+            ${canPick ? `<span class="btn sm ca-act-btn" role="button" tabindex="0" data-ca-pick title="Ordner wählen">${ic('folder', 12)}</span>` : ''}
+            <span class="btn sm ca-act-btn" role="button" tabindex="0" data-ca-add>${ic('plus', 12)}Hinzufügen</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="ca-guard-box">
+        <div class="ca-guard" role="button" tabindex="0" data-ca-sec-toggle>
+          ${ic('lock', 13)}
+          <span class="sp" data-chip="protection">
+            ${allowedSet.size
+              ? `Geschützt (Opt-in aktiv: ${[...allowedSet].map((c) => `<code>${esc(c)}</code>`).join(', ')})`
+              : '<code>~/.ssh</code>, <code>~/.aws</code>, <code>Keychains</code>, <code>.env</code> &amp; <code>sources/</code> sind gesperrt.'}
+          </span>
+          <span class="ca-sec-link">${secretsOpen ? 'Ausblenden' : 'Für Coding anpassen'} ${ic('chevd', 11)}</span>
+        </div>
+        ${secretsOpen ? `<div class="ca-sec-panel">
+          <div class="tiny muted">Nur nach ausdrücklicher Zustimmung für Coding-Agenten freigeben:</div>
+          <div class="ca-sec-chips">
+            ${SECRET_OPTINS.map((item) => {
+              const on = allowedSet.has(item.id);
+              const asking = pendingSecret === item.id;
+              return `<span class="ca-sec-item ${on ? 'on' : ''} ${asking ? 'asking' : ''}" role="button" tabindex="0" data-ca-secret="${item.id}" title="${esc(item.desc)}">
+                ${ic(on ? 'check' : 'lock', 11)}
+                <span>${esc(item.label)}</span>
+                <small>${asking ? 'Zustimmen?' : on ? 'Freigegeben' : 'Gesperrt'}</small>
+              </span>`;
+            }).join('')}
+          </div>
+          ${pendingSecret ? `<div class="ca-sec-confirm">
+            <span>Wirklich <code>${esc(SECRET_OPTINS.find((x) => x.id === pendingSecret)?.label || pendingSecret)}</code> für <b>${esc(a.name)}</b> freigeben?</span>
+            <span class="btn xs p ca-act-btn" role="button" tabindex="0" data-ca-secret-ok="${esc(pendingSecret)}">Zustimmen &amp; freigeben</span>
+            <span class="btn xs ca-act-btn" role="button" tabindex="0" data-ca-secret-cancel>Abbrechen</span>
+          </div>` : ''}
+        </div>` : ''}
+      </div>
+
+      <div class="ca-foot">
+        <p>${isMain ? 'Gilt für aktuelle &amp; neue Chats. Externe Aktionen erfordern weiterhin eine Freigabe.' : 'Gilt ab dem nächsten Lauf. Externe Aktionen erfordern weiterhin eine Freigabe.'}</p>
+        <form method="dialog"><button class="btn sm p">Schließen</button></form>
+      </div>`;
+
+    const applyScopePatch = async (patch, toastMsg) => {
       const inputs = [...dlg.querySelectorAll('[data-scope-toggle]')];
       inputs.forEach((el) => { el.disabled = true; });
       try {
-        const res = await request('agents.set_scope', { id: a.id, [key]: desired });
-        Object.assign(scope, res.scope);
-        a.scope = res.scope;
-        updateSummary(res.scope);
-      } catch (error) {
-        input.checked = prev;
-        J.toast({ kind: 'warn', title: 'Zugriff konnte nicht geändert werden', body: error?.message || String(error) });
-        return;
-      } finally {
-        inputs.forEach((el) => { el.disabled = false; });
-      }
-      J.toast({ kind: 'ok', title: 'Zugriff aktualisiert', body: `${a.name}: ${key === 'network' ? 'Netzwerk' : 'Terminal'} ${desired ? 'erlaubt' : 'gesperrt'} (ab nächstem Lauf).` });
-      try {
+        const res = await request('agents.set_scope', { id: a.id, ...patch });
+        a.scope = res?.scope || { ...scope, ...patch };
+        scope = effectiveScopeOf(a);
+        pendingSecret = null;
+        renderDialog();
         await refresh('agent');
         J.render();
-      } catch {
-        // The access change was acknowledged. A refresh failure cannot undo it.
+        if (toastMsg) J.toast({ kind: 'ok', title: 'Zugriff aktualisiert', body: toastMsg });
+      } catch (error) {
+        pendingSecret = null;
+        renderDialog();
+        J.toast({ kind: 'warn', title: 'Zugriff konnte nicht geändert werden', body: error?.message || String(error) });
       }
+    };
+
+    dlg.querySelector('[data-ca-close]')?.addEventListener('click', () => dlg.close());
+    dlg.querySelector('[data-ca-close]')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dlg.close(); } });
+
+    dlg.querySelectorAll('[data-ca-preset]').forEach((btn) => {
+      const pickPreset = () => {
+        const pid = btn.dataset.caPreset;
+        if (pid === 'strict') applyScopePatch({ machine_read: false, terminal: false, network: false, ...(isMain ? {} : { worktree: false }) }, `${a.name}: Strikt Offline aktiviert.`);
+        else if (pid === 'workspace') applyScopePatch({ machine_read: false, terminal: true, network: true }, `${a.name}: Workspace-Modus aktiviert.`);
+        else if (pid === 'host_cli') applyScopePatch({ machine_read: true, terminal: true, network: true }, `${a.name}: ${os} & CLI aktiviert.`);
+        else if (pid === 'coding') applyScopePatch({ machine_read: false, terminal: true, network: true, worktree: true }, `${a.name}: Coding-Modus (mit Git Worktree) aktiviert.`);
+      };
+      btn.addEventListener('click', pickPreset);
+      btn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickPreset(); } });
     });
-  });
+
+    dlg.querySelectorAll('[data-scope-toggle]').forEach((input) => {
+      input.addEventListener('change', () => {
+        const key = input.dataset.scopeToggle;
+        const desired = input.checked;
+        const names = { network: 'Netzwerk', terminal: 'Terminal & CLIs', machine_read: 'Lokale Ordner lesen', worktree: 'Git Worktree' };
+        applyScopePatch({ [key]: desired }, `${a.name}: ${names[key] || key} ${desired ? 'aktiviert' : 'gesperrt'}.`);
+      });
+    });
+
+    dlg.querySelectorAll('[data-scope-rm]').forEach((rm) => {
+      const remove = () => {
+        const kind = rm.dataset.scopeRm;
+        const path = rm.dataset.path;
+        if (!path) return;
+        applyScopePatch({ [kind === 'write' ? 'remove_write' : 'remove_read']: path }, `${formatScopePath(path)} entfernt.`);
+      };
+      rm.addEventListener('click', remove);
+      rm.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); remove(); } });
+    });
+
+    const addProject = () => {
+      const pid = dlg.querySelector('[data-ca-proj]')?.value;
+      const mode = dlg.querySelector('[data-ca-proj-mode]')?.value || 'read';
+      if (!pid) return;
+      const proj = projects.find((p) => p.id === pid);
+      applyScopePatch({ add_project: pid, project_mode: mode }, `Projekt ${proj?.name || pid} (${mode === 'write' ? 'Schreiben' : 'Lesen'}) freigegeben.`);
+    };
+    dlg.querySelector('[data-ca-proj-add]')?.addEventListener('click', addProject);
+
+    const addFolder = () => {
+      const inp = dlg.querySelector('[data-ca-path]');
+      const mode = dlg.querySelector('[data-ca-mode]')?.value || 'read';
+      const val = (inp?.value || '').trim();
+      if (!val) { inp?.focus(); return; }
+      applyScopePatch(
+        mode === 'write' ? { add_read: val, add_write: val } : { add_read: val },
+        `${formatScopePath(val)} (${mode === 'write' ? 'Lesen & Schreiben' : 'Lesen'}) freigegeben.`,
+      );
+    };
+    dlg.querySelector('[data-ca-add]')?.addEventListener('click', addFolder);
+    dlg.querySelector('[data-ca-add]')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); addFolder(); } });
+    dlg.querySelector('[data-ca-path]')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addFolder(); } });
+
+    const pickEl = dlg.querySelector('[data-ca-pick]');
+    if (pickEl) {
+      const pick = async () => {
+        try {
+          const picked = await globalThis.__TAURI__.core.invoke('pick_folder');
+          if (picked) {
+            const inp = dlg.querySelector('[data-ca-path]');
+            if (inp) inp.value = String(picked);
+            addFolder();
+          }
+        } catch { /* cancelled */ }
+      };
+      pickEl.addEventListener('click', pick);
+    }
+
+    const secToggle = dlg.querySelector('[data-ca-sec-toggle]');
+    secToggle?.addEventListener('click', () => {
+      secretsOpen = !secretsOpen;
+      pendingSecret = null;
+      renderDialog();
+      if (secretsOpen) dlg.querySelector('.ca-sec-panel')?.scrollIntoView({ block: 'nearest' });
+    });
+    dlg.querySelectorAll('[data-ca-secret]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const cat = el.dataset.caSecret;
+        if (allowedSet.has(cat)) {
+          const next = [...allowedSet].filter((x) => x !== cat);
+          applyScopePatch({ allow_secrets: next, confirmed: true }, `${cat} wieder gesperrt.`);
+        } else {
+          pendingSecret = cat;
+          renderDialog();
+          dlg.querySelector('.ca-sec-confirm')?.scrollIntoView({ block: 'nearest' });
+        }
+      });
+    });
+    dlg.querySelector('[data-ca-secret-ok]')?.addEventListener('click', (e) => {
+      const cat = e.currentTarget.dataset.caSecretOk;
+      const next = [...new Set([...allowedSet, cat])];
+      applyScopePatch({ allow_secrets: next, confirmed: true }, `${cat} nach Zustimmung für ${a.name} freigegeben.`);
+    });
+    dlg.querySelector('[data-ca-secret-cancel]')?.addEventListener('click', () => {
+      pendingSecret = null;
+      renderDialog();
+    });
+  };
+
+  renderDialog();
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
   dlg.addEventListener('close', () => dlg.remove(), { once: true });
   dlg.addEventListener('keydown', e => e.stopPropagation());
   document.body.append(dlg);

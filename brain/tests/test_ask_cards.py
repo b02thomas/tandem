@@ -144,3 +144,35 @@ def test_a_repeated_ask_event_does_not_duplicate_the_card(tmp_path):
     [card] = cards.list({"run": "r1"})
     assert card["title"] == "Approve create_event" and card["fields"]["args"] == {"title": "x"}
     store.close()
+
+
+def test_spawn_agent_card_description_and_mode_edit_decision():
+    from tandem_brain.cards.ask_bridge import _decision
+    from tandem_brain.tools.agents_tools import describe_spawn_ask
+
+    desc = describe_spawn_ask("agent.spawn", {
+        "name": "Code Scout",
+        "harness_id": "codex",
+        "project": "demo-app",
+        "network": True,
+        "terminal": True,
+        "worktree": False,
+    })
+    assert desc is not None
+    assert desc["kind"] == "spawn_agent"
+    assert desc["fields"]["name"] == "Code Scout"
+    assert desc["fields"]["worktree"] is False
+
+    card = {
+        "kind": "spawn_agent",
+        "tool": "agent.spawn",
+        "fields": {
+            **desc["fields"],
+            "args": {"name": "Code Scout", "harness_id": "codex", "network": True, "terminal": True, "worktree": False},
+            "worktree": True,
+        },
+    }
+    decision = _decision(card)
+    assert decision["type"] == "edit"
+    assert decision["edited_action"]["name"] == "agent.spawn"
+    assert decision["edited_action"]["args"]["worktree"] is True

@@ -208,3 +208,141 @@ test('sidebar preserves scroll position when switching between projects', async 
   expect(Math.abs(scrolledAfter - scrolledBefore)).toBeLessThanOrEqual(4);
   expect(errors).toEqual([]);
 });
+
+test('long-running agent uses T3 Code Work-Log, Preset-First Zugriff with secret opt-in, Ghost Mic + Arrow-Up composer, and inline spawn mode card', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?page=chat');
+  await expect(page.locator('#msgs')).toBeVisible();
+
+  // Ghost Mic-Pill + Circular Arrow-Up composer reacts to input
+  const micBtn = page.locator('#ask-talk-kbd.ask-mic');
+  const sendBtn = page.locator('#ask-send.ask-send');
+  await expect(micBtn).toBeVisible();
+  await expect(sendBtn).toBeVisible();
+  await expect(sendBtn).not.toHaveClass(/\bis-ready\b/);
+  await page.locator('#ask-in').fill('Test');
+  await expect(sendBtn).toHaveClass(/\bis-ready\b/);
+  await page.locator('#ask-in').fill('');
+  await expect(sendBtn).not.toHaveClass(/\bis-ready\b/);
+
+  await page.evaluate(async () => {
+    const { J } = await import('/core.js');
+    J.typing = 'main';
+    J.chatRunThreads['run_long_1'] = 'main';
+    const emit = (kind, data) => J._handleRunEvent({ runId: 'run_long_1', thread: 'main', agent: 'main', kind, data });
+    for (let i = 1; i <= 10; i++) {
+      emit('step', { tool: 'shell.run', args: { command: `status --step ${i}` }, status: 'running' });
+      emit('step', { tool: 'shell.run', status: 'done', result: `${i} Zeilen` });
+    }
+    emit('step', { tool: 'fs_read', args: { path: '~/Projects/demo-app/README.md' }, status: 'running' });
+    emit('progress', { text: 'Ich prüfe gerade die letzten Dateien …' });
+  });
+
+  // T3 Code Work-Log stays visible right inside the live streaming message
+  const t3 = page.locator('#msgs .msg.live [data-fl-run="main"]');
+  await expect(t3).toBeVisible();
+  await expect(t3.locator('.t3-shimmer')).toContainText('README.md');
+  await expect(page.locator('#msgs .msg.live .m-text')).toContainText('Ich prüfe gerade die letzten Dateien');
+
+  // Expand live work-log rail and verify all 11 entries render cleanly
+  const liveHead = t3.locator('[data-act="chat-live-steps"]');
+  await expect(liveHead).toContainText('11');
+  await liveHead.click();
+  await expect(liveHead).toHaveAttribute('aria-expanded', 'true');
+  await expect(t3.locator('[data-fl-log].open .t3-entry')).toHaveCount(11);
+  await expect(t3.locator('[data-fl-log] .t3-entry.run')).toHaveCount(1);
+
+  // Finish run cleanly
+  await page.evaluate(async () => {
+    const { J } = await import('/core.js');
+    J._handleRunEvent({ runId: 'run_long_1', thread: 'main', agent: 'main', kind: 'result', data: { text: 'Fertig.' } });
+  });
+  await expect(page.locator('#msgs .msg.live')).toHaveCount(0);
+
+  // Preset-First Tandem · Zugriff modal: OS-dynamic presets (no hardcoded orca/git), toggles, folders, secret opt-in
+  await page.locator('#page-h [data-act="chat-access"]').click();
+  const dlg = page.locator('dialog.chat-access');
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator('[data-chip="sandbox-pill"]')).toContainText('Mac · Direkt');
+  await expect(dlg.locator('.ca-presets')).not.toContainText(/\borca\b|\bgit\b/i);
+  await expect(dlg.locator('[data-chip="terminal"]')).toHaveText('Erlaubt');
+  await expect(dlg.locator('[data-chip="machine_read"]')).toHaveText('Erlaubt');
+
+  // Switch preset to Strikt Offline and back to host_cli
+  await dlg.locator('[data-ca-preset="strict"]').click();
+  await expect(dlg.locator('[data-chip="terminal"]')).toHaveText('Gesperrt');
+  await expect(dlg.locator('[data-chip="network"]')).toHaveText('Gesperrt');
+  await dlg.locator('[data-ca-preset="host_cli"]').click();
+  await expect(dlg.locator('[data-chip="terminal"]')).toHaveText('Erlaubt');
+  await expect(dlg.locator('[data-chip="network"]')).toHaveText('Erlaubt');
+
+  // Add a custom folder and remove it
+  await dlg.locator('[data-ca-path]').fill('~/Projects/demo-app');
+  await dlg.locator('[data-ca-add]').click();
+  await expect(dlg.locator('[data-chip="read"]')).toContainText('~/Projects/demo-app');
+  await dlg.locator('[data-scope-rm="read"][data-path="~/Projects/demo-app"]').click();
+  await expect(dlg.locator('[data-chip="read"]')).not.toContainText('~/Projects/demo-app');
+
+  // Opt-in Geschützte Bereiche requires explicit confirmation
+  await dlg.locator('[data-ca-sec-toggle]').click();
+  await expect(dlg.locator('.ca-sec-panel')).toBeVisible();
+  await dlg.locator('[data-ca-secret="env"]').click();
+  await expect(dlg.locator('[data-ca-secret-ok="env"]')).toBeVisible();
+  await dlg.locator('[data-ca-secret-ok="env"]').click();
+  await expect(dlg.locator('[data-chip="protection"]')).toContainText('env');
+  await dlg.locator('form button').click();
+  await expect(dlg).toHaveCount(0);
+
+  // Inline spawn_agent approval card with 1-click Mode selector
+  await page.evaluate(async () => {
+    const { apply } = await import('/brain.js');
+    const { J } = await import('/core.js');
+    await apply({
+      entity: 'card', op: 'insert',
+      data: {
+        id: 'c_spawn_demo', kind: 'spawn_agent', src: 'tandem', status: 'open',
+        tool: 'agent.spawn', title: 'Code Scout mit Terminal & Web starten',
+        goal: 'Neuen Coding-Agenten starten', why: 'Agent benötigt Terminal & Netzwerk.',
+        cta: 'Agent starten', file: 'Prepared/spawn-demo.md',
+        fields: { name: 'Code Scout', project: 'DemoApp', network: true, terminal: true, worktree: false },
+      },
+    });
+    await apply({
+      entity: 'message', op: 'insert',
+      data: { id: 'msg-spawn-card', agent: 'main', who: 'main', t: '10:02', text: 'Ich möchte einen Coding-Agenten starten:', card: { kind: 'approval', cardId: 'c_spawn_demo' } },
+    });
+    J.renderStage(true);
+  });
+  const spawnCard = page.locator('#msgs .chat-acard-wrap .acard[data-card="c_spawn_demo"]');
+  await expect(spawnCard).toBeVisible();
+  await expect(spawnCard.locator('.ac-spawn-mode.on')).toContainText('CLI');
+  await spawnCard.locator('.ac-spawn-mode[data-m="coding"]').click();
+  await expect(spawnCard.locator('.ac-spawn-mode.on')).toContainText('Coding');
+  await expect(spawnCard.locator('.ac-spawn-pills')).toContainText('Worktree');
+  expect(errors).toEqual([]);
+});
+
+test('unified Tandem & Orca Agent-Lanes card renders both providers with inline steer and read', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?page=chat');
+  await expect(page.locator('#msgs')).toBeVisible();
+
+  await page.locator('#page-h [data-act="chat-live-agents"]').click();
+  const card = page.locator('#msgs .al-card').last();
+  await expect(card).toBeVisible();
+  await expect(card.locator('.al-row .al-src.tandem').first()).toHaveText('Tandem');
+  const orcaRow = card.locator('.al-row', { hasText: 'Pull request review' });
+  await expect(orcaRow).toBeVisible();
+  await expect(orcaRow.locator('.al-src.orca')).toHaveText('Orca');
+  // Steer an Orca agent inline
+  await orcaRow.locator('[data-act="al-steer"]').click();
+  const steerInp = card.locator('.al-steer-box input');
+  await expect(steerInp).toBeVisible();
+  await steerInp.fill('Bitte zuerst Tests prüfen');
+  await card.locator('[data-act="al-send"]').click();
+  await expect(card.locator('.al-steer-box')).toHaveCount(0);
+  // Read output inline
+  await orcaRow.locator('[data-act="al-read"]').click();
+  await expect(card.locator('.al-out')).toContainText('PR #452');
+  expect(errors).toEqual([]);
+});

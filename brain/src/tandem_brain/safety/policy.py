@@ -12,7 +12,7 @@ import os
 import posixpath
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -147,6 +147,42 @@ def _matches_any_path(raw: str, patterns: tuple[re.Pattern[str], ...], home: str
     return False
 
 
+SECRET_CATEGORIES = frozenset({"ssh", "aws", "keychains", "env", "sources"})
+_SECRET_CATEGORY_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "ssh": (
+        re.compile(r"(^|/)\.ssh(/|$)", re.IGNORECASE),
+        re.compile(r"(^|/)id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$", re.IGNORECASE),
+    ),
+    "aws": (re.compile(r"(^|/)\.aws(/|$)", re.IGNORECASE),),
+    "keychains": (re.compile(r"(^|/)Library/Keychains(/|$)", re.IGNORECASE),),
+    "env": (re.compile(r"(^|/)\.env(\.[\w-]+)?$", re.IGNORECASE),),
+}
+
+
+def _secret_allowed(raw: str, home: str, cwd: str, allow_secrets: frozenset[str]) -> bool:
+    if not allow_secrets:
+        return False
+    norm = _normalize_path(raw, home, cwd)
+    for cat in allow_secrets:
+        pats = _SECRET_CATEGORY_PATTERNS.get(cat)
+        if not pats:
+            continue
+        for candidate in _both_paths(norm):
+            rel = _rel_to_home(candidate, home)
+            if any(pat.search(rel) or pat.search(candidate) for pat in pats):
+                return True
+    return False
+
+
+def is_secret_path(path: Path | str, *, home: Path | str | None = None, allow_secrets: Iterable[str] | frozenset[str] = ()) -> bool:
+    """Return True if `path` (or its resolved symlink target) matches any protected secret path rule."""
+    home_s = _slash(str(Path(home).expanduser() if home is not None else Path.home())).rstrip("/")
+    allowed = frozenset(str(c).lower() for c in allow_secrets if str(c).lower() in SECRET_CATEGORIES)
+    if _secret_allowed(str(path), home_s, home_s, allowed):
+        return False
+    return _matches_any_path(str(path), _compiled_regexes("secret_paths"), home_s, home_s)
+
+
 def _in_read_only(raw: str, home: str, cwd: str, read_only_roots: tuple[Path, ...]) -> bool:
     if not read_only_roots:
         return False
@@ -279,6 +315,7 @@ def _check_segment(
     cwd: str,
     read_only_roots: tuple[Path, ...],
     rules: dict[str, Any],
+    allow_secrets: frozenset[str] = frozenset(),
 ) -> Verdict:
     ws = _words(segment)
     name, args, assigns = _program(ws)
@@ -293,7 +330,7 @@ def _check_segment(
     if pipe_in and name in _SHELLS:
         return Verdict("block", f"Piping into `{name}` runs unchecked code.", tier=3, rule="pipe_to_shell")
 
-    if _CREDENTIAL_CMD_RE.search(f"{name} {joined}"):
+    if _CREDENTIAL_CMD_RE.search(f"{name} {joined}") and "keychains" not in allow_secrets:
         return Verdict("block", "Accessing saved passwords or keychains is blocked.", tier=3, rule="credential_cmd")
 
     if name == "dd" and re.search(r"\bof=", joined):
@@ -306,7 +343,7 @@ def _check_segment(
             abs_t = _normalize_path(t.rstrip("/*") or "/", home, cwd)
             if t in ("/", "~", "~/", "$HOME", "${HOME}", "..", "../", "*") or abs_t in ("/", home.rstrip("/")) or posixpath.dirname(abs_t) == "/":
                 return Verdict("block", f"`{name}` targeting {t} would delete too much.", tier=3, rule="broad_rm")
-            if _in_read_only(t, home, cwd, read_only_roots):
+            if _in_read_only(t, home, cwd, read_only_roots) and "sources" not in allow_secrets:
                 return Verdict("block", "That is raw evidence in your second brain, so it is read-only.", tier=3, rule="read_only_rm")
         return Verdict("ask", "This deletes files or folders." if recursive else "This deletes files.", tier=2, rule="rm")
 
@@ -316,7 +353,7 @@ def _check_segment(
             val = a.split("=", 1)[1] if (a.startswith("-") and "=" in a) else a
             if re.match(r"^[a-zA-Z]+://", val):
                 continue
-            if _matches_any_path(val, secret_patterns, home, cwd):
+            if _matches_any_path(val, secret_patterns, home, cwd) and not _secret_allowed(val, home, cwd, allow_secrets):
                 return Verdict("block", f"{val} holds passwords or keys, so access is blocked.", tier=3, rule="secret_path")
 
     # Tier 2: package / tool installs & remote git push require explicit approval
@@ -357,6 +394,7 @@ def evaluate_command(
     home: Path | str,
     read_only_roots: tuple[Path, ...] = (),
     profile: SandboxProfile | None = None,
+    allow_secrets: Iterable[str] | frozenset[str] = (),
 ) -> Verdict:
     """Classify a shell command into safe (tier 1), ask (tier 2), or block (tier 3)."""
     s = str(command or "").strip()
@@ -376,8 +414,9 @@ def evaluate_command(
     rules = load_rules()
     overall = Verdict("safe", tier=1, rule="safe")
 
+    allowed_set = frozenset(str(c).lower() for c in allow_secrets if str(c).lower() in SECRET_CATEGORIES)
     for seg, pipe_in in parts:
-        v = _check_segment(seg, pipe_in, home_s, cur_cwd, read_only_roots, rules)
+        v = _check_segment(seg, pipe_in, home_s, cur_cwd, read_only_roots, rules, allow_secrets=allowed_set)
         if v.level == "block":
             return v
         overall = _worse(overall, v)

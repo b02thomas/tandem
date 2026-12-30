@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime
 import inspect
+import time
 from typing import Any
 import uuid
 
 from tandem_brain.errors import CommandError
+from tandem_brain.harness.steps import format_tool_label
 from tandem_brain import workspace
 from tandem_brain.voice import VOICE_STATES
 
@@ -19,7 +21,13 @@ class Chat:
         self._source_agents: dict[str, str] = {}
         self._run_threads: dict[str, str] = {}
         self._run_via: dict[str, str] = {}
+        self._run_steps: dict[str, list[dict[str, Any]]] = {}
+        self._run_started: dict[str, float] = {}
         self._pending_doc_cards: list[dict[str, Any]] = []
+
+    def record_chat_card(self, card: dict[str, Any]) -> None:
+        if isinstance(card, dict) and card.get("kind"):
+            self._pending_doc_cards.append(card)
 
     def record_document_card(self, card: dict[str, Any]) -> None:
         if isinstance(card, dict) and card.get("kind") == "document":
@@ -320,8 +328,9 @@ class Chat:
             published = {**event, **({"thread": source} if source else {}), "via": via}
         if kind == "step":
             self.store.apply({"entity": "run", "op": "update", "id": run_id, "data": {"status": "running", "pct": max(row["pct"], 20)}}, by="agent")
+            self._record_step(run_id, data)
             if via in {"voice", "overlay"}:
-                step_label = data.get("name") or data.get("tool") or data.get("step") or ""
+                step_label = data.get("label") or data.get("name") or data.get("tool") or data.get("step") or ""
                 self.publish_event("voice.state", {"state": "executing", "runId": run_id, "agent": row["agent"], "via": via, "step": str(step_label)})
         elif kind == "progress":
             text = data.get("text")
@@ -340,6 +349,20 @@ class Chat:
             self.store.apply({"entity": "run", "op": "update", "id": run_id, "data": {"status": terminal, "pct": 100, "note": str(note)[:240]}}, by="agent")
             reply_text = ""
             chat_tid = self._run_threads.pop(run_id, None)
+            raw_steps = self._run_steps.pop(run_id, [])
+            started_at = self._run_started.pop(run_id, None)
+            elapsed_sec = max(1, round(time.monotonic() - started_at)) if started_at is not None else 0
+            final_steps: list[dict[str, Any]] | None = None
+            if raw_steps:
+                final_steps = [
+                    {
+                        "label": s.get("label") or "Schritt",
+                        "result": s.get("result") or "",
+                        "status": "fail" if s.get("status") in {"fail", "failed", "error"} else "done",
+                        **({"totalSeconds": elapsed_sec} if idx == len(raw_steps) - 1 and elapsed_sec else {}),
+                    }
+                    for idx, s in enumerate(raw_steps)
+                ]
             if source:
                 text = data.get("text") or (f"Run {terminal}: {data['error']}" if data.get("error") else "Run cancelled" if terminal == "cancelled" and not data.get("superseded") else "")
                 pending_docs = list(self._pending_doc_cards)
@@ -347,7 +370,7 @@ class Chat:
                 if isinstance(text, str) and text:
                     reply_text = text
                     first_doc = pending_docs.pop(0) if pending_docs else None
-                    self._message(source, event.get("agent", row["agent"]), text, card=first_doc, thread_id=chat_tid)
+                    self._message(source, event.get("agent", row["agent"]), text, card=first_doc, steps=final_steps, thread_id=chat_tid)
                 for extra_doc in pending_docs:
                     self._message(source, event.get("agent", row["agent"]), "", card=extra_doc, thread_id=chat_tid)
                 self._source_agents.pop(run_id, None)
@@ -372,6 +395,8 @@ class Chat:
         else:
             run = await self.harness.start(target, text)
         self._run_via[run.id] = via
+        self._run_started[run.id] = time.monotonic()
+        self._run_steps[run.id] = []
         if thread_id:
             self._run_threads[run.id] = thread_id
             if self._supports_threads():
@@ -402,7 +427,31 @@ class Chat:
             self.publish_event("voice.state", {"state": "thinking", "runId": run.id, "agent": target, "via": via})
         return {"runId": run.id, **({"threadId": thread_id} if thread_id else {})}
 
-    def _message(self, agent: str, who: str, text: str, *, card: dict[str, Any] | None = None, thread_id: str | None = None) -> None:
+    def _record_step(self, run_id: str, data: dict[str, Any]) -> None:
+        steps = self._run_steps.setdefault(run_id, [])
+        tool = str(data.get("tool") or data.get("name") or data.get("step") or "").strip()
+        raw_args = data.get("args") if isinstance(data.get("args"), dict) else None
+        label = str(data.get("label") or "").strip() or (format_tool_label(tool, raw_args) if tool else "Arbeitet …")
+        res = str(data.get("result") or data.get("summary") or data.get("detail") or "").strip()
+        status = str(data.get("status") or "").strip().lower()
+        is_fail = status in {"fail", "failed", "error"}
+        is_done = status in {"done", "failed", "fail", "error"} or bool(res)
+        if is_done:
+            # Update matching running step in place so tool-start + tool-end become one clean step entry
+            for existing in reversed(steps):
+                if existing.get("status") == "run" and (existing.get("tool") == tool or existing.get("label") == label or not tool):
+                    existing["status"] = "fail" if is_fail else "done"
+                    if res:
+                        existing["result"] = res
+                    return
+            steps.append({"tool": tool, "label": label, "result": res, "status": "fail" if is_fail else "done"})
+        else:
+            for existing in steps:
+                if existing.get("status") == "run":
+                    existing["status"] = "done"
+            steps.append({"tool": tool, "label": label, "result": "", "status": "run"})
+
+    def _message(self, agent: str, who: str, text: str, *, card: dict[str, Any] | None = None, steps: list[dict[str, Any]] | None = None, thread_id: str | None = None) -> None:
         now = datetime.now().astimezone()
         data: dict[str, Any] = {
             "id": "msg_" + uuid.uuid4().hex,
@@ -413,6 +462,8 @@ class Chat:
         }
         if card is not None:
             data["card"] = card
+        if steps:
+            data["steps"] = steps
         if thread_id and self._supports_threads():
             data["thread_id"] = thread_id
         self.store.apply({"entity": "message", "op": "insert", "data": data}, by="agent" if who != "me" else "you")

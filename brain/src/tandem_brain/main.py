@@ -375,15 +375,18 @@ def compose_modules(config: config_mod.Config, store: Store, hub: Hub, senses: S
     )
     git_read_tools, terminal_shell_tools = shell_tools(config.home, run_tokens, harness=harness_runner)
     web_research_tools = web_tools()
+    from tandem_brain.tools.orca_tools import create_orca_commands_and_tools
+    orca_cmds, orca_agent_tools = create_orca_commands_and_tools(config.home, store, harness=harness_runner, chat=chat)
     functions = (
         *functions,
         *orch_tools,
         *reach("local", git_read_tools),
-        *reach("terminal", terminal_shell_tools),
+        *reach("terminal", (*terminal_shell_tools, *orca_agent_tools)),
         *reach("network", web_research_tools),
     )
     harness_runner.tools = functions
     harness_runner._agent_cmds_box = agent_cmds_box
+    harness_runner._orca_cmds = orca_cmds
     refusals: set[asyncio.Task[None]] = set()
 
     def refuse(event: dict[str, Any], why: str) -> None:
@@ -751,6 +754,8 @@ def main() -> None:
     commands.update(detection_commands(config.home, senses, hub.publish))
     agent_cmds = agents_mod.agent_commands(config.home, store, senses=senses, detect=commands["harness.detect"], cards=modules.cards, harness=modules.harness)
     commands.update(agent_cmds)
+    if hasattr(modules.harness, "_orca_cmds"):
+        commands.update(modules.harness._orca_cmds)
     if hasattr(modules.harness, "_agent_cmds_box"):
         modules.harness._agent_cmds_box.update(agent_cmds)
     modules.harness.on_state = lambda agent: hub.publish("changed", {"entity": "agent", "id": agent, "by": "agent"})

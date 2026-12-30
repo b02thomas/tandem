@@ -73,9 +73,11 @@ class Run:
             async for event in self.adapter.events(self.task, self.id, resume=resume):
                 kind = event.get("kind")
                 if kind == "step":
-                    self.steps_count += 1
-                    if self.max_steps is not None and self.steps_count > self.max_steps:
-                        raise RuntimeError(f"Stopped after reaching the safety limit of {self.max_steps} tool steps.")
+                    ev_data = event.get("data") if isinstance(event.get("data"), dict) else {}
+                    if ev_data.get("status") not in {"done", "failed"}:
+                        self.steps_count += 1
+                        if self.max_steps is not None and self.steps_count > self.max_steps:
+                            raise RuntimeError(f"Stopped after reaching the safety limit of {self.max_steps} tool steps.")
                 if kind == "ask":
                     self.ask = event["data"]
                     self.state = "waiting"
@@ -367,9 +369,14 @@ class Harness:
         names = set(available) if requested is None else available.keys() & set(requested)
         # §18: the scope decides the file tools (CLI harnesses only; deepagents has its scoped backend), network and
         # terminal tools. The main agent is the user's own assistant and asks before external actions instead (A2 is
-        # the rule for the agents it spawns).
+        # the rule for the agents it spawns), while still honoring explicit network/terminal disable toggles.
         names = set(run_tool_names({n: available[n] for n in names}, scoped if is_cli else None,
                                    network=scoped.network, terminal=scoped.terminal, confined=confined))
+        if not confined:
+            if not scoped.network:
+                names = {n for n in names if getattr(available[n], "tandem_reach", None) != "network"}
+            if not scoped.terminal:
+                names = {n for n in names if getattr(available[n], "tandem_reach", None) != "terminal"}
         approvals = set(approval_tools(self.root))
         if not confined and "mcp_call" in names:
             approvals.add("mcp_call")
@@ -385,12 +392,20 @@ class Harness:
         if cli and harness.get("mcp", True):
             if not self.mcp_url:
                 raise CommandError("harness_unavailable", f"{name} needs a brain MCP URL")
+            from tandem_brain.safety.policy import PROFILES
+            if not confined and scoped.terminal and (scoped.network or scoped.machine_read):
+                token_profile = PROFILES["direct"]
+            elif scoped.network:
+                token_profile = PROFILES["devbox"]
+            else:
+                token_profile = PROFILES["workspace"]
             run_token = self.run_tokens.mint(
                 tool_names,
                 scope=scoped,
                 run_id=run_id,
                 agent_id=agent["id"],
                 approval_tools=(approvals & names) if self.cli_approval_enabled else (),
+                profile=token_profile,
             )
             self._run_tokens[run_id] = run_token
         try:

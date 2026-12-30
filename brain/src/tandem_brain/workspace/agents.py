@@ -18,7 +18,16 @@ import yaml
 from tandem_brain.errors import CommandError
 from tandem_brain.folders import below
 from tandem_brain.harness.detection import models_for
-from tandem_brain.workspace import FRONTMATTER, MAX_FRONTMATTER_BYTES, Scope, context_path, create_agent, load
+from tandem_brain.safety.policy import SECRET_CATEGORIES
+from tandem_brain.workspace import (
+    FRONTMATTER,
+    MAX_FRONTMATTER_BYTES,
+    Scope,
+    _validate_external_folder,
+    context_path,
+    create_agent,
+    load,
+)
 
 STATUS = ("idle", "running", "waiting_approval", "error")
 GRANTS = "agents.grants"  # setting: {card id: {agent, path}} for the scope_grant cards the brain issued
@@ -157,9 +166,16 @@ def agent_commands(
         agents = []
         for entry in snapshot.agents:
             context = entry.get("context") or []
+            raw_scope = dict(entry.get("scope") or {})
+            if entry["id"] == "main":
+                raw_read = raw_scope.get("read", [])
+                read_list = [raw_read] if isinstance(raw_read, str) else (list(raw_read) if isinstance(raw_read, list) else [])
+                raw_scope.setdefault("network", True)
+                raw_scope.setdefault("terminal", True)
+                raw_scope.setdefault("machine_read", "." in read_list)
             agents.append({
                 **entry, "harnessName": names.get(entry.get("harness"), entry.get("harness")), "model": entry.get("model"),
-                "project": entry.get("project"), "scope": entry.get("scope") or {}, "archived": entry.get("archived") is True,
+                "project": entry.get("project"), "scope": raw_scope, "archived": entry.get("archived") is True,
                 "context": [context] if isinstance(context, str) else context, "status": status(entry["id"], open_cards),
             })
         return {"agents": agents}
@@ -235,20 +251,107 @@ def agent_commands(
         set_frontmatter(Path(entry["path"]), "model", model)
         return {"id": entry["id"], "model": model}
 
+    def _normalize_scope_path(raw: Any, *, writing: bool = False) -> str:
+        if not isinstance(raw, str) or not raw.strip() or "\0" in raw:
+            raise CommandError("bad_args", "Scope path must be a non-empty string")
+        cleaned = raw.strip()
+        # Keep workspace-relative entries (e.g. ".", "Prepared", "Memory") when they stay inside workspace
+        candidate = Path(cleaned).expanduser()
+        if not candidate.is_absolute():
+            resolved = (root / candidate).resolve()
+            if not resolved.is_relative_to(root):
+                raise CommandError("scope_denied", f"Relative scope path escapes workspace: {cleaned}")
+            return cleaned
+        folder = _validate_external_folder(cleaned)
+        return str(folder)
+
+    def _scope_list(raw: Any) -> list[str]:
+        if isinstance(raw, str):
+            return [raw]
+        return [str(item) for item in raw] if isinstance(raw, list) else []
+
     async def set_scope(args: dict[str, Any]) -> dict[str, Any]:
-        if args.get("id") == "main":
-            raise CommandError("bad_args", "Tandem itself cannot be restricted or widened here")
         entry = agent(args.get("id"))
-        if "network" not in args and "terminal" not in args:
-            raise CommandError("bad_args", "Provide network and/or terminal")
+        valid_keys = (
+            "network", "terminal", "machine_read", "worktree",
+            "read", "write", "add_read", "remove_read", "add_write", "remove_write",
+            "add_project", "allow_secrets",
+        )
+        if not any(key in args for key in valid_keys):
+            raise CommandError("bad_args", "Provide network, terminal, machine_read, worktree, read, write, add_project, or allow_secrets")
         current = dict(entry.get("scope") or {})
         next_scope = dict(current)
-        for key in ("network", "terminal"):
+        if entry["id"] == "main":
+            raw_read = _scope_list(next_scope.get("read"))
+            next_scope.setdefault("network", True)
+            next_scope.setdefault("terminal", True)
+            next_scope.setdefault("machine_read", "." in raw_read)
+        for key in ("network", "terminal", "machine_read", "worktree"):
             if key in args:
                 val = args[key]
                 if not isinstance(val, bool):
                     raise CommandError("bad_args", f"{key} must be a boolean")
                 next_scope[key] = val
+        if "allow_secrets" in args:
+            raw_sec = args["allow_secrets"]
+            if not isinstance(raw_sec, list) or not all(isinstance(x, str) for x in raw_sec):
+                raise CommandError("bad_args", "allow_secrets must be a list of category names")
+            cleaned_sec = sorted({x.strip().lower() for x in raw_sec if x.strip()})
+            unknown = [x for x in cleaned_sec if x not in SECRET_CATEGORIES]
+            if unknown:
+                raise CommandError("bad_args", f"Unknown secret categories: {', '.join(unknown)}")
+            prev_sec = set(x.lower() for x in (current.get("allow_secrets") or []) if isinstance(x, str))
+            adding = set(cleaned_sec) - prev_sec
+            if adding and args.get("confirmed") is not True:
+                raise CommandError("approval_required", "Explicit user confirmation is required to unlock protected secret categories")
+            if cleaned_sec:
+                next_scope["allow_secrets"] = cleaned_sec
+            else:
+                next_scope.pop("allow_secrets", None)
+        if "add_project" in args:
+            proj_id = args["add_project"]
+            pdir = project_dir(proj_id)
+            if pdir is None:
+                raise CommandError("bad_args", f"Project folder not found for {proj_id}")
+            mode = str(args.get("project_mode") or "read").strip().lower()
+            cur_r = _scope_list(next_scope.get("read"))
+            if str(pdir) not in cur_r:
+                cur_r.append(str(pdir))
+            next_scope["read"] = cur_r
+            if mode in {"write", "read_write"}:
+                cur_w = _scope_list(next_scope.get("write"))
+                if str(pdir) not in cur_w:
+                    cur_w.append(str(pdir))
+                next_scope["write"] = cur_w
+        for field in ("read", "write"):
+            if field in args:
+                raw_vals = args[field]
+                if not isinstance(raw_vals, list) or not all(isinstance(item, str) for item in raw_vals):
+                    raise CommandError("bad_args", f"{field} must be a list of folder paths")
+                normalized = [_normalize_scope_path(item, writing=(field == "write")) for item in raw_vals]
+                next_scope[field] = list(dict.fromkeys(normalized))
+        if "add_read" in args:
+            added = _normalize_scope_path(args["add_read"], writing=False)
+            cur = _scope_list(next_scope.get("read"))
+            if added not in cur:
+                cur.append(added)
+            next_scope["read"] = cur
+        if "remove_read" in args:
+            target = str(args["remove_read"] or "").strip()
+            target_resolved = str(Path(target).expanduser().resolve()) if target and Path(target).expanduser().is_absolute() else target
+            cur = _scope_list(next_scope.get("read"))
+            next_scope["read"] = [p for p in cur if p != target and p != target_resolved]
+        if "add_write" in args:
+            added = _normalize_scope_path(args["add_write"], writing=True)
+            cur = _scope_list(next_scope.get("write"))
+            if added not in cur:
+                cur.append(added)
+            next_scope["write"] = cur
+        if "remove_write" in args:
+            target = str(args["remove_write"] or "").strip()
+            target_resolved = str(Path(target).expanduser().resolve()) if target and Path(target).expanduser().is_absolute() else target
+            cur = _scope_list(next_scope.get("write"))
+            next_scope["write"] = [p for p in cur if p != target and p != target_resolved]
         set_frontmatter(Path(entry["path"]), "scope", next_scope)
         return {"id": entry["id"], "scope": next_scope}
 
