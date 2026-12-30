@@ -193,6 +193,21 @@ async def test_an_agent_moves_a_google_event_only_after_approval(world):
     assert len(rows(box)) == 1, "the next sync finds the same event"
 
 
+async def test_a_model_may_send_every_field_it_does_not_need_as_empty(world):
+    """GPT fills in the whole schema, with null for what it leaves open; the card then adds the pinned day and time."""
+    unused = dict.fromkeys(("title", "date", "day", "duration_min", "category", "location", "project", "notes", "followup"))
+    box = world.build(models([tool_call("calendar.update", event_id="googlecalendar:ca_g:e1", start="11:00", **unused)], None))
+    await box.pull(google("e1", "2026-12-23T10:00:00+01:00", "2026-12-23T10:45:00+01:00"))
+    async with box.harness:
+        run = await box.harness.start("main", "Move it")
+        await until(run, "ask")
+        [card] = box.cards.list({"run": run.id})
+        await approve(box, card["id"])
+        await until(run, "result")
+    assert run.state == "done", run.last_result
+    assert (rows(box)[0]["start"], rows(box)[0]["title"], rows(box)[0]["dur"]) == (11.0, "Kick-off", 0.75)
+
+
 async def test_dismissing_changes_nothing_and_the_agent_goes_on(world):
     box = world.build(models([tool_call("calendar.delete", event_id="googlecalendar:ca_g:e1")], None))
     await box.pull(google("e1", "2026-12-23T10:00:00+01:00", "2026-12-23T10:45:00+01:00"))

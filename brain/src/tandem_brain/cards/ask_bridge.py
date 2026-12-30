@@ -88,18 +88,25 @@ async def _parked(harness: Any, card: dict[str, Any]) -> Any:
 
 def approved_args(card: dict[str, Any]) -> dict[str, Any] | None:
     """The call's arguments with the owner's edits; None for a card that does not hold any. `pinned` is what the card
-    showed for something the agent left open, `editable` names the arguments the card lets the owner change."""
+    showed for something the agent left open, `editable` names the arguments the card lets the owner change. An argument
+    sent as null was left open too, as everywhere else in Tandem: a tool that checks its arguments would refuse it."""
     fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
     args, draft_arg = fields.get("args"), fields.get("draft_arg")
     if not isinstance(args, dict):
         return None
     edits = {key: value for key, value in (fields.get("edited_args") or {}).items() if key in (fields.get("editable") or ())}
     draft = {draft_arg: card["draft"]} if draft_arg and isinstance(card.get("draft"), str) else {}
-    return {**args, **(fields.get("pinned") or {}), **edits, **draft}
+    return _given({**args, **(fields.get("pinned") or {}), **edits, **draft})
+
+
+def _given(args: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in args.items() if value is not None}
 
 
 def _decision(card: dict[str, Any]) -> str | dict[str, Any]:
     fields = card.get("fields") if isinstance(card.get("fields"), dict) else {}
+    if isinstance(fields.get("args"), dict):
+        fields = {**fields, "args": _given(fields["args"])}
     args = approved_args(card)
     if args is not None and card.get("tool"):
         return "yes" if args == fields["args"] else {"type": "edit", "edited_action": {"name": card["tool"], "args": args}}
