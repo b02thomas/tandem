@@ -8,7 +8,27 @@ const L = (de, en) => (J.lang() === 'de' ? de : en);
 const projectsRoot = () => (J.profile?.projectsRoot || J.profile?.secondBrainRoot || '~/Tandem/Projekte').replace(/\/?$/, '');
 
 const COLORS = [['#0F766E', '#14B8A6'], ['#4338CA', '#818CF8'], ['#9D174D', '#F472B6'], ['#B45309', '#FBBF24'], ['#15803D', '#4ADE80'], ['#1D4ED8', '#60A5FA'], ['#7C2D12', '#FB923C'], ['#6D28D9', '#C4B5FD']];
-const PS = { proj: 'verein', file: 'AGENTS.md', view: 'file', docMode: 'read', docPrintA4: false, xlsxSheet: 0, zoom: 1, open: { 'context/': true, 'research/': true, 'deliverables/': true, 'assets/': true, 'skills/': true, 'skills/antwort-mitglied/': true, 'code/': true, 'sources/': false }, edit: -1 };
+const PS = {
+  proj: 'verein', file: 'AGENTS.md', view: 'file', docMode: 'read', docPrintA4: false, xlsxSheet: 0, zoom: 1,
+  open: { 'context/': true, 'research/': true, 'deliverables/': true, 'assets/': true, 'skills/': true, 'skills/antwort-mitglied/': true, 'code/': true, 'sources/': false },
+  edit: -1, editCaret: 'end', kbNav: false, blocks: null, blocksKey: '', optimistic: null,
+};
+let isSwitchingBlock = false;
+let saveDebounce = null;
+let slashState = { open: false, idx: 0, blockIdx: -1, filter: '' };
+let blockMenuIdx = -1;
+
+const SLASH_COMMANDS = [
+  { id: 'h1', label: 'Heading 1', desc: 'Large document title', icon: 'H1', key: '#', prefix: '# ' },
+  { id: 'h2', label: 'Heading 2', desc: 'Section heading', icon: 'H2', key: '##', prefix: '## ' },
+  { id: 'h3', label: 'Heading 3', desc: 'Subsection heading', icon: 'H3', key: '###', prefix: '### ' },
+  { id: 'task', label: 'Checklist', desc: 'Trackable to-do item', icon: '✓', key: '[]', prefix: '- [ ] ' },
+  { id: 'ul', label: 'Bullet list', desc: 'Simple unordered item', icon: '•', key: '-', prefix: '- ' },
+  { id: 'quote', label: 'Quote / Callout', desc: 'Highlighted note or rule', icon: '“', key: '>', prefix: '> ' },
+  { id: 'code', label: 'Code block', desc: 'Monospace fenced snippet', icon: '{}', key: '```', prefix: '```\n\n```', caret: 0 },
+  { id: 'hr', label: 'Divider', desc: 'Subtle horizontal rule', icon: '—', key: '---', prefix: '---' },
+];
+
 const docPreviewCache = new Map(); // `${project}|${path}` -> preview payload | { error }
 const docPreviewPending = new Map();
 const DOC_FILE_KINDS = new Set(['pdf', 'docx', 'xlsx', 'pptx']);
@@ -70,6 +90,466 @@ J.projects = {
 const projectAgent = (p) => J.agents.find((a) => a.project === p.id) || (p.agent ? J.agents.find((a) => a.name === p.agent) : null);
 const EXT = { md: 'MD', skill: 'SKILL', code: 'CODE', pdf: 'PDF', docx: 'DOCX', xlsx: 'XLSX', pptx: 'PPTX', img: 'IMG' };
 const LOCK = `<span style="color:var(--amber)">${ic('lock', 11)}</span>`;
+
+/* ---------- Fluid Live-Preview Markdown Block Editor (1-to-1 with design/tandem-projects-editor-v2.html) ---------- */
+const TASK_RE = /^(\s*[-*+]\s+\[)([ xX])(\]\s*)(.*)$/;
+const BULLET_RE = /^(\s*[-*+]\s+)(.*)$/;
+const HEAD_RE = /^(#{1,6})\s+(.*)$/;
+const QUOTE_RE = /^>\s?(.*)$/;
+
+function expandEditableBlocks(text) {
+  const rawBlocks = splitDocumentBlocks(text || '');
+  const out = [];
+  for (const b of rawBlocks) {
+    // Expand flat bullet/task lists into individually navigable & editable line blocks
+    if (b.kind === 'ul') {
+      const lines = b.raw.split('\n');
+      const allFlat = lines.every((l) => TASK_RE.test(l) || BULLET_RE.test(l));
+      if (allFlat && lines.length > 1) {
+        lines.forEach((l, off) => {
+          out.push({ kind: 'ul', startLine: b.startLine + off, endLine: b.startLine + off, raw: l });
+        });
+        continue;
+      }
+    }
+    out.push({ ...b });
+  }
+  return out.length ? out : [{ kind: 'p', startLine: 0, endLine: 0, raw: '' }];
+}
+
+function blockVisualKind(raw, fallbackKind = 'p') {
+  const s = String(raw || '');
+  const trimmed = s.trim();
+  if (/^#\s/.test(s) || trimmed === '#') return 'h1';
+  if (/^##\s/.test(s) || trimmed === '##') return 'h2';
+  if (/^#{3,6}\s/.test(s) || /^#{3,6}$/.test(trimmed)) return 'h3';
+  if (fallbackKind === 'code' || /^\s*(`{3,}|~{3,})/.test(s)) return 'code';
+  if (fallbackKind === 'table' || (trimmed.startsWith('|') && s.includes('\n|'))) return 'table';
+  if (fallbackKind === 'quote' || /^\s*>/.test(s)) return 'quote';
+  if (fallbackKind === 'hr' || /^\s*([-*_])(\s*\1){2,}\s*$/.test(s)) return 'hr';
+  if (fallbackKind === 'img') return 'img';
+  if (TASK_RE.test(s)) return 'task';
+  if (BULLET_RE.test(s) || fallbackKind === 'ul') return 'ul';
+  if (fallbackKind === 'ol' || /^\s*\d+[.)]\s/.test(s)) return 'ol';
+  return 'p';
+}
+
+function decomposeBlockForEdit(b) {
+  const raw = String(b?.raw ?? '');
+  const bkind = blockVisualKind(raw, b?.kind);
+  if (bkind === 'h1' || bkind === 'h2' || bkind === 'h3') {
+    const m = HEAD_RE.exec(raw);
+    const hashes = m ? m[1] : (bkind === 'h1' ? '#' : bkind === 'h2' ? '##' : '###');
+    const body = m ? m[2] : raw.replace(/^#{1,6}\s*/, '');
+    return {
+      bkind,
+      prefixLabel: hashes,
+      editText: body,
+      ph: bkind === 'h1' ? 'Heading 1' : bkind === 'h2' ? 'Heading 2' : 'Heading 3',
+      recombine: (val) => (/^#{1,6}\s/.test(val) ? val : `${hashes} ${val}`),
+    };
+  }
+  if (bkind === 'task' && !raw.includes('\n')) {
+    const m = TASK_RE.exec(raw);
+    const checked = m ? m[2].toLowerCase() === 'x' : false;
+    const body = m ? m[4] : '';
+    return {
+      bkind: 'task',
+      isTask: true,
+      checked,
+      editText: body,
+      ph: 'To-do item…',
+      recombine: (val) => (TASK_RE.test(val) ? val : `- [${checked ? 'x' : ' '}] ${val}`),
+    };
+  }
+  if (bkind === 'ul' && !raw.includes('\n')) {
+    const m = BULLET_RE.exec(raw);
+    const body = m ? m[2] : raw.replace(/^\s*[-*+]\s*/, '');
+    return {
+      bkind: 'ul',
+      prefixLabel: '•',
+      editText: body,
+      ph: 'List item',
+      recombine: (val) => (BULLET_RE.test(val) || TASK_RE.test(val) ? val : `- ${val}`),
+    };
+  }
+  if (bkind === 'quote' && !raw.includes('\n')) {
+    const m = QUOTE_RE.exec(raw);
+    const body = m ? m[1] : raw;
+    return {
+      bkind: 'quote',
+      editText: body,
+      ph: 'Write a note or rule…',
+      recombine: (val) => (/^\s*>/.test(val) ? val : `> ${val}`),
+    };
+  }
+  if (bkind === 'code') {
+    const lines = raw.split('\n');
+    const fence = /^\s*(`{3,}|~{3,})\s*([\w+-]*)\s*$/.exec(lines[0] || '');
+    const lang = fence?.[2] || '';
+    const hasEnd = lines.length > 1 && lines[lines.length - 1].trim().startsWith(fence?.[1] || '```');
+    const body = fence ? lines.slice(1, hasEnd ? -1 : undefined).join('\n') : raw;
+    return {
+      bkind: 'code',
+      isCode: true,
+      lang,
+      editText: body,
+      ph: 'Write code…',
+      recombine: (val) => (/^\s*```/.test(val) ? val : `\`\`\`${lang}\n${val}\n\`\`\``),
+    };
+  }
+  return {
+    bkind,
+    editText: raw,
+    ph: L("Schreiben oder '/' für Blöcke…", "Type '/' for commands, or start writing…"),
+    recombine: (val) => val,
+  };
+}
+
+const fileText = (f) => (f && PS.optimistic && PS.optimistic.id === f.id ? PS.optimistic.t : (f?.t || ''));
+
+function activeBlocksFor(f) {
+  const key = docKey(PS.proj, PS.file);
+  if (PS.edit >= 0 && PS.blocks && PS.blocksKey === key) return PS.blocks;
+  return expandEditableBlocks(fileText(f));
+}
+
+function ensureDraftBlocks(f) {
+  const key = docKey(PS.proj, PS.file);
+  if (!PS.blocks || PS.blocksKey !== key) {
+    PS.blocks = expandEditableBlocks(fileText(f));
+    PS.blocksKey = key;
+  }
+  return PS.blocks;
+}
+
+function clearEditState() {
+  PS.edit = -1;
+  PS.blocks = null;
+  PS.blocksKey = '';
+  PS.kbNav = false;
+  closeEditorOverlays();
+}
+
+function serializeBlocks(blocks) {
+  const kept = blocks.filter((b) => String(b.raw || '').trim() !== '');
+  const out = [];
+  for (let i = 0; i < kept.length; i++) {
+    const cur = kept[i], prev = kept[i - 1];
+    const curK = blockVisualKind(cur.raw, cur.kind);
+    const prevK = prev ? blockVisualKind(prev.raw, prev.kind) : '';
+    const tightList = prev && ((curK === 'ul' && prevK === 'ul') || (curK === 'task' && prevK === 'task'));
+    if (i > 0) out.push(tightList ? '\n' : '\n\n');
+    out.push(cur.raw);
+  }
+  return out.join('');
+}
+
+function setSyncPill(state) {
+  const pill = document.querySelector('[data-doc-status]');
+  if (!pill) return;
+  const labelEl = pill.querySelector('.p-sync-lbl');
+  const dotEl = pill.querySelector('.dot');
+  if (!labelEl || !dotEl) return;
+  const nextText = state === 'editing' ? L('Bearbeite…', 'Editing…') : 'Synced to disk';
+  if (pill.dataset.syncState === state) return;
+  pill.dataset.syncState = state;
+  pill.classList.add('swapping');
+  setTimeout(() => {
+    pill.classList.toggle('g', state !== 'editing');
+    pill.classList.toggle('a', state === 'editing');
+    dotEl.className = `dot ${state === 'editing' ? 'a' : 'g'}`;
+    labelEl.textContent = nextText;
+    pill.classList.remove('swapping');
+  }, 85);
+}
+
+function persistFile(f, { immediate = false } = {}) {
+  if (!f || f.lock) return Promise.resolve();
+  const nextText = f.t;
+  PS.optimistic = { id: f.id, t: nextText };
+  clearTimeout(saveDebounce);
+  const runApply = () => apply({ entity: 'project_file', op: 'update', id: f.id, data: { t: nextText } }).then(() => {
+    if (PS.optimistic && PS.optimistic.id === f.id && PS.optimistic.t === nextText) PS.optimistic = null;
+    setSyncPill('saved');
+  });
+  if (immediate) return runApply();
+  setSyncPill('editing');
+  return new Promise((resolve) => {
+    saveDebounce = setTimeout(() => { runApply().then(resolve); }, 420);
+  });
+}
+
+function findEditableNeighbor(blocks, fromIdx, dir) {
+  for (let i = fromIdx + dir; i >= 0 && i < blocks.length; i += dir) {
+    if (blocks[i].kind !== 'img' && blocks[i].kind !== 'hr') return i;
+  }
+  return -1;
+}
+
+function isOnVisualEdgeLine(ta, edge) {
+  const pos = edge === 'first' ? ta.selectionStart : ta.selectionEnd;
+  if (edge === 'first' && pos === 0) return true;
+  if (edge === 'last' && pos === ta.value.length) return true;
+  const cs = getComputedStyle(ta);
+  const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.6);
+  if (!ta.value.includes('\n') && ta.scrollHeight <= lh * 1.55) return true;
+  if (edge === 'first' && ta.value.slice(0, pos).includes('\n')) return false;
+  if (edge === 'last' && ta.value.slice(pos).includes('\n')) return false;
+  const mirror = document.createElement('div');
+  mirror.style.cssText = `position:fixed;left:-9999px;top:-9999px;visibility:hidden;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:break-word;box-sizing:border-box;width:${ta.clientWidth}px;font:${cs.font};letter-spacing:${cs.letterSpacing};line-height:${cs.lineHeight};padding:${cs.padding};`;
+  document.body.append(mirror);
+  mirror.textContent = ta.value.slice(0, pos) || '\u200b';
+  const beforeH = mirror.offsetHeight;
+  mirror.textContent = ta.value || '\u200b';
+  const totalH = mirror.offsetHeight;
+  mirror.remove();
+  if (edge === 'first') return beforeH <= lh * 1.45;
+  return totalH - beforeH <= lh * 0.65;
+}
+
+function estimateClickOffset(blkEl, e, editText) {
+  if (!e || typeof e.clientX !== 'number') return 'end';
+  try {
+    let node = null, offset = 0;
+    if (document.caretPositionFromPoint) {
+      const cp = document.caretPositionFromPoint(e.clientX, e.clientY);
+      if (cp) { node = cp.offsetNode; offset = cp.offset; }
+    } else if (document.caretRangeFromPoint) {
+      const r = document.caretRangeFromPoint(e.clientX, e.clientY);
+      if (r) { node = r.startContainer; offset = r.startOffset; }
+    }
+    if (node && blkEl.contains(node)) {
+      const range = document.createRange();
+      range.setStart(blkEl, 0);
+      range.setEnd(node, offset);
+      return Math.min(editText.length, range.toString().length);
+    }
+  } catch {}
+  return 'end';
+}
+
+/* ---------- Singleton Floating Overlays (Slash Menu, Formatting Bar, Block Menu) ---------- */
+function ensureOverlay(id, cls, role) {
+  let el = document.getElementById(id);
+  if (!el) {
+    el = document.createElement('div');
+    el.id = id;
+    el.className = cls;
+    if (role) el.setAttribute('role', role);
+    document.body.append(el);
+  }
+  return el;
+}
+
+function filteredSlashCommands() {
+  if (!slashState.filter) return SLASH_COMMANDS;
+  const q = slashState.filter.toLowerCase();
+  return SLASH_COMMANDS.filter((c) => c.label.toLowerCase().includes(q) || c.id.includes(q) || c.desc.toLowerCase().includes(q));
+}
+
+function renderSlashPop() {
+  const pop = ensureOverlay('p-slash-pop', 'p-slash', 'listbox');
+  const items = filteredSlashCommands();
+  if (!items.length) {
+    pop.innerHTML = `<div class="p-slash-h">${L('Kein Block gefunden', 'No matching blocks')}</div>`;
+    return;
+  }
+  if (slashState.idx >= items.length) slashState.idx = 0;
+  pop.innerHTML = `<div class="p-slash-h">${L('Block einfügen', 'Insert block')}</div>` + items.map((c, i) => `
+    <button type="button" class="p-slash-it ${i === slashState.idx ? 'on' : ''}" data-p-slash="${c.id}">
+      <span class="p-slash-ic">${esc(c.icon)}</span>
+      <span class="p-slash-m"><b>${esc(c.label)}</b><small>${esc(c.desc)}</small></span>
+      <span class="p-slash-k">${esc(c.key)}</span>
+    </button>
+  `).join('');
+}
+
+function openSlashPop(anchorEl, blockIdx) {
+  slashState.open = true;
+  slashState.blockIdx = blockIdx;
+  slashState.idx = 0;
+  const pop = ensureOverlay('p-slash-pop', 'p-slash', 'listbox');
+  const r = anchorEl.getBoundingClientRect();
+  pop.style.left = `${Math.max(12, Math.min(window.innerWidth - 262, r.left))}px`;
+  pop.style.top = `${Math.max(12, Math.min(window.innerHeight - 310, r.bottom + 6))}px`;
+  renderSlashPop();
+  pop.classList.add('open');
+}
+
+function closeSlashPop() {
+  slashState.open = false;
+  slashState.filter = '';
+  const pop = document.getElementById('p-slash-pop');
+  if (pop) pop.classList.remove('open');
+}
+
+function showFmtPop(ta) {
+  const bar = ensureOverlay('p-fmt-bar', 'p-fmt', 'toolbar');
+  if (!bar.dataset.ready) {
+    bar.dataset.ready = '1';
+    bar.innerHTML = `
+      <button type="button" class="p-fmt-b" data-p-fmt="bold" title="Bold (⌘B)"><b>B</b></button>
+      <button type="button" class="p-fmt-b" data-p-fmt="italic" title="Italic (⌘I)"><i>I</i></button>
+      <button type="button" class="p-fmt-b" data-p-fmt="strike" title="Strikethrough"><s>S</s></button>
+      <span class="p-fmt-sep"></span>
+      <button type="button" class="p-fmt-b mono" data-p-fmt="code" title="Inline code (⌘E)">&lt;/&gt;</button>
+      <button type="button" class="p-fmt-b" data-p-fmt="link" title="Link">Link</button>`;
+  }
+  const r = ta.getBoundingClientRect();
+  bar.style.left = `${Math.max(110, Math.min(window.innerWidth - 110, r.left + Math.min(r.width * 0.45, 190)))}px`;
+  bar.style.top = `${Math.max(12, r.top - 38)}px`;
+  bar.classList.add('open');
+}
+
+function hideFmtPop() {
+  const bar = document.getElementById('p-fmt-bar');
+  if (bar) bar.classList.remove('open');
+}
+
+function openBlockMenu(btn, idx) {
+  blockMenuIdx = idx;
+  const menu = ensureOverlay('p-blk-menu', 'p-bmenu', 'menu');
+  menu.innerHTML = `
+    <button type="button" class="p-bm-it" data-p-bm="up">${L('Nach oben', 'Move up')}</button>
+    <button type="button" class="p-bm-it" data-p-bm="down">${L('Nach unten', 'Move down')}</button>
+    <button type="button" class="p-bm-it" data-p-bm="dup">${L('Duplizieren', 'Duplicate')}</button>
+    <div class="p-bm-sep"></div>
+    <button type="button" class="p-bm-it" data-p-bm="turn-h1">${L('Überschrift 1', 'Turn into Heading 1')}</button>
+    <button type="button" class="p-bm-it" data-p-bm="turn-h2">${L('Überschrift 2', 'Turn into Heading 2')}</button>
+    <button type="button" class="p-bm-it" data-p-bm="turn-task">${L('Checkliste', 'Turn into Checklist')}</button>
+    <button type="button" class="p-bm-it" data-p-bm="turn-quote">${L('Zitat', 'Turn into Quote')}</button>
+    <button type="button" class="p-bm-it" data-p-bm="turn-p">${L('Text', 'Turn into Text')}</button>
+    <div class="p-bm-sep"></div>
+    <button type="button" class="p-bm-it danger" data-p-bm="del">${L('Block löschen', 'Delete block')}</button>`;
+  const r = btn.getBoundingClientRect();
+  menu.style.left = `${Math.max(12, Math.min(window.innerWidth - 204, r.left))}px`;
+  menu.style.top = `${Math.max(12, Math.min(window.innerHeight - 310, r.bottom + 6))}px`;
+  menu.classList.add('open');
+}
+
+function closeBlockMenu() {
+  blockMenuIdx = -1;
+  const menu = document.getElementById('p-blk-menu');
+  if (menu) menu.classList.remove('open');
+}
+
+function closeEditorOverlays() {
+  closeSlashPop();
+  hideFmtPop();
+  closeBlockMenu();
+}
+
+function wrapTaSelection(ta, type) {
+  if (!ta) return;
+  const s = ta.selectionStart, e = ta.selectionEnd;
+  const sel = ta.value.slice(s, e) || 'text';
+  const wraps = { bold: ['**', '**'], italic: ['*', '*'], strike: ['~~', '~~'], code: ['`', '`'], link: ['[', '](https://)'] };
+  const [pre, suf] = wraps[type] || ['', ''];
+  ta.value = ta.value.slice(0, s) + pre + sel + suf + ta.value.slice(e);
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  ta.focus();
+  ta.setSelectionRange(s + pre.length, s + pre.length + sel.length);
+  hideFmtPop();
+}
+
+function switchToBlock(f, nextIdx, { caret = 'end', kbNav = false } = {}) {
+  const blocks = ensureDraftBlocks(f);
+  if (nextIdx < 0 || nextIdx >= blocks.length) return;
+  isSwitchingBlock = true;
+  closeEditorOverlays();
+  PS.edit = nextIdx;
+  PS.editCaret = caret;
+  PS.kbNav = kbNav;
+  J.renderStage(true);
+  isSwitchingBlock = false;
+}
+
+function applySlashCommand(cmdId) {
+  const cmd = SLASH_COMMANDS.find((c) => c.id === cmdId);
+  const f = find(tree(), PS.file);
+  const idx = slashState.blockIdx;
+  closeSlashPop();
+  if (!cmd || !f || idx < 0) return;
+  const blocks = ensureDraftBlocks(f);
+  if (!blocks[idx]) return;
+  if (cmd.id === 'hr') {
+    blocks[idx] = { kind: 'hr', startLine: 0, endLine: 0, raw: '---' };
+    blocks.splice(idx + 1, 0, { kind: 'p', startLine: 0, endLine: 0, raw: '' });
+    f.t = serializeBlocks(blocks);
+    persistFile(f);
+    switchToBlock(f, idx + 1, { caret: 0, kbNav: true });
+    return;
+  }
+  blocks[idx].raw = cmd.prefix;
+  blocks[idx].kind = cmd.id === 'code' ? 'code' : cmd.id === 'quote' ? 'quote' : (cmd.id === 'ul' || cmd.id === 'task') ? 'ul' : cmd.id.startsWith('h') ? 'h' : 'p';
+  f.t = serializeBlocks(blocks);
+  persistFile(f);
+  switchToBlock(f, idx, { caret: cmd.caret ?? 0, kbNav: true });
+}
+
+// Global delegated handlers for floating overlays (registered once)
+if (!window.__tandemProjEditorBound) {
+  window.__tandemProjEditorBound = true;
+  document.addEventListener('mousedown', (e) => {
+    const slashBtn = e.target.closest('[data-p-slash]');
+    if (slashBtn) { e.preventDefault(); applySlashCommand(slashBtn.dataset.pSlash); return; }
+    const fmtBtn = e.target.closest('[data-p-fmt]');
+    if (fmtBtn) {
+      e.preventDefault();
+      const ta = document.querySelector('#stage textarea.bed');
+      wrapTaSelection(ta, fmtBtn.dataset.pFmt);
+      return;
+    }
+    const bmBtn = e.target.closest('[data-p-bm]');
+    if (bmBtn) {
+      e.preventDefault();
+      const act = bmBtn.dataset.pBm;
+      const i = blockMenuIdx;
+      const f = find(tree(), PS.file);
+      closeBlockMenu();
+      if (!f || f.lock || i < 0) return;
+      const blocks = ensureDraftBlocks(f);
+      if (!blocks[i]) return;
+      const stripPrefix = (s) => s.replace(/^(#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+)/, '');
+      if (act === 'up' && i > 0) {
+        [blocks[i - 1], blocks[i]] = [blocks[i], blocks[i - 1]];
+        f.t = serializeBlocks(blocks);
+        persistFile(f, { immediate: true });
+        switchToBlock(f, i - 1, { caret: 'end' });
+      } else if (act === 'down' && i < blocks.length - 1) {
+        [blocks[i + 1], blocks[i]] = [blocks[i], blocks[i + 1]];
+        f.t = serializeBlocks(blocks);
+        persistFile(f, { immediate: true });
+        switchToBlock(f, i + 1, { caret: 'end' });
+      } else if (act === 'dup') {
+        blocks.splice(i + 1, 0, { ...blocks[i] });
+        f.t = serializeBlocks(blocks);
+        persistFile(f, { immediate: true });
+        switchToBlock(f, i + 1, { caret: 'end' });
+      } else if (act === 'del') {
+        blocks.splice(i, 1);
+        f.t = serializeBlocks(blocks);
+        clearEditState();
+        persistFile(f, { immediate: true }).then(() => J.renderStage(true));
+      } else if (act.startsWith('turn-')) {
+        const k = act.slice(5);
+        const body = stripPrefix(blocks[i].raw);
+        const pref = { h1: '# ', h2: '## ', task: '- [ ] ', quote: '> ', p: '' }[k] ?? '';
+        blocks[i].raw = pref + body;
+        blocks[i].kind = k === 'h1' || k === 'h2' ? 'h' : k === 'task' ? 'ul' : k;
+        f.t = serializeBlocks(blocks);
+        persistFile(f, { immediate: true });
+        switchToBlock(f, i, { caret: body.length });
+      }
+      return;
+    }
+    if (!e.target.closest('#p-blk-menu') && !e.target.closest('[data-act="p-blk-menu"]')) closeBlockMenu();
+    if (!e.target.closest('#p-slash-pop') && !e.target.closest('textarea.bed')) closeSlashPop();
+    if (!e.target.closest('#p-fmt-bar') && !e.target.closest('textarea.bed')) hideFmtPop();
+  });
+}
+
 function treeHtml(items, pre) {
   const dirs = items.filter((x) => x.k === 'dir'), files = items.filter((x) => x.k !== 'dir');
   const dh = dirs.map((it) => { const full = pre + it.d, open = !!PS.open[full]; return `<button class="tn dir" data-act="p-dir" data-dir="${esc(full)}"><span class="chev ${open ? 'open' : ''}">${ic('chev', 10, 2.4)}</span><span class="fi">${ic('folder', 14)}</span><span class="nm">${esc(it.d.replace(/\/$/, ''))}</span><span class="cnt">${it.c.length}</span></button>${open && it.c.length ? `<div class="kids">${treeHtml(it.c, full)}</div>` : ''}`; }).join('');
@@ -170,22 +650,40 @@ function docPane(f) {
     const c = cachedAsset(PS.proj, src, PS.file);
     return c?.dataUrl || null;
   };
-  const blocks = splitDocumentBlocks(f.t || '');
   if (PS.docMode === 'split') {
+    const txt = fileText(f);
+    const blocks = splitDocumentBlocks(txt);
     return `<div class="doc-split">
-      <div class="doc-split-ed"><textarea class="doc-raw" data-doc-split spellcheck="false">${esc(f.t || '')}</textarea></div>
+      <div class="doc-split-ed"><textarea class="doc-raw" data-doc-split spellcheck="false">${esc(txt)}</textarea></div>
       <div class="doc-split-pv"><div class="doc doc-md">${blocks.map((b, i) => `<div class="blk" data-i="${i}">${renderDocumentBlock(b, { index: i, resolveImage, interactiveTasks: false })}</div>`).join('')}</div></div>
     </div>`;
   }
 
-  return `<div class="doc doc-md">${blocks.map((b, i) => {
+  const blocks = activeBlocksFor(f);
+  const gutterHtml = (i) => `<span class="blk-gutter" aria-hidden="true"><button type="button" class="blk-gbtn" data-act="p-blk-add" data-i="${i}" title="${L('Block darunter einfügen', 'Insert block below')}">${ic('plus', 12)}</button><button type="button" class="blk-gbtn" data-act="p-blk-menu" data-i="${i}" title="${L('Block-Aktionen', 'Block actions')}"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.8"/><circle cx="15" cy="6" r="1.8"/><circle cx="9" cy="12" r="1.8"/><circle cx="15" cy="12" r="1.8"/><circle cx="9" cy="18" r="1.8"/><circle cx="15" cy="18" r="1.8"/></svg></button></span>`;
+
+  return `<div class="doc doc-md ${PS.kbNav ? 'kb-nav' : ''}" data-doc-canvas="1">${blocks.map((b, i) => {
     const isHl = PS.hl && PS.hl.file === PS.file && PS.hl.line >= b.startLine && PS.hl.line <= b.endLine;
-    if (i === PS.edit) return `<textarea class="bed" data-i="${i}" rows="2">${esc(b.raw)}</textarea>`;
+    const bkind = blockVisualKind(b.raw, b.kind);
+    if (i === PS.edit) {
+      const dec = decomposeBlockForEdit(b);
+      if (dec.isCode) {
+        return `<div class="blk editing" data-i="${i}" data-bkind="code">${gutterHtml(i)}<div class="codeblock"><div class="codeblock-h"><span>${esc(dec.lang || 'code')}</span><span>⌘↵ or ↓</span></div><textarea class="bed bed-code" data-i="${i}" rows="1" spellcheck="false" placeholder="${esc(dec.ph)}">${esc(dec.editText)}</textarea></div></div>`;
+      }
+      const lead = dec.isTask
+        ? `<button type="button" class="p-chk ${dec.checked ? 'on' : ''}" data-act="p-task-inline" data-i="${i}" aria-pressed="${dec.checked}">${dec.checked ? '✓' : ''}</button>`
+        : dec.prefixLabel
+          ? `<span class="bed-prefix" aria-hidden="true">${esc(dec.prefixLabel)}</span>`
+          : '';
+      return `<div class="blk editing" data-i="${i}" data-bkind="${dec.bkind}">${gutterHtml(i)}<div class="bed-wrap">${lead}<textarea class="bed" data-i="${i}" rows="1" placeholder="${esc(dec.ph)}">${esc(dec.editText)}</textarea></div></div>`;
+    }
     const isImg = b.kind === 'img';
     const act = isImg ? '' : `data-act="p-edit"`;
-    const rendered = renderDocumentBlock(b, { index: i, resolveImage, interactiveTasks: true });
-    return `<div class="blk ${isImg ? 'blk-img' : ''} ${isHl ? 'hl' : ''}" ${act} data-i="${i}">${isHl ? `<span class="hl-tag">Last change · ${esc(PS.hl.tag || 'edited')}</span>` : ''}${rendered}</div>`;
-  }).join('')}<div class="tiny muted" style="margin-top:22px">Click any block to edit (Esc or ⌘↵ saves). Switch to Split for full Markdown editing.</div></div>`;
+    const rendered = b.raw.trim()
+      ? renderDocumentBlock(b, { index: i, resolveImage, interactiveTasks: true })
+      : `<p class="blk-empty">${L("Klicken oder '/' tippen…", "Click or type '/'…")}</p>`;
+    return `<div class="blk ${isImg ? 'blk-img' : ''} ${isHl ? 'hl' : ''}" ${act} data-i="${i}" data-bkind="${bkind}">${isImg ? '' : gutterHtml(i)}${isHl ? `<span class="hl-tag">Last change · ${esc(PS.hl.tag || 'edited')}</span>` : ''}${rendered}</div>`;
+  }).join('')}<div class="doc-tail" data-act="p-append" aria-hidden="true"></div><div class="doc-hint tiny muted"><span>${L('↑↓ navigieren · ↵ neuer Block · ⌫ zusammenführen · / Befehle · Esc fertig', '↑↓ navigate blocks · ↵ split · ⌫ merge · / commands · Esc done')}</span></div></div>`;
 }
 
 function hydrateAssets(st) {
@@ -242,8 +740,9 @@ J.page('projects', {
   title: 'Projekte', icon: 'folder', flush: true, sub: () => esc(proj()?.name || 'Workspace projects'),
   badge: () => ({ v: PL().length }),
   onGo: (o) => {
+    clearEditState();
     if (!proj()) { PS.proj = PL()[0]?.id; PS.file = firstFile(tree()); }
-    if (o.p && PL().find((x) => x.id === o.p)) { PS.proj = o.p; PS.file = firstFile(tree()); PS.edit = -1; PS.view = 'file'; PS.zoom = 1; }
+    if (o.p && PL().find((x) => x.id === o.p)) { PS.proj = o.p; PS.file = firstFile(tree()); PS.view = 'file'; PS.zoom = 1; }
     PS.hl = null;
     if (o.file) { if (o.line != null) PS.hl = { file: o.file, line: +o.line, scrolled: false, tag: (J.recent.find((r) => r.p === PS.proj && r.file === o.file) || {}).why }; PS.file = o.file; PS.view = 'file'; PS.zoom = 1; const parts = o.file.split('/'); let acc = ''; parts.slice(0, -1).forEach((x) => { acc += x + '/'; PS.open[acc] = true; }); }
     else if (proj() && !find(tree(), PS.file)) { PS.file = firstFile(tree()); }
@@ -265,13 +764,13 @@ J.page('projects', {
       ? `<span class="pill y" data-missing-pill>${ic('folder', 10)}${L('Ordner fehlt', 'Folder missing')}</span>`
       : f?.lock
         ? `<span class="pill y">${ic('lock', 10)}Read-only</span>`
-        : `<span class="pill g"><span class="dot g"></span>Synced to disk</span>`;
+        : `<span class="pill g p-sync-pill" data-doc-status data-sync-state="saved"><span class="dot g"></span><span class="p-sync-lbl">Synced to disk</span></span>`;
     const missingBanner = p.missing
       ? `<div class="pmiss-banner" role="status">${ic('folder', 16)}<div class="sp"><b>${L('Ordner fehlt', 'Folder missing')}</b><p>${L(`Der Ordner „${esc(p.folder || p.name)}“ wurde unter <span class="mono">${esc(projectsRoot())}</span> nicht gefunden. Das Projekt bleibt mit seinen Daten erhalten.`, `The folder “${esc(p.folder || p.name)}” was not found under <span class="mono">${esc(projectsRoot())}</span>. Your project and its data are kept.`)}</p></div><button type="button" class="btn xs" data-act="p-resync">${ic('refresh', 11)}${L('Erneut prüfen', 'Check again')}</button></div>`
       : '';
     J.setCtx({ activeView: 'projects', selection: { type: 'file', project: p.name, path: PS.file, label: PS.file } });
     return `<div class="ptree"><div class="ptree-h"><span class="row" style="gap:9px;min-width:0">${J.projects.mono(p, i, 22)}<b style="font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</b></span><span class="row" style="gap:2px;flex-shrink:0"><button class="ib sm" data-dlg="rename-project" title="Rename project" aria-label="Rename project">${ic('pencil', 13)}</button><button class="ib sm" data-dlg="folder" title="New folder">${ic('folder', 14)}</button><button class="ib sm" data-dlg="note" title="New note, skill or code file">${ic('plus', 14)}</button></span></div><div class="ptree-b" data-keep="pt">${treeHtml(tree(), '')}</div></div>
-      <div class="pdoc"><div class="pdoc-h"><div class="crumb"><span>${esc(p.name)}</span>${parts.map((x, k) => `<span class="muted">/</span>${k === parts.length - 1 ? `<b>${esc(x)}</b>` : `<span>${esc(x)}</span>`}`).join('')}</div><span class="row" style="gap:6px">${isEditableMd ? `<div class="seg p-mode"><button class="${PS.docMode === 'read' ? 'on' : ''}" data-act="p-docmode" data-v="read">Read</button><button class="${PS.docMode === 'split' ? 'on' : ''}" data-act="p-docmode" data-v="split">Split</button></div>` : ''}${isPrintToggle ? `<div class="seg p-mode"><button class="${!PS.docPrintA4 ? 'on' : ''}" data-act="p-docprint" data-v="dark">Tandem Dark</button><button class="${PS.docPrintA4 ? 'on' : ''}" data-act="p-docprint" data-v="a4">Druck-A4</button></div>` : ''}${isOfficeDoc ? `<button class="btn xs" data-act="p-open-mac">Auf Mac öffnen ↗</button>` : ''}${f && f.k === 'md' && !f.lock ? `<button class="btn xs" data-act="p-ctx" title="Pin this file as the context a project agent reads first in every run">${ic('pin', 11)}Use as agent context</button>` : ''}${statusPill}</span></div>
+      <div class="pdoc"><div class="pdoc-h"><div class="crumb"><span>${esc(p.name)}</span>${parts.map((x, k) => `<span class="muted">/</span>${k === parts.length - 1 ? `<b>${esc(x)}</b>` : `<span>${esc(x)}</span>`}`).join('')}</div><span class="row" style="gap:6px">${isEditableMd ? `<div class="seg p-mode p-mode-slide" data-mode="${PS.docMode}"><span class="p-mode-thumb" aria-hidden="true"></span><button class="${PS.docMode === 'read' ? 'on' : ''}" data-act="p-docmode" data-v="read">Read</button><button class="${PS.docMode === 'split' ? 'on' : ''}" data-act="p-docmode" data-v="split">Split</button></div>` : ''}${isPrintToggle ? `<div class="seg p-mode"><button class="${!PS.docPrintA4 ? 'on' : ''}" data-act="p-docprint" data-v="dark">Tandem Dark</button><button class="${PS.docPrintA4 ? 'on' : ''}" data-act="p-docprint" data-v="a4">Druck-A4</button></div>` : ''}${isOfficeDoc ? `<button class="btn xs" data-act="p-open-mac">Auf Mac öffnen ↗</button>` : ''}${f && f.k === 'md' && !f.lock ? `<button class="btn xs" data-act="p-ctx" title="Pin this file as the context a project agent reads first in every run">${ic('pin', 11)}Use as agent context</button>` : ''}${statusPill}</span></div>
       ${missingBanner}
       <div class="pane" data-keep="pp">${docPane(f)}</div></div>`;
   },
@@ -295,32 +794,248 @@ J.page('projects', {
       const resolveImage = (src) => cachedAsset(PS.proj, src, PS.file)?.dataUrl || null;
       splitEd.addEventListener('input', () => {
         f.t = splitEd.value;
+        persistFile(f);
         if (pv) {
           pv.innerHTML = splitDocumentBlocks(f.t).map((b, i) => `<div class="blk" data-i="${i}">${renderDocumentBlock(b, { index: i, resolveImage, interactiveTasks: false })}</div>`).join('');
           hydrateAssets(st);
         }
       });
-      const persistSplit = () => apply({ entity: 'project_file', op: 'update', id: f.id, data: { t: f.t } });
+      const persistSplit = () => persistFile(f, { immediate: true });
       splitEd.addEventListener('blur', persistSplit);
       splitEd.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); persistSplit().then(() => J.toast({ kind: 'ok', title: 'Saved', body: PS.file })); } });
       return;
     }
-    const ta = st.querySelector('.bed'); if (!ta) return;
+
+    const ta = st.querySelector('textarea.bed');
+    if (!ta) return;
     const f = find(tree(), PS.file);
-    const blocks = splitDocumentBlocks(f.t || '');
-    const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.max(44, ta.scrollHeight) + 'px'; }; fit(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); ta.addEventListener('input', fit);
-    const commit = () => {
-      const idx = +ta.dataset.i;
-      if (blocks[idx]) blocks[idx].raw = ta.value;
-      f.t = blocks.map((b) => b.raw).filter((r) => r.trim() !== '').join('\n\n');
+    if (!f) return;
+    const blocks = ensureDraftBlocks(f);
+    const idx = +ta.dataset.i;
+    const blkWrap = ta.closest('.blk');
+    const dec = decomposeBlockForEdit(blocks[idx]);
+
+    const fit = () => {
+      ta.style.height = 'auto';
+      ta.style.height = Math.max(24, ta.scrollHeight) + 'px';
     };
-    const save = () => apply({ entity: 'project_file', op: 'update', id: f.id, data: { t: f.t } });
-    ta.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
-        e.preventDefault(); e.stopPropagation(); commit(); PS.edit = -1; save().then(() => J.renderStage(true));
+    fit();
+    ta.focus({ preventScroll: true });
+    const len = ta.value.length;
+    const pos = PS.editCaret === 'start' ? 0 : typeof PS.editCaret === 'number' ? Math.max(0, Math.min(len, PS.editCaret)) : len;
+    ta.setSelectionRange(pos, pos);
+    ta.scrollIntoView({ block: 'nearest' });
+
+    const syncDraft = () => {
+      if (blocks[idx]) blocks[idx].raw = dec.recombine(ta.value);
+      f.t = serializeBlocks(blocks);
+    };
+
+    const finishEditing = () => {
+      syncDraft();
+      const pending = persistFile(f, { immediate: true });
+      clearEditState();
+      J.renderStage(true);
+      return pending;
+    };
+
+    ta.addEventListener('input', () => {
+      // Live Markdown shortcuts on plain paragraphs (exact 1-to-1 with HTML prototype)
+      if (dec.bkind === 'p') {
+        const shortcuts = [
+          [/^#\s$/, '# ', 'h'],
+          [/^##\s$/, '## ', 'h'],
+          [/^###\s$/, '### ', 'h'],
+          [/^[-*]\s$/, '- ', 'ul'],
+          [/^(\[\]|\[ \]|-\s\[\s?\])\s$/, '- [ ] ', 'ul'],
+          [/^>\s$/, '> ', 'quote'],
+          [/^```$/, '```\n\n```', 'code'],
+        ];
+        for (const [re, rawPrefix, kind] of shortcuts) {
+          if (re.test(ta.value)) {
+            blocks[idx] = { kind, startLine: 0, endLine: 0, raw: rawPrefix };
+            f.t = serializeBlocks(blocks);
+            persistFile(f);
+            switchToBlock(f, idx, { caret: 0, kbNav: true });
+            return;
+          }
+        }
+        if (ta.value.trim() === '---') {
+          blocks[idx] = { kind: 'hr', startLine: 0, endLine: 0, raw: '---' };
+          blocks.splice(idx + 1, 0, { kind: 'p', startLine: 0, endLine: 0, raw: '' });
+          f.t = serializeBlocks(blocks);
+          persistFile(f);
+          switchToBlock(f, idx + 1, { caret: 0, kbNav: true });
+          return;
+        }
+      }
+
+      syncDraft();
+      fit();
+      persistFile(f);
+
+      if (dec.bkind !== 'code' && dec.bkind !== 'table' && ta.value.startsWith('/') && !ta.value.includes('\n')) {
+        slashState.filter = ta.value.slice(1);
+        openSlashPop(ta, idx);
+      } else if (slashState.open) {
+        closeSlashPop();
       }
     });
-    ta.addEventListener('blur', () => { if (PS.edit === +ta.dataset.i) { commit(); PS.edit = -1; save().then(() => J.renderStage(true)); } });
+
+    const checkSelection = () => {
+      if (dec.bkind === 'code' || dec.bkind === 'table') return hideFmtPop();
+      if (ta.selectionEnd > ta.selectionStart) showFmtPop(ta);
+      else hideFmtPop();
+    };
+    ta.addEventListener('mouseup', () => setTimeout(checkSelection, 10));
+    ta.addEventListener('keyup', checkSelection);
+
+    ta.addEventListener('keydown', (e) => {
+      // Slash menu navigation
+      if (slashState.open) {
+        const items = filteredSlashCommands();
+        if (e.key === 'ArrowDown') { e.preventDefault(); slashState.idx = (slashState.idx + 1) % Math.max(1, items.length); renderSlashPop(); return; }
+        if (e.key === 'ArrowUp') { e.preventDefault(); slashState.idx = (slashState.idx - 1 + Math.max(1, items.length)) % Math.max(1, items.length); renderSlashPop(); return; }
+        if (e.key === 'Enter') { e.preventDefault(); if (items[slashState.idx]) applySlashCommand(items[slashState.idx].id); return; }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSlashPop(); return; }
+      }
+
+      // Inline formatting shortcuts (⌘B, ⌘I, ⌘E)
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && ['b', 'i', 'e'].includes(e.key.toLowerCase())) {
+        if (dec.bkind !== 'code' && dec.bkind !== 'table') {
+          e.preventDefault();
+          wrapTaSelection(ta, { b: 'bold', i: 'italic', e: 'code' }[e.key.toLowerCase()]);
+          return;
+        }
+      }
+
+      // Escape or ⌘↵ saves and exits edit mode cleanly
+      if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
+        e.preventDefault();
+        e.stopPropagation();
+        finishEditing();
+        return;
+      }
+
+      // ArrowUp at first visual line -> seamlessly focus previous editable block
+      if (e.key === 'ArrowUp' && !e.shiftKey && !e.metaKey && !e.ctrlKey && isOnVisualEdgeLine(ta, 'first')) {
+        const prevIdx = findEditableNeighbor(blocks, idx, -1);
+        if (prevIdx >= 0) {
+          e.preventDefault();
+          const col = ta.selectionStart;
+          syncDraft();
+          persistFile(f);
+          switchToBlock(f, prevIdx, { caret: col, kbNav: true });
+        }
+        return;
+      }
+
+      // ArrowDown at last visual line -> seamlessly focus next editable block
+      if (e.key === 'ArrowDown' && !e.shiftKey && !e.metaKey && !e.ctrlKey && isOnVisualEdgeLine(ta, 'last')) {
+        const nextIdx = findEditableNeighbor(blocks, idx, 1);
+        if (nextIdx >= 0) {
+          e.preventDefault();
+          const col = ta.selectionStart;
+          syncDraft();
+          persistFile(f);
+          switchToBlock(f, nextIdx, { caret: col, kbNav: true });
+        }
+        return;
+      }
+
+      // ArrowLeft at start -> jump to end of previous block
+      if (e.key === 'ArrowLeft' && !e.shiftKey && !e.metaKey && !e.ctrlKey && ta.selectionStart === 0 && ta.selectionEnd === 0) {
+        const prevIdx = findEditableNeighbor(blocks, idx, -1);
+        if (prevIdx >= 0) {
+          e.preventDefault();
+          syncDraft();
+          persistFile(f);
+          switchToBlock(f, prevIdx, { caret: 'end', kbNav: true });
+        }
+        return;
+      }
+
+      // ArrowRight at end -> jump to start of next block
+      if (e.key === 'ArrowRight' && !e.shiftKey && !e.metaKey && !e.ctrlKey && ta.selectionStart === ta.value.length && ta.selectionEnd === ta.value.length) {
+        const nextIdx = findEditableNeighbor(blocks, idx, 1);
+        if (nextIdx >= 0) {
+          e.preventDefault();
+          syncDraft();
+          persistFile(f);
+          switchToBlock(f, nextIdx, { caret: 0, kbNav: true });
+        }
+        return;
+      }
+
+      // Enter -> split block into new block below (lists/tasks continue cleanly; empty item exits to paragraph)
+      if (e.key === 'Enter' && !e.shiftKey) {
+        if (dec.bkind === 'code' || dec.bkind === 'table') return;
+        e.preventDefault();
+        if ((dec.bkind === 'ul' || dec.bkind === 'task' || dec.bkind === 'quote') && !ta.value.trim()) {
+          blocks[idx] = { kind: 'p', startLine: 0, endLine: 0, raw: '' };
+          f.t = serializeBlocks(blocks);
+          persistFile(f);
+          switchToBlock(f, idx, { caret: 0, kbNav: true });
+          return;
+        }
+        const before = ta.value.slice(0, ta.selectionStart);
+        const after = ta.value.slice(ta.selectionEnd);
+        blocks[idx].raw = dec.recombine(before);
+        const nextRaw = dec.bkind === 'task' ? `- [ ] ${after}` : dec.bkind === 'ul' ? `- ${after}` : after;
+        const nextKind = (dec.bkind === 'task' || dec.bkind === 'ul') ? 'ul' : 'p';
+        blocks.splice(idx + 1, 0, { kind: nextKind, startLine: 0, endLine: 0, raw: nextRaw });
+        f.t = serializeBlocks(blocks);
+        persistFile(f);
+        switchToBlock(f, idx + 1, { caret: 0, kbNav: true });
+        return;
+      }
+
+      // Backspace at offset 0 -> unwrap heading/list/task/quote back to paragraph, or merge upward
+      if (e.key === 'Backspace' && ta.selectionStart === 0 && ta.selectionEnd === 0) {
+        if (dec.bkind !== 'p' && dec.bkind !== 'table') {
+          e.preventDefault();
+          blocks[idx] = { kind: 'p', startLine: 0, endLine: 0, raw: ta.value };
+          f.t = serializeBlocks(blocks);
+          persistFile(f);
+          switchToBlock(f, idx, { caret: 0, kbNav: true });
+          return;
+        }
+        const prevIdx = findEditableNeighbor(blocks, idx, -1);
+        if (prevIdx >= 0) {
+          e.preventDefault();
+          const prev = blocks[prevIdx];
+          const prevDec = decomposeBlockForEdit(prev);
+          if (prevDec.bkind === 'code' || prevDec.bkind === 'table') {
+            if (!ta.value.trim()) {
+              blocks.splice(idx, 1);
+              f.t = serializeBlocks(blocks);
+              persistFile(f);
+            }
+            switchToBlock(f, prevIdx, { caret: 'end', kbNav: true });
+            return;
+          }
+          const joinPos = prevDec.editText.length;
+          prev.raw = prevDec.recombine(prevDec.editText + ta.value);
+          blocks.splice(idx, 1);
+          f.t = serializeBlocks(blocks);
+          persistFile(f);
+          switchToBlock(f, prevIdx, { caret: joinPos, kbNav: true });
+        }
+      }
+    });
+
+    ta.addEventListener('blur', (e) => {
+      if (isSwitchingBlock) return;
+      if (PS.edit !== idx) return;
+      const rel = e.relatedTarget;
+      if (rel && rel.closest && rel.closest('#p-slash-pop, #p-fmt-bar, #p-blk-menu, .blk-gutter, [data-act="p-task-inline"]')) return;
+      setTimeout(() => {
+        if (isSwitchingBlock || PS.edit !== idx) return;
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('#stage textarea.bed, #p-slash-pop, #p-fmt-bar, #p-blk-menu')) return;
+        finishEditing();
+      }, 90);
+    });
   },
   context: () => { const p = proj(); if (!p) return ''; return `${p.missing ? `<div class="card" style="border-left:3px solid var(--amber)"><div class="row amb" style="margin-bottom:4px">${ic('folder', 13)}<b style="font-size:12.5px">${L('Ordner fehlt', 'Folder missing')}</b></div><div class="tiny sub" style="line-height:1.5">${L(`Erwartet unter <span class="mono">${esc(projectsRoot())}/${esc(p.folder || p.name)}</span>. Daten werden nicht gelöscht.`, `Expected at <span class="mono">${esc(projectsRoot())}/${esc(p.folder || p.name)}</span>. Your data is never deleted.`)}</div><button type="button" class="btn xs" style="margin-top:8px" data-act="p-resync">${ic('refresh', 11)}${L('Erneut prüfen', 'Check again')}</button></div>` : ''}<div class="card"><div class="card-h" style="margin-bottom:6px"><span class="lbl">Triage keywords</span><button class="btn xs" data-dlg="kw">${ic('plus', 10)}Add</button></div><div class="chips">${p.kw.map((k) => `<span class="chip">${esc(k)}</span>`).join('')}</div><div class="tiny muted" style="margin-top:7px;line-height:1.5">Scanned by code before any AI. A match routes the message here and drafts use this folder only.</div></div>
     <div class="card"><div class="lbl" style="margin-bottom:6px">Project agent</div>${projectAgent(p) ? `<div class="row">${J.avatar(projectAgent(p), 22)}<b style="font-size:12.5px" class="sp">${esc(projectAgent(p).name)}</b><span class="pill g">sandboxed</span></div><div class="tiny muted" style="margin-top:6px;line-height:1.5">Reads this folder, writes only to <span class="mono">research/</span>. Network: default deny.</div>` : `<button class="btn sm a" data-dlg="agent" data-project="${esc(p.id)}" style="width:100%">${ic('bot', 13)}Spawn project agent</button>`}</div>
@@ -329,18 +1044,18 @@ J.page('projects', {
   ask: () => ({ html: 'Open for the Vereinsfest 2027: <b>Zelt, Musik, Genehmigung</b>. Budget 1.800 €. Want me to put it on tonight’s Vorstand agenda?', steps: ['Read research/vereinsfest-2027.md', 'Checked Calendar · Wed 19:00'] }),
   prd: {
     goal: 'Your Orca-style project folders as the agent’s long-term knowledge. Each project is a real folder on disk with the same structure, so Obsidian, Git and every sandboxed agent see the same files.',
-    functions: ['Projects listed in the sidebar with color monograms (Orca style)', 'Nested tree: folders first, a separator, then root files (AGENTS.md)', 'Slots: context/ (knowledge), research/ (agent output), sources/ (read-only evidence), skills/ (SKILL.md), code/ (scripts or a linked repo)', 'Rich Markdown rendering with inline block editing, task checklists, tables, code blocks and embedded images', 'Image file viewer with zoom, lightbox and project thumbnail strip', 'Per-project triage keywords + project agent in its own sandbox', 'Dialogs: New project, New folder, New note/skill/code, Spawn agent, Add keyword'],
+    functions: ['Projects listed in the sidebar with color monograms (Orca style)', 'Nested tree: folders first, a separator, then root files (AGENTS.md)', 'Slots: context/ (knowledge), research/ (agent output), sources/ (read-only evidence), skills/ (SKILL.md), code/ (scripts or a linked repo)', 'Rich Markdown rendering with fluid inline block editing, keyboard cross-block navigation, slash commands, task checklists, tables, code blocks and embedded images', 'Image file viewer with zoom, lightbox and project thumbnail strip', 'Per-project triage keywords + project agent in its own sandbox', 'Dialogs: New project, New folder, New note/skill/code, Spawn agent, Add keyword'],
     data: ['Plain files under ~/Tandem/Projekte/<name>/', 'AGENTS.md holds rules + keywords; the app indexes folders for BM25 matching'],
     notify: ['Filed items flash in the tree', '“Synced to disk” state per file'],
     context: ['selection: project, file path → “summarize this file” works'],
     decisions: ['Q8 → A: real folders + built-in Markdown/skill editor + code viewer', 'Rich block Markdown + scoped project image viewer with lightbox'],
   },
 });
-J.act['proj'] = (el) => { PS.proj = el.dataset.p; PS.file = firstFile(tree()); PS.view = 'file'; PS.edit = -1; PS.zoom = 1; J.refresh(); };
+J.act['proj'] = (el) => { clearEditState(); PS.proj = el.dataset.p; PS.file = firstFile(tree()); PS.view = 'file'; PS.zoom = 1; J.refresh(); };
 J.act['p-dir'] = (el) => { PS.open[el.dataset.dir] = !PS.open[el.dataset.dir]; J.renderStage(true); };
-J.act['p-file'] = (el) => { PS.file = el.dataset.file; PS.view = 'file'; PS.edit = -1; PS.zoom = 1; const parts = PS.file.split('/'); let acc = ''; parts.slice(0, -1).forEach((x) => { acc += x + '/'; PS.open[acc] = true; }); J.refresh(); };
+J.act['p-file'] = (el) => { clearEditState(); PS.file = el.dataset.file; PS.view = 'file'; PS.zoom = 1; const parts = PS.file.split('/'); let acc = ''; parts.slice(0, -1).forEach((x) => { acc += x + '/'; PS.open[acc] = true; }); J.refresh(); };
 J.act['p-view'] = (el) => { PS.view = el.dataset.v; J.refresh(); };
-J.act['p-docmode'] = (el) => { PS.docMode = el.dataset.v === 'split' ? 'split' : 'read'; PS.edit = -1; J.renderStage(true); };
+J.act['p-docmode'] = (el) => { clearEditState(); PS.docMode = el.dataset.v === 'split' ? 'split' : 'read'; J.renderStage(true); };
 J.act['p-docprint'] = (el) => { PS.docPrintA4 = el.dataset.v === 'a4'; J.renderStage(true); };
 J.act['p-xlsx-sheet'] = (el) => { PS.xlsxSheet = Number(el.dataset.i) || 0; J.renderStage(true); };
 J.act['p-open-mac'] = async () => {
@@ -355,17 +1070,63 @@ J.act['p-img-open'] = (el) => { openImageLightbox(el.dataset.openImg || '', el.d
 J.act['p-task'] = (el) => {
   const f = find(tree(), PS.file);
   if (!f || f.lock) return;
-  const blocks = splitDocumentBlocks(f.t || '');
+  const blocks = expandEditableBlocks(fileText(f));
   const bi = Number(el.dataset.blk), li = Number(el.dataset.li);
   if (!blocks[bi]) return;
   const lines = blocks[bi].raw.split('\n');
   if (lines[li] == null) return;
   lines[li] = lines[li].replace(/^(\s*[-*+]\s+\[)([ xX])(\])/, (_, a, m, b) => `${a}${m === ' ' ? 'x' : ' '}${b}`);
   blocks[bi].raw = lines.join('\n');
-  f.t = blocks.map((b) => b.raw).join('\n\n');
-  apply({ entity: 'project_file', op: 'update', id: f.id, data: { t: f.t } }).then(() => J.renderStage(true));
+  f.t = serializeBlocks(blocks);
+  clearEditState();
+  persistFile(f, { immediate: true }).then(() => J.renderStage(true));
 };
-J.act['p-edit'] = (el) => { PS.edit = +el.dataset.i; J.renderStage(true); };
+J.act['p-task-inline'] = (el) => {
+  const f = find(tree(), PS.file);
+  if (!f || f.lock) return;
+  const i = +el.dataset.i;
+  const blocks = ensureDraftBlocks(f);
+  if (!blocks[i]) return;
+  blocks[i].raw = blocks[i].raw.replace(/^(\s*[-*+]\s+\[)([ xX])(\])/, (_, a, m, b) => `${a}${m === ' ' ? 'x' : ' '}${b}`);
+  f.t = serializeBlocks(blocks);
+  persistFile(f, { immediate: true });
+  switchToBlock(f, i, { caret: 'end', kbNav: false });
+};
+J.act['p-edit'] = (el, e) => {
+  const f = find(tree(), PS.file);
+  if (!f || f.lock) return;
+  const targetIdx = +el.dataset.i;
+  const blocks = ensureDraftBlocks(f);
+  if (!blocks[targetIdx]) return;
+  const dec = decomposeBlockForEdit(blocks[targetIdx]);
+  const caret = estimateClickOffset(el, e, dec.editText);
+  switchToBlock(f, targetIdx, { caret, kbNav: false });
+};
+J.act['p-append'] = () => {
+  const f = find(tree(), PS.file);
+  if (!f || f.lock) return;
+  const blocks = ensureDraftBlocks(f);
+  const last = blocks[blocks.length - 1];
+  if (!last || last.kind !== 'p' || last.raw.trim() !== '') {
+    blocks.push({ kind: 'p', startLine: 0, endLine: 0, raw: '' });
+  }
+  switchToBlock(f, blocks.length - 1, { caret: 'end', kbNav: false });
+};
+J.act['p-blk-add'] = (el) => {
+  const f = find(tree(), PS.file);
+  if (!f || f.lock) return;
+  const i = +el.dataset.i;
+  const blocks = ensureDraftBlocks(f);
+  blocks.splice(i + 1, 0, { kind: 'p', startLine: 0, endLine: 0, raw: '/' });
+  switchToBlock(f, i + 1, { caret: 1, kbNav: false });
+  const ta = document.querySelector(`#stage textarea.bed[data-i="${i + 1}"]`);
+  if (ta) { slashState.filter = ''; openSlashPop(ta, i + 1); }
+};
+J.act['p-blk-menu'] = (el) => {
+  const f = find(tree(), PS.file);
+  if (!f || f.lock) return;
+  openBlockMenu(el, +el.dataset.i);
+};
 J.act['p-resync'] = async () => {
   try {
     await request('projects.sync', {});
@@ -407,6 +1168,7 @@ J.dlg('note', { page: 'projects', title: 'New note, skill or code file', tool: '
   const name = v.n || (v.type === 'skill' ? 'neuer-skill' : v.type === 'code' ? 'script.py' : 'notiz.md'); const path = v.in !== '(root)' && tree().some((x) => x.d === v.in) ? v.in : '';
   if (v.type === 'skill') { const slug = name.replace(/\.md$/, ''), dir = `skills/${slug}/`; if (!tree().some((x) => x.d === 'skills/')) await addFile(PS.proj, 'skills/', { k: 'dir' }); await addFile(PS.proj, dir, { k: 'dir' }); await addFile(PS.proj, dir + 'SKILL.md', { k: 'skill', t: `# ${slug}\n\nWhat this skill does.\n\n## Steps\n- ` }); PS.open['skills/'] = true; PS.open[dir] = true; PS.file = dir + 'SKILL.md'; }
   else { await addFile(PS.proj, path + name, { k: v.type, t: v.type === 'code' ? '# new file\n' : `# ${name.replace(/\.md$/, '')}\n\n` }); PS.open[path] = true; PS.file = path + name; }
+  clearEditState();
   PS.view = 'file'; J.refresh(); J.toast({ kind: 'ok', title: 'File created', body: `${proj().name}/${PS.file}` }); } });
 J.dlg('kw', { page: 'projects', title: 'Add triage keyword', tool: 'add_keyword(project, keyword, weight)', fields: [{ k: 'k', label: 'Keyword', ph: 'e.g. Mahnung' }, { k: 'w', label: 'Weight', type: 'seg', opts: [['40', '+40 priority'], ['20', '+20 relevant'], ['-40', '−40 noise']], val: '20' }], async ok(v) { if (!v.k) return false; const p = proj(); await apply({ entity: 'project', op: 'update', id: p.id, data: { kw: [...p.kw, v.k] } }); await apply({ entity: 'triage_rule', op: 'insert', data: { kw: v.k, where: 'subject or body', w: +v.w, route: p.name } }); J.refresh(); J.toast({ kind: 'ok', title: 'Keyword added', body: `“${v.k}” ${+v.w > 0 ? '+' : ''}${v.w} → ${proj().name}` }); } });
 // T19.8: pin the open file as an agent's context (agents.set_context), or spawn a project agent that starts with it.
